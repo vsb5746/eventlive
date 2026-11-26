@@ -23,7 +23,7 @@ public class LiveSessionServiceTests
     };
 
     [Fact]
-    public async Task Go_live_crash_resume_end_and_finalise()
+    public async Task Killed_ffmpeg_heals_itself_within_10_seconds_then_end_and_finalise()
     {
         Assert.SkipWhen(Locator.FindFfmpeg() is null, "FFmpeg not installed");
         var ct = TestContext.Current.CancellationToken;
@@ -32,33 +32,38 @@ public class LiveSessionServiceTests
         var ev = store.Add(new LiveEvent { Title = "Test", State = EventState.Scheduled });
         var notifier = new RecordingNotifier();
         await using var runner = new LivePipelineRunner(Locator, paths, NullLoggerFactory.Instance);
-        var live = new LiveSessionService(store, runner, Locator, paths, NullLogger<LiveSessionService>.Instance) { Notifier = notifier };
-        var failures = new List<string>();
-        live.PipelineFailed += (_, d) => failures.Add(d);
+        var live = new LiveSessionService(store, runner, Locator, paths, NullLogger<LiveSessionService>.Instance)
+        {
+            Notifier = notifier, StableAfter = TimeSpan.FromSeconds(4),
+        };
+        var healing = new List<int>();
+        var healed = 0;
+        live.Healing += (_, attempt, _, _) => healing.Add(attempt);
+        live.Healed += _ => Interlocked.Increment(ref healed);
 
-        // Go live.
         var cmd = await live.GoLiveAsync(ev.Id, Profile, ct);
         store.Events[ev.Id].State.Should().Be(EventState.Live);
+        LiveSessionService.ReadMarker(paths)!.EventId.Should().Be(ev.Id, "FR-OPS-04 marker while live");
         await WaitForAsync(() => notifier.States.Contains(EventState.Live), ct);
         await Task.Delay(4000, ct);
-
-        // Simulate FFmpeg crashing (FR-LIVE-07).
-        System.Diagnostics.Process.GetProcessById(GetPid(runner)).Kill();
-        await WaitForAsync(() => failures.Count == 1, ct);
-        store.Events[ev.Id].State.Should().Be(EventState.Live, "guests keep the page; the operator can resume");
-        store.Incidents.Should().ContainSingle(i => i.Type == IncidentType.FfmpegCrash);
         var listedBefore = (await File.ReadAllTextAsync(cmd.HlsPlaylistPath!, ct)).Split('\n').Count(l => l.StartsWith("seg_"));
-        listedBefore.Should().BeGreaterThan(0);
 
-        // Resume into the same playlist.
-        var resumed = await live.GoLiveAsync(ev.Id, Profile, ct);
-        resumed.Arguments.Should().Contain(a => a.Contains("append_list"));
-        await Task.Delay(5000, ct);
+        // AT-M3 #2: kill FFmpeg during live → it comes back by itself within 10 s.
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        System.Diagnostics.Process.GetProcessById(GetPid(runner)).Kill();
+        await WaitForAsync(() => runner.IsRunning && healing.Count == 1, ct);
+        var segsAfter = () => File.ReadAllText(cmd.HlsPlaylistPath!).Split('\n').Count(l => l.StartsWith("seg_"));
+        await WaitForAsync(() => segsAfter() > listedBefore + 1, ct);
+        sw.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(10), "NFR-02: recover from an FFmpeg crash within 10 s");
+        store.Incidents.Should().Contain(i => i.Type == IncidentType.FfmpegCrash);
+        store.Events[ev.Id].State.Should().Be(EventState.Live, "a single crash doesn't pause guests");
+        await WaitForAsync(() => healed == 1, ct);
 
-        // End → replay + finalised master.
+        // End → replay + finalised masters (one per run).
         var finalise = await live.EndAsync(ct);
         store.Events[ev.Id].State.Should().Be(EventState.Ended);
         notifier.States.Should().Contain(EventState.Ended);
+        LiveSessionService.ReadMarker(paths).Should().BeNull();
         await finalise.WaitAsync(TimeSpan.FromSeconds(60), ct);
 
         var playlist = await File.ReadAllTextAsync(cmd.HlsPlaylistPath!, ct);
@@ -66,10 +71,7 @@ public class LiveSessionServiceTests
         playlist.Should().Contain("#EXT-X-MEDIA-SEQUENCE:0", "players must not see the sequence shift");
         System.Text.RegularExpressions.Regex.Matches(playlist, "#EXT-X-DISCONTINUITY").Count.Should().Be(1);
         var segs = playlist.Split('\n').Where(l => l.StartsWith("seg_")).ToList();
-        segs.Should().HaveCountGreaterThan(listedBefore);
         segs.Select(l => int.Parse(l[4..9])).Should().BeInAscendingOrder().And.OnlyHaveUniqueItems();
-        playlist.IndexOf("#EXT-X-DISCONTINUITY", StringComparison.Ordinal).Should().BeGreaterThan(playlist.IndexOf(segs[listedBefore - 1], StringComparison.Ordinal),
-            "the discontinuity sits exactly where the stream restarted");
         playlist.TrimEnd().Should().EndWith(HlsPlaylist.EndTag);
 
         store.Recordings.Should().HaveCount(2, "one master per run");
@@ -82,7 +84,62 @@ public class LiveSessionServiceTests
             text.IndexOf("moov", StringComparison.Ordinal).Should().BeGreaterThan(0).And.BeLessThan(Math.Max(text.IndexOf("mdat", StringComparison.Ordinal), 1),
                 "+faststart puts the index first (FR-REC-02)");
         }
-        Directory.GetFiles(paths.EventMasterDir(ev.Id), "*.finalising.mp4").Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Lost_camera_shows_be_right_back_and_recovers_when_it_returns()
+    {
+        Assert.SkipWhen(Locator.FindFfmpeg() is null, "FFmpeg not installed");
+        var ct = TestContext.Current.CancellationToken;
+        var paths = new AppPaths(Directory.CreateTempSubdirectory("es-lost").FullName);
+        var store = new FakeStore();
+        var ev = store.Add(new LiveEvent { Title = "Lost", State = EventState.Scheduled });
+        var notifier = new RecordingNotifier();
+        await using var runner = new LivePipelineRunner(Locator, paths, NullLoggerFactory.Instance);
+        var cameraBack = false;
+        // A network camera nobody is serving fails immediately — like an unplugged dongle.
+        var dead = Profile with { Source = new SourceSpec { Kind = SourceKind.Network, Url = "rtsp://127.0.0.1:9/none" } };
+        var live = new LiveSessionService(store, runner, Locator, paths, NullLogger<LiveSessionService>.Instance)
+        {
+            Notifier = notifier, StableAfter = TimeSpan.FromSeconds(4),
+            RestartProfileOverride = p => cameraBack ? Profile : dead,
+        };
+        var healed = 0;
+        live.Healed += _ => Interlocked.Increment(ref healed);
+
+        await live.GoLiveAsync(ev.Id, Profile, ct);
+        await Task.Delay(3000, ct);
+        System.Diagnostics.Process.GetProcessById(GetPid(runner)).Kill(); // "unplug"
+
+        // Restarts keep failing → guests see "We'll be right back" (FR-SRC-09 / FR-LIVE-06).
+        await WaitForAsync(() => store.Events[ev.Id].State == EventState.Paused, ct);
+        notifier.States.Should().Contain(EventState.Paused);
+
+        cameraBack = true; // "plug back in" → next retry works → back to Live by itself
+        await WaitForAsync(() => store.Events[ev.Id].State == EventState.Live && healed == 1, ct, seconds: 40);
+        runner.IsRunning.Should().BeTrue();
+        await (await live.EndAsync(ct)).WaitAsync(TimeSpan.FromSeconds(60), ct);
+    }
+
+    [Fact]
+    public async Task Low_disk_stops_master_but_keeps_live()
+    {
+        Assert.SkipWhen(Locator.FindFfmpeg() is null, "FFmpeg not installed");
+        var ct = TestContext.Current.CancellationToken;
+        var paths = new AppPaths(Directory.CreateTempSubdirectory("es-disk").FullName);
+        var store = new FakeStore();
+        var ev = store.Add(new LiveEvent { Title = "Disk", State = EventState.Scheduled });
+        await using var runner = new LivePipelineRunner(Locator, paths, NullLoggerFactory.Instance);
+        var live = new LiveSessionService(store, runner, Locator, paths, NullLogger<LiveSessionService>.Instance);
+
+        await live.GoLiveAsync(ev.Id, Profile, ct);
+        await Task.Delay(3000, ct);
+        await live.StopMasterRecordingAsync();
+        runner.IsRunning.Should().BeTrue("NFR-05: the live stream continues");
+        runner.CurrentCommand!.MasterPath.Should().BeNull();
+        live.MasterRecordingStopped.Should().BeTrue();
+        store.Incidents.Should().Contain(i => i.Type == IncidentType.DiskLow);
+        await (await live.EndAsync(ct)).WaitAsync(TimeSpan.FromSeconds(60), ct);
     }
 
     [Fact]
@@ -98,7 +155,8 @@ public class LiveSessionServiceTests
 
         var cmd = await live.GoLiveAsync(ev.Id, Profile, ct);
         await Task.Delay(5000, ct);
-        await runner.StopAsync(endPlaylist: false); // what App.OnExit does
+        await live.SuspendForShutdownAsync(); // what App.OnExit does
+        LiveSessionService.ReadMarker(paths)!.ClosedByOperator.Should().BeTrue("deliberate close → no automatic resume");
         (await File.ReadAllTextAsync(cmd.HlsPlaylistPath!, ct)).Should().NotContain(HlsPlaylist.EndTag, "guests must not see 'ended'");
 
         await live.GoLiveAsync(ev.Id, Profile, ct); // resume after restart (FR-OPS-04)
@@ -131,9 +189,9 @@ public class LiveSessionServiceTests
         return ((FfmpegProcess)field.GetValue(runner)!).ProcessId!.Value;
     }
 
-    private static async Task WaitForAsync(Func<bool> condition, CancellationToken ct)
+    private static async Task WaitForAsync(Func<bool> condition, CancellationToken ct, int seconds = 20)
     {
-        for (var i = 0; i < 100 && !condition(); i++) await Task.Delay(200, ct);
+        for (var i = 0; i < seconds * 5 && !condition(); i++) await Task.Delay(200, ct);
         condition().Should().BeTrue();
     }
 

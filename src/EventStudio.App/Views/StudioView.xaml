@@ -20,6 +20,12 @@
       </StackPanel>
     </Border>
 
+    <!-- Self-healing in progress (FR-LIVE-07, FR-SRC-09) -->
+    <Border DockPanel.Dock="Top" Background="#FFF4E5" BorderBrush="#E8A33D" BorderThickness="0,0,0,2" Padding="16,10"
+            Visibility="{Binding HealingMessage, Converter={StaticResource HasValue}}">
+      <TextBlock Text="{Binding HealingMessage}" TextWrapping="Wrap" FontWeight="SemiBold" Foreground="#7A4A00" />
+    </Border>
+
     <!-- Interrupted live event (crash / app restart): Resume or End (FR-OPS-04) -->
     <Border DockPanel.Dock="Top" Background="#FFF4E5" BorderBrush="#E8A33D" BorderThickness="0,0,0,2" Padding="16,10"
             Visibility="{Binding InterruptedEvent, Converter={StaticResource HasValue}}">

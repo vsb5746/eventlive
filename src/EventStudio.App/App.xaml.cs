@@ -30,6 +30,7 @@ namespace EventStudio.App;
 public partial class App : Application
 {
     private IHost? _host;
+    private AppPaths? _paths;
 
     protected override async void OnStartup(StartupEventArgs e)
     {
@@ -52,6 +53,13 @@ public partial class App : Application
             typeof(App).Assembly.GetName().Version, paths.DataRoot);
 
         DispatcherUnhandledException += OnUnhandledException;
+        AppDomain.CurrentDomain.UnhandledException += (_, args) => OnFatal(args.ExceptionObject as Exception);
+        TaskScheduler.UnobservedTaskException += (_, args) =>
+        {
+            Log.Error(args.Exception, "Unobserved task exception");
+            args.SetObserved();
+        };
+        _paths = paths;
 
         var store = new SettingsStore(paths.SettingsFile);
         var settings = store.Load();
@@ -131,6 +139,10 @@ public partial class App : Application
             Log.Information("Self-test requested: {Arg} (end after {EndAfter}s)", selfTest, endAfter);
             await shell.RunSelfTestAsync(selfTest.EndsWith("=camera", StringComparison.OrdinalIgnoreCase), endAfter);
         }
+        else if (LiveSessionService.ReadMarker(paths) is { ClosedByOperator: false } marker && shell.Studio.InterruptedEvent?.Id == marker.EventId)
+        {
+            await shell.Studio.AutoResumeAsync(marker); // FR-OPS-04: crash / power cut while live
+        }
         else if (!settings.SetupCompleted || e.Args.Any(a => a.StartsWith("--setup-step=", StringComparison.OrdinalIgnoreCase)))
         {
             // FR-SETUP: first launch. "--setup-step=N" opens step N (1-based) — used for E2E screenshots.
@@ -140,8 +152,42 @@ public partial class App : Application
         }
     }
 
-    private static void OnUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
+    /// <summary>FR-OPS-04: crash report file + offer to restart (a live event resumes automatically on restart).</summary>
+    private void OnFatal(Exception? ex)
     {
+        var report = WriteCrashReport(ex);
+        Log.Fatal(ex, "Fatal error; crash report {Report}", report);
+        Log.CloseAndFlush();
+        var answer = MessageBox.Show(
+            "EventStudio hit a serious error and has to close.\n\nWhat to do: press Yes to restart it now. " +
+            "If you were live, the stream continues automatically after the restart.\n\nA crash report was saved to:\n" + report,
+            "EventStudio", MessageBoxButton.YesNo, MessageBoxImage.Error);
+        if (answer == MessageBoxResult.Yes && Environment.ProcessPath is { } exe)
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe) { UseShellExecute = true });
+        }
+    }
+
+    private string WriteCrashReport(Exception? ex)
+    {
+        try
+        {
+            var dir = _paths?.LogsDir ?? Path.GetTempPath();
+            Directory.CreateDirectory(dir);
+            var file = Path.Combine(dir, $"crash-{DateTime.Now:yyyyMMdd-HHmmss}.txt");
+            File.WriteAllText(file, $"EventStudio {typeof(App).Assembly.GetName().Version}\n{DateTime.Now:O}\n" +
+                                    $"{Environment.OSVersion} / .NET {Environment.Version}\n\n{ex}");
+            return file;
+        }
+        catch (IOException)
+        {
+            return "(could not write crash report)";
+        }
+    }
+
+    private void OnUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
+    {
+        WriteCrashReport(e.Exception);
         Log.Fatal(e.Exception, "Unhandled UI exception");
         MessageBox.Show(
             $"Something went wrong: {e.Exception.Message}\n\nWhat to do: the details are saved in the logs folder. " +
@@ -157,7 +203,7 @@ public partial class App : Application
             if (_host is not null)
             {
                 // Stop FFmpeg cleanly but leave the event Live: on next start the operator can resume (FR-OPS-04).
-                await _host.Services.GetRequiredService<LivePipelineRunner>().StopAsync(endPlaylist: false);
+                await _host.Services.GetRequiredService<LiveSessionService>().SuspendForShutdownAsync();
                 await _host.Services.GetRequiredService<WebHostController>().StopAsync();
                 await _host.StopAsync(TimeSpan.FromSeconds(5));
                 _host.Dispose();

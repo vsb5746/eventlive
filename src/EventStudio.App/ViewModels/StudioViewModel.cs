@@ -79,7 +79,12 @@ public sealed partial class StudioViewModel : ObservableObject
         _runner.Progress += p => _ui.BeginInvoke(() => _lastProgress = p);
         _runner.Levels += OnLevels;
         _runner.PreviewFrame += OnPreviewFrame;
-        _live.PipelineFailed += OnPipelineFailed;
+        _live.Healing += OnHealing;
+        _live.Healed += _ => _ui.BeginInvoke(() =>
+        {
+            HealingMessage = null;
+            StatusMessage = "Stream is back to normal.";
+        });
         _live.MasterFinalised += (id, ok) => _ui.BeginInvoke(() =>
             StatusMessage = ok ? "Recording saved and finalised. Open it from the Events screen." : "Recording saved, but finalising failed — the file is still playable. See the log.");
         _events.EventChanged += _ => _ui.BeginInvoke(async () => await RefreshEventsAsync());
@@ -164,6 +169,9 @@ public sealed partial class StudioViewModel : ObservableObject
     [ObservableProperty] public partial string StatsText { get; set; } = "";
     [ObservableProperty] public partial string StatusMessage { get; set; } = "Ready.";
     [ObservableProperty] public partial string? ErrorMessage { get; set; }
+
+    /// <summary>FR-LIVE-07/FR-SRC-09: shown while the stream restarts itself (operator needn't act).</summary>
+    [ObservableProperty] public partial string? HealingMessage { get; set; }
     [ObservableProperty] public partial string? ErrorWhatToDo { get; set; }
     [ObservableProperty] public partial string GuestUrl { get; set; } = "";
     [ObservableProperty] public partial string DataFolder { get; set; } = "";
@@ -184,7 +192,9 @@ public sealed partial class StudioViewModel : ObservableObject
         StudioEvents.Clear();
         foreach (var e in list) StudioEvents.Add(e);
         SelectedEvent = StudioEvents.FirstOrDefault(e => e.Id == keep) ?? StudioEvents.FirstOrDefault();
-        InterruptedEvent = !_runner.IsRunning ? list.FirstOrDefault(e => EventStateMachine.IsOnAir(e.State)) : null;
+        // Interrupted = on air but no live session in charge (crash / app closed). During self-healing the session
+        // still owns the event, so no "Resume" is offered.
+        InterruptedEvent = _live.LiveEventId is null && !_runner.IsRunning ? list.FirstOrDefault(e => EventStateMachine.IsOnAir(e.State)) : null;
         await UpdateGuestUrlAsync();
     }
 
@@ -333,17 +343,18 @@ public sealed partial class StudioViewModel : ObservableObject
         if (InterruptedEvent is { } e) await StartAsync(e.Id);
     }
 
-    private async Task StartAsync(Guid eventId)
+    private async Task StartAsync(Guid eventId, StreamProfile? savedProfile = null)
     {
         ClearError();
         IsBusy = true;
         try
         {
-            var profile = await BuildProfileAsync();
+            var profile = savedProfile ?? await BuildProfileAsync();
             if (profile is null) return;
-            SaveSettings();
+            if (savedProfile is null) SaveSettings();
 
             await _live.GoLiveAsync(eventId, profile);
+            HealingMessage = null;
             _liveStartedUtc = DateTime.UtcNow;
             _lastSegmentBytes = 0;
             _lastBytesSampleUtc = _liveStartedUtc;
@@ -473,6 +484,7 @@ public sealed partial class StudioViewModel : ObservableObject
     private void EndLiveUi()
     {
         IsPaused = false;
+        HealingMessage = null;
         _clock.Stop();
         PowerManagement.PreventSleep(false);
         IsLive = false;
@@ -480,13 +492,13 @@ public sealed partial class StudioViewModel : ObservableObject
         PreviewImage = null;
     }
 
-    private void OnPipelineFailed(Guid eventId, string detail) => _ui.BeginInvoke(async () =>
+    private void OnHealing(Guid eventId, int attempt, TimeSpan delay, string reason) => _ui.BeginInvoke(() =>
     {
-        EndLiveUi();
-        // FR-LIVE-07 automatic restart arrives in M3; for now the operator presses Resume.
-        ReportError("The stream stopped unexpectedly: " + detail,
-            "Check the camera cable and that no other app is using the camera, then press Resume. Guests keep their page.");
-        await RefreshEventsAsync();
+        HealingMessage = attempt <= 1
+            ? $"The stream stopped and is restarting by itself (in {delay.TotalSeconds:0} s). Guests keep their page."
+            : $"Still reconnecting (attempt {attempt}). If the camera or capture dongle was unplugged, plug it back in — " +
+              "guests see \"We'll be right back\" until it works again.";
+        _logger.LogWarning("Self-healing attempt {Attempt}: {Reason}", attempt, reason);
     });
 
     // ---- live feedback -------------------------------------------------------------------
@@ -587,6 +599,15 @@ public sealed partial class StudioViewModel : ObservableObject
         {
             _logger.LogWarning(ex, "Could not save settings");
         }
+    }
+
+    /// <summary>FR-OPS-04: after a crash or power cut, continue the interrupted event with the same camera settings.</summary>
+    public async Task AutoResumeAsync(LiveMarker marker)
+    {
+        if (InterruptedEvent?.Id != marker.EventId) return;
+        _logger.LogWarning("Resuming event {EventId} automatically after an unexpected shutdown", marker.EventId);
+        await StartAsync(marker.EventId, marker.Profile);
+        if (IsLive) StatusMessage = "EventStudio closed unexpectedly — the stream was resumed automatically.";
     }
 
     /// <summary>FR-SETUP step 3: record 10 s from the selected camera/microphone and play it back.</summary>

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using EventStudio.Core;
 using EventStudio.Core.Events;
 using EventStudio.Core.Media;
@@ -7,31 +8,87 @@ using Microsoft.Extensions.Logging;
 
 namespace EventStudio.Media;
 
+/// <summary>Written while live so a crash or power cut can be resumed on the next start (FR-OPS-04).</summary>
+public sealed record LiveMarker(Guid EventId, StreamProfile Profile, bool ClosedByOperator);
+
 /// <summary>
-/// Orchestrates Go Live / End for one event at a time (§10.3 LiveSessionService, FR-LIVE-02, FR-EVT-10):
-/// pipeline + event state + stream session + guest notifications + master finalisation (FR-REC-02).
+/// Orchestrates Go Live / Pause / End for one event at a time (§10.3, FR-LIVE-02, FR-EVT-10) and keeps the stream
+/// alive without the operator (G6, NFR-02):
+/// <list type="bullet">
+/// <item>FFmpeg exits unexpectedly → restart with back-off 1, 2, 5, 10, 10… s into the same playlist (FR-LIVE-07).</item>
+/// <item>No new frames for <see cref="StallTimeout"/> (camera unplugged / frozen) → kill and restart (FR-SRC-09).</item>
+/// <item>Repeated quick failures (device gone) → guests see "We'll be right back"; when the stream has run steadily
+///   for <see cref="StableAfter"/> it switches back to Live by itself.</item>
+/// <item>Low disk → master recording can be stopped while the live stream continues (NFR-05).</item>
+/// </list>
 /// </summary>
-public sealed class LiveSessionService(
-    ILiveEventStore store,
-    LivePipelineRunner runner,
-    FfmpegLocator locator,
-    AppPaths paths,
-    ILogger<LiveSessionService> logger)
+public sealed class LiveSessionService
 {
+    private static readonly TimeSpan[] Backoff = [TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(10)];
+
+    private readonly ILiveEventStore _store;
+    private readonly LivePipelineRunner _runner;
+    private readonly FfmpegLocator _locator;
+    private readonly AppPaths _paths;
+    private readonly ILogger<LiveSessionService> _logger;
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly Timer _watchdog;
     private StreamSession? _session;
+    private StreamProfile? _profile;
+    private CancellationTokenSource _healCts = new();
+    private int _attempt;
+    private DateTimeOffset _startedAt;
+    private long _lastFrame;
+    private DateTimeOffset _lastFrameAt;
+    private bool _autoPaused;
+    private bool _masterStopped;
+    private bool _healing;
+
+    public LiveSessionService(ILiveEventStore store, LivePipelineRunner runner, FfmpegLocator locator, AppPaths paths, ILogger<LiveSessionService> logger)
+    {
+        _store = store;
+        _runner = runner;
+        _locator = locator;
+        _paths = paths;
+        _logger = logger;
+        _runner.Exited += OnExited;
+        _runner.Progress += OnProgress;
+        _watchdog = new Timer(_ => _ = WatchdogTickAsync(), null, Timeout.Infinite, Timeout.Infinite);
+    }
 
     /// <summary>Set once the web server is up (it starts after the desktop host).</summary>
     public IGuestNotifier Notifier { get; set; } = NullGuestNotifier.Instance;
 
     public Guid? LiveEventId { get; private set; }
-    public bool IsStreaming => runner.IsRunning;
+    public bool IsStreaming => _runner.IsRunning;
+    public bool IsHealing => _healing;
+    public bool MasterRecordingStopped => _masterStopped;
 
-    /// <summary>The pipeline stopped without the operator asking (crash, camera unplugged…).</summary>
+    /// <summary>No new frames for this long while running → treat as stalled (FR-SRC-09).</summary>
+    public TimeSpan StallTimeout { get; set; } = TimeSpan.FromSeconds(10);
+
+    /// <summary>Running this long after a restart = healed (back to Live if auto-paused).</summary>
+    public TimeSpan StableAfter { get; set; } = TimeSpan.FromSeconds(10);
+
+    /// <summary>A run shorter than this counts as a failed start.</summary>
+    public TimeSpan QuickFailure { get; set; } = TimeSpan.FromSeconds(8);
+
+    /// <summary>Test hook: change the source used for restarts (simulate the device coming back).</summary>
+    internal Func<StreamProfile, StreamProfile>? RestartProfileOverride { get; set; }
+
+    /// <summary>The pipeline stopped without the operator asking (each occurrence; healing follows).</summary>
     public event Action<Guid, string>? PipelineFailed;
+
+    /// <summary>A restart is scheduled: (event, attempt, delay, reason).</summary>
+    public event Action<Guid, int, TimeSpan, string>? Healing;
+
+    /// <summary>The stream has been running steadily again after problems.</summary>
+    public event Action<Guid>? Healed;
 
     /// <summary>Finalising the master finished (true) or failed (false).</summary>
     public event Action<Guid, bool>? MasterFinalised;
+
+    private string MarkerFile => Path.Combine(_paths.DataRoot, "live-session.json");
 
     /// <summary>
     /// Goes live with <paramref name="eventId"/>. If the event is already Live (app restarted or FFmpeg died),
@@ -42,8 +99,8 @@ public sealed class LiveSessionService(
         await _gate.WaitAsync(ct);
         try
         {
-            if (runner.IsRunning) throw new InvalidOperationException("Already streaming. End the current stream first.");
-            var e = await store.GetAsync(eventId, ct) ?? throw new KeyNotFoundException("Event not found.");
+            if (_runner.IsRunning) throw new InvalidOperationException("Already streaming. End the current stream first.");
+            var e = await _store.GetAsync(eventId, ct) ?? throw new KeyNotFoundException("Event not found.");
             var resuming = EventStateMachine.IsOnAir(e.State);
             if (!resuming && !EventStateMachine.CanTransition(e.State, EventState.Live))
             {
@@ -51,18 +108,23 @@ public sealed class LiveSessionService(
                     ? "This event has ended. Duplicate it to stream again."
                     : $"This event can't go live from state {e.State}.");
             }
-            if (!resuming && await store.GetOnAirAsync(ct) is { } other && other.Id != eventId)
+            if (!resuming && await _store.GetOnAirAsync(ct) is { } other && other.Id != eventId)
             {
                 throw new InvalidOperationException($"\"{other.Title}\" is still live. End it before going live with another event.");
             }
 
-            var folder = AppPaths.Folder(eventId);
-            runner.Exited -= OnExited;
-            runner.Exited += OnExited;
-            var cmd = runner.Start(folder, profile, freshPlaylist: false, continuePlaylist: true);
+            _healCts.Cancel();
+            _healCts = new CancellationTokenSource();
+            _profile = profile;
+            _attempt = 0;
+            _autoPaused = false;
+            _healing = false;
+            _masterStopped = false;
+            LiveEventId = eventId;
+            var cmd = StartPipeline(eventId);
 
-            if (!resuming) await store.SetStateAsync(eventId, EventState.Live, "Operator", ct);
-            _session = await store.StartSessionAsync(new StreamSession
+            if (!resuming) await _store.SetStateAsync(eventId, EventState.Live, "Operator", ct);
+            _session = await _store.StartSessionAsync(new StreamSession
             {
                 EventId = eventId,
                 Mode = "AllInOne",
@@ -70,17 +132,117 @@ public sealed class LiveSessionService(
                 Encoder = profile.Encoder.ToString(),
                 Device = profile.Source.Kind == SourceKind.DirectShow ? profile.Source.VideoDevice ?? "" : profile.Source.Kind.ToString(),
             }, ct);
-            LiveEventId = eventId;
-            logger.LogInformation("{Action} event {EventId}", resuming ? "Resumed" : "Went live with", eventId);
+            WriteMarker(new LiveMarker(eventId, profile, ClosedByOperator: false));
+            _watchdog.Change(TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2));
+            _logger.LogInformation("{Action} event {EventId}", resuming ? "Resumed" : "Went live with", eventId);
 
-            // Tell open guest pages once there is something to play.
             _ = NotifyWhenPlayableAsync(eventId, cmd.HlsPlaylistPath!);
             return cmd;
+        }
+        catch
+        {
+            if (!_runner.IsRunning) LiveEventId = null;
+            throw;
         }
         finally
         {
             _gate.Release();
         }
+    }
+
+    private FfmpegCommand StartPipeline(Guid eventId)
+    {
+        var profile = _profile!;
+        if (RestartProfileOverride is { } o && _attempt > 0) profile = o(profile);
+        if (_masterStopped) profile = profile with { RecordMaster = false };
+        var cmd = _runner.Start(AppPaths.Folder(eventId), profile, freshPlaylist: false, continuePlaylist: true);
+        _startedAt = DateTimeOffset.UtcNow;
+        _lastFrame = 0;
+        _lastFrameAt = _startedAt;
+        return cmd;
+    }
+
+    private void OnProgress(FfmpegProgress p)
+    {
+        if (p.Frame > _lastFrame)
+        {
+            _lastFrame = p.Frame;
+            _lastFrameAt = DateTimeOffset.UtcNow;
+        }
+    }
+
+    private async Task WatchdogTickAsync()
+    {
+        if (LiveEventId is not { } eventId || !_runner.IsRunning) return;
+        var now = DateTimeOffset.UtcNow;
+
+        if (now - _lastFrameAt > StallTimeout)
+        {
+            _logger.LogWarning("No new video frames for {Seconds:0}s — restarting the pipeline", (now - _lastFrameAt).TotalSeconds);
+            _lastFrameAt = now; // don't kill twice
+            await AddIncidentAsync(IncidentType.DeviceLost, "No video frames (camera disconnected or frozen)");
+            _runner.Kill(); // → OnExited(unexpected) → back-off restart
+            return;
+        }
+
+        if (_healing && now - _startedAt > StableAfter && _lastFrameAt > _startedAt)
+        {
+            _healing = false;
+            _attempt = 0;
+            _logger.LogInformation("Stream healed for {EventId}", eventId);
+            if (_autoPaused)
+            {
+                _autoPaused = false;
+                await SetStateIfAsync(eventId, EventState.Paused, EventState.Live);
+            }
+            Healed?.Invoke(eventId);
+        }
+    }
+
+    private void OnExited(int code, bool unexpected)
+    {
+        if (!unexpected || LiveEventId is not { } eventId) return;
+        var detail = _runner.RecentLog.LastOrDefault() ?? $"exit code {code}";
+        var ranFor = DateTimeOffset.UtcNow - _startedAt;
+        _logger.LogWarning("Pipeline for {EventId} stopped after {Seconds:0}s: {Detail}", eventId, ranFor.TotalSeconds, detail);
+        _ = AddIncidentAsync(IncidentType.FfmpegCrash, detail);
+        PipelineFailed?.Invoke(eventId, detail);
+
+        _healing = true;
+        var attempt = ++_attempt;
+        var delay = Backoff[Math.Min(attempt - 1, Backoff.Length - 1)];
+        var token = _healCts.Token;
+        Healing?.Invoke(eventId, attempt, delay, detail);
+        _ = Task.Run(async () =>
+        {
+            // Repeated quick failures: the camera is probably gone — show guests "We'll be right back".
+            if (ranFor < QuickFailure && attempt >= 2 && !_autoPaused)
+            {
+                if (await SetStateIfAsync(eventId, EventState.Live, EventState.Paused)) _autoPaused = true;
+            }
+            try { await Task.Delay(delay, token); }
+            catch (OperationCanceledException) { return; }
+            await RestartAsync(eventId, token);
+        }, CancellationToken.None);
+    }
+
+    private async Task RestartAsync(Guid eventId, CancellationToken token)
+    {
+        await _gate.WaitAsync(CancellationToken.None);
+        try
+        {
+            if (token.IsCancellationRequested || LiveEventId != eventId || _runner.IsRunning) return;
+            _logger.LogInformation("Restarting pipeline for {EventId} (attempt {Attempt})", eventId, _attempt);
+            StartPipeline(eventId);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or FileNotFoundException or System.ComponentModel.Win32Exception or ArgumentException)
+        {
+            _logger.LogError(ex, "Restart failed");
+            _gate.Release();
+            OnExited(-1, unexpected: true);
+            return;
+        }
+        _gate.Release();
     }
 
     /// <summary>
@@ -89,16 +251,33 @@ public sealed class LiveSessionService(
     public async Task SetPausedAsync(bool paused, CancellationToken ct = default)
     {
         var eventId = LiveEventId ?? throw new InvalidOperationException("Nothing is live.");
-        var e = await store.GetAsync(eventId, ct) ?? throw new KeyNotFoundException("Event not found.");
-        var target = paused ? EventState.Paused : EventState.Live;
-        if (e.State == target) return;
-        await store.SetStateAsync(eventId, target, "Operator", ct);
-        await SafeNotify(eventId, target);
+        _autoPaused = false; // the operator now owns the pause state
+        await SetStateIfAsync(eventId, paused ? EventState.Live : EventState.Paused, paused ? EventState.Paused : EventState.Live, ct);
+    }
+
+    /// <summary>NFR-05: below 2 GB free, stop the master recording but keep the live stream (short restart).</summary>
+    public async Task StopMasterRecordingAsync()
+    {
+        if (_masterStopped || LiveEventId is not { } eventId) return;
+        await _gate.WaitAsync();
+        try
+        {
+            _masterStopped = true;
+            if (!_runner.IsRunning) return;
+            _logger.LogWarning("Low disk space: stopping the master recording for {EventId}; live stream continues", eventId);
+            await AddIncidentAsync(IncidentType.DiskLow, "Master recording stopped: less than 2 GB free");
+            await _runner.StopAsync(endPlaylist: false);
+            StartPipeline(eventId);
+        }
+        finally
+        {
+            _gate.Release();
+        }
     }
 
     private async Task NotifyWhenPlayableAsync(Guid eventId, string playlist)
     {
-        for (var i = 0; i < 60 && runner.IsRunning; i++)
+        for (var i = 0; i < 60 && _runner.IsRunning; i++)
         {
             if (File.Exists(playlist) && (await ReadShared(playlist)).Contains(".ts", StringComparison.Ordinal)) break;
             await Task.Delay(500);
@@ -116,16 +295,19 @@ public sealed class LiveSessionService(
         Guid eventId;
         try
         {
-            eventId = LiveEventId ?? (await store.GetOnAirAsync(ct))?.Id ?? throw new InvalidOperationException("Nothing is live.");
-            runner.Exited -= OnExited;
-            await runner.StopAsync();
-            await HlsPlaylist.EnsureEndedAsync(Path.Combine(paths.EventLiveDir(eventId), PipelineBuilder.PlaylistName), ct);
+            eventId = LiveEventId ?? (await _store.GetOnAirAsync(ct))?.Id ?? throw new InvalidOperationException("Nothing is live.");
+            _healCts.Cancel();
+            _watchdog.Change(Timeout.Infinite, Timeout.Infinite);
+            LiveEventId = null; // from here on, exits are not healed
+            _healing = false;
+            await _runner.StopAsync();
+            await HlsPlaylist.EnsureEndedAsync(Path.Combine(_paths.EventLiveDir(eventId), PipelineBuilder.PlaylistName), ct);
 
-            var e = await store.GetAsync(eventId, ct);
-            if (e is not null && EventStateMachine.IsOnAir(e.State)) await store.SetStateAsync(eventId, EventState.Ended, "Operator", ct);
-            if (_session is not null) await store.EndSessionAsync(_session.Id, ct);
+            var e = await _store.GetAsync(eventId, ct);
+            if (e is not null && EventStateMachine.IsOnAir(e.State)) await _store.SetStateAsync(eventId, EventState.Ended, "Operator", ct);
+            if (_session is not null) await _store.EndSessionAsync(_session.Id, ct);
             _session = null;
-            LiveEventId = null;
+            DeleteMarker();
         }
         finally
         {
@@ -136,14 +318,25 @@ public sealed class LiveSessionService(
         return Task.Run(() => FinaliseMastersAsync(eventId, CancellationToken.None), CancellationToken.None);
     }
 
+    /// <summary>App closing while live: stop FFmpeg, keep the playlist open and the event Live (manual resume).</summary>
+    public async Task SuspendForShutdownAsync()
+    {
+        _healCts.Cancel();
+        _watchdog.Change(Timeout.Infinite, Timeout.Infinite);
+        var id = LiveEventId;
+        LiveEventId = null;
+        await _runner.StopAsync(endPlaylist: false);
+        if (id is not null && ReadMarker(_paths) is { } m) WriteMarker(m with { ClosedByOperator = true });
+    }
+
     /// <summary>FR-REC-02: remux each fragmented master into a normal MP4 with <c>+faststart</c>.</summary>
     public async Task FinaliseMastersAsync(Guid eventId, CancellationToken ct)
     {
         var ok = true;
-        var dir = paths.EventMasterDir(eventId);
+        var dir = _paths.EventMasterDir(eventId);
         if (!Directory.Exists(dir)) return;
-        var known = (await store.GetRecordingsAsync(eventId, ct)).ToDictionary(r => r.Path, StringComparer.OrdinalIgnoreCase);
-        var exe = locator.RequireFfmpeg();
+        var known = (await _store.GetRecordingsAsync(eventId, ct)).ToDictionary(r => r.Path, StringComparer.OrdinalIgnoreCase);
+        var exe = _locator.RequireFfmpeg();
 
         foreach (var file in Directory.EnumerateFiles(dir, "master_*.mp4").Order())
         {
@@ -157,49 +350,81 @@ public sealed class LiveSessionService(
             {
                 File.Move(tmp, file, overwrite: true);
                 var duration = await ProbeDurationAsync(file, ct);
-                await store.UpsertRecordingAsync(new Recording
+                await _store.UpsertRecordingAsync(new Recording
                 {
                     EventId = eventId, Path = file, SizeBytes = new FileInfo(file).Length, DurationSec = duration, Finalized = true,
                 }, ct);
-                logger.LogInformation("Finalised master {File} ({Duration:0.0}s)", file, duration);
+                _logger.LogInformation("Finalised master {File} ({Duration:0.0}s)", file, duration);
             }
             else
             {
                 ok = false;
                 File.Delete(tmp);
                 // The fragmented file is still playable; keep it and record it as not finalised.
-                await store.UpsertRecordingAsync(new Recording { EventId = eventId, Path = file, SizeBytes = new FileInfo(file).Length }, ct);
-                logger.LogError("Finalising {File} failed: {Err}", file, r.Stderr);
+                await _store.UpsertRecordingAsync(new Recording { EventId = eventId, Path = file, SizeBytes = new FileInfo(file).Length }, ct);
+                _logger.LogError("Finalising {File} failed: {Err}", file, r.Stderr);
             }
         }
         MasterFinalised?.Invoke(eventId, ok);
     }
 
+    // ---- crash/power-loss resume marker (FR-OPS-04) ----
+    public static LiveMarker? ReadMarker(AppPaths paths)
+    {
+        var file = Path.Combine(paths.DataRoot, "live-session.json");
+        try { return File.Exists(file) ? JsonSerializer.Deserialize<LiveMarker>(File.ReadAllText(file)) : null; }
+        catch (Exception ex) when (ex is JsonException or IOException or NotSupportedException) { return null; }
+    }
+
+    private void WriteMarker(LiveMarker m)
+    {
+        try { File.WriteAllText(MarkerFile, JsonSerializer.Serialize(m)); }
+        catch (IOException ex) { _logger.LogWarning(ex, "Could not write the live-session marker"); }
+    }
+
+    private void DeleteMarker()
+    {
+        try { File.Delete(MarkerFile); }
+        catch (IOException) { }
+    }
+
+    // ---- helpers ----
+    private async Task<bool> SetStateIfAsync(Guid eventId, EventState from, EventState to, CancellationToken ct = default)
+    {
+        try
+        {
+            var e = await _store.GetAsync(eventId, ct);
+            if (e?.State != from) return false;
+            await _store.SetStateAsync(eventId, to, from == EventState.Live && to == EventState.Paused && _healing ? "System" : "Operator", ct);
+            await SafeNotify(eventId, to);
+            return true;
+        }
+        catch (InvalidOperationException ex)
+        {
+            _logger.LogWarning(ex, "State change {From}->{To} skipped", from, to);
+            return false;
+        }
+    }
+
+    private async Task AddIncidentAsync(IncidentType type, string detail)
+    {
+        if (_session is not { } s) return;
+        try { await _store.AddIncidentAsync(new Incident { SessionId = s.Id, Type = type, Detail = detail }); }
+        catch (Exception ex) { _logger.LogWarning(ex, "Could not record incident"); }
+    }
+
     private async Task<double?> ProbeDurationAsync(string file, CancellationToken ct)
     {
-        var probe = locator.FindFfprobe();
+        var probe = _locator.FindFfprobe();
         if (probe is null) return null;
         var r = await FfmpegRunner.RunAsync(probe, ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", file], TimeSpan.FromSeconds(30), ct);
         return double.TryParse(r.Stdout.Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var d) ? d : null;
     }
 
-    private void OnExited(int code, bool unexpected)
-    {
-        if (!unexpected || LiveEventId is not { } eventId) return;
-        var detail = runner.RecentLog.LastOrDefault() ?? $"exit code {code}";
-        logger.LogWarning("Pipeline for {EventId} failed: {Detail}", eventId, detail);
-        if (_session is { } s)
-        {
-            _ = store.AddIncidentAsync(new Incident { SessionId = s.Id, Type = IncidentType.FfmpegCrash, Detail = detail });
-        }
-        // The event stays Live: guests keep the page and their player retries; the operator can resume.
-        PipelineFailed?.Invoke(eventId, detail);
-    }
-
     private async Task SafeNotify(Guid eventId, EventState state)
     {
         try { await Notifier.EventStateChangedAsync(eventId, state); }
-        catch (Exception ex) { logger.LogWarning(ex, "Could not notify guests"); }
+        catch (Exception ex) { _logger.LogWarning(ex, "Could not notify guests"); }
     }
 
     private static async Task<string> ReadShared(string path)
