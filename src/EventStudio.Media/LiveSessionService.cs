@@ -43,6 +43,7 @@ public sealed class LiveSessionService
     private bool _autoPaused;
     private bool _masterStopped;
     private bool _healing;
+    private bool _killedByWatchdog;
 
     public LiveSessionService(ILiveEventStore store, LivePipelineRunner runner, FfmpegLocator locator, AppPaths paths, ILogger<LiveSessionService> logger)
     {
@@ -159,6 +160,7 @@ public sealed class LiveSessionService
         _startedAt = DateTimeOffset.UtcNow;
         _lastFrame = 0;
         _lastFrameAt = _startedAt;
+        _killedByWatchdog = false;
         return cmd;
     }
 
@@ -180,6 +182,7 @@ public sealed class LiveSessionService
         {
             _logger.LogWarning("No new video frames for {Seconds:0}s — restarting the pipeline", (now - _lastFrameAt).TotalSeconds);
             _lastFrameAt = now; // don't kill twice
+            _killedByWatchdog = true;
             await AddIncidentAsync(IncidentType.DeviceLost, "No video frames (camera disconnected or frozen)");
             _runner.Kill(); // → OnExited(unexpected) → back-off restart
             return;
@@ -208,6 +211,7 @@ public sealed class LiveSessionService
         _ = AddIncidentAsync(IncidentType.FfmpegCrash, detail);
         PipelineFailed?.Invoke(eventId, detail);
 
+        var failedRun = ranFor < QuickFailure || _lastFrame == 0 || _killedByWatchdog;
         _healing = true;
         var attempt = ++_attempt;
         var delay = Backoff[Math.Min(attempt - 1, Backoff.Length - 1)];
@@ -215,8 +219,9 @@ public sealed class LiveSessionService
         Healing?.Invoke(eventId, attempt, delay, detail);
         _ = Task.Run(async () =>
         {
-            // Repeated quick failures: the camera is probably gone — show guests "We'll be right back".
-            if (ranFor < QuickFailure && attempt >= 2 && !_autoPaused)
+            // Repeated failed runs (no video at all, stalled, or died at once): the camera is probably gone —
+            // show guests "We'll be right back" (D-035).
+            if (failedRun && attempt >= 2 && !_autoPaused)
             {
                 if (await SetStateIfAsync(eventId, EventState.Live, EventState.Paused)) _autoPaused = true;
             }
