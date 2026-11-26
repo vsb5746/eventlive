@@ -20,6 +20,8 @@ public sealed partial class ShellViewModel : ObservableObject
     public const int StudioTab = 1;
     public const int SettingsTab = 2;
     private readonly IServiceProvider _services;
+    private readonly EventStudio.Web.Engagement.ChatService _chat;
+    private readonly EngagementStore _engagement;
 
     private readonly EventService _events;
     private readonly LinkService _links;
@@ -27,8 +29,11 @@ public sealed partial class ShellViewModel : ObservableObject
     private readonly ILogger<ShellViewModel> _logger;
 
     public ShellViewModel(StudioViewModel studio, EventsViewModel events, SettingsViewModel settings, EventService eventService,
-        LinkService links, CertificateService certificates, IServiceProvider services, AppPaths paths, ILogger<ShellViewModel> logger)
+        LinkService links, CertificateService certificates, IServiceProvider services, AppPaths paths,
+        EventStudio.Web.Engagement.ChatService chat, EngagementStore engagement, ILogger<ShellViewModel> logger)
     {
+        _chat = chat;
+        _engagement = engagement;
         Studio = studio;
         Events = events;
         Settings = settings;
@@ -107,6 +112,7 @@ public sealed partial class ShellViewModel : ObservableObject
         SelectedTab = StudioTab;
 
         await Studio.GoLiveCommand.ExecuteAsync(null);
+        if (Studio.IsLive) await _chat.PostHostAsync(e.Id, "Pure Heart Events", "Self-test: hello from the host!");
         var localLink = link.Replace(new Uri(link).Authority, $"localhost:{new Uri(link).Port}", StringComparison.Ordinal);
         await File.WriteAllTextAsync(Path.Combine(_paths.DataRoot, "selftest.json"), JsonSerializer.Serialize(new
         {
@@ -123,6 +129,16 @@ public sealed partial class ShellViewModel : ObservableObject
         {
             await Task.Delay(TimeSpan.FromSeconds(secs));
             await Studio.EndCoreAsync(confirm: false);
+            // FR-EVT-09 / FR-MOD-05: export the report and chat like the operator would.
+            var report = await _engagement.BuildReportAsync(e.Id);
+            var ended = await _events.GetAsync(e.Id);
+            if (report is not null && ended is not null)
+            {
+                var dir = _paths.EventExportsDir(AppPaths.Folder(e.Id));
+                Directory.CreateDirectory(dir);
+                await File.WriteAllTextAsync(Path.Combine(dir, "report.csv"), ReportExporter.Csv(report, ended));
+                await ModerationViewModel.ExportChatAsync(_engagement, _paths, ended);
+            }
             Events.Filter = EventFilter.Past;
             await Events.LoadAsync();
             Events.SelectedRow = Events.Rows.FirstOrDefault(r => r.Event.Id == e.Id);

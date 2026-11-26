@@ -31,6 +31,23 @@
       <TextBox Text="{Binding BusinessName, UpdateSourceTrigger=PropertyChanged}" Width="360" HorizontalAlignment="Left" Margin="0,4,0,0" />
     </StackPanel>
 
+    <StackPanel x:Name="BrandingSection">
+      <TextBlock Style="{StaticResource H}" Text="Branding and chat" />
+      <StackPanel Orientation="Horizontal">
+        <Border BorderBrush="#DDD" BorderThickness="1" Width="140" Height="60" Margin="0,0,10,0">
+          <Image Source="{Binding LogoImage}" Stretch="Uniform" />
+        </Border>
+        <StackPanel VerticalAlignment="Center">
+          <Button Content="Choose logo…" Command="{Binding ChooseLogoCommand}" Padding="10,4" Margin="0,0,0,4" />
+          <Button Content="Remove" Command="{Binding RemoveLogoCommand}" Padding="10,4" />
+        </StackPanel>
+      </StackPanel>
+      <TextBlock Style="{StaticResource Note}" Text="Shown small at the bottom of guest pages next to &quot;Streamed by …&quot;. PNG with a transparent background looks best." Margin="0,4,0,0" />
+      <TextBlock Text="Words to hide in chat (one per line)" Margin="0,10,0,4" />
+      <TextBox Text="{Binding WordFilter}" AcceptsReturn="True" TextWrapping="Wrap" Height="80" Width="360" HorizontalAlignment="Left" VerticalScrollBarVisibility="Auto" />
+      <TextBlock Style="{StaticResource Note}" Text="Matching words are replaced with **** for everyone. Applies to new messages after you press Save settings." />
+    </StackPanel>
+
     <StackPanel x:Name="InternetSection">
       <TextBlock Style="{StaticResource H}" Text="Internet access (guests outside your Wi-Fi)" />
       <TextBlock Style="{StaticResource Note}" Text="Guests reach this PC through your own domain name with a free HTTPS certificate from Let's Encrypt. Your router must forward ports 80 and 443 to this PC, and your internet provider must give you a public IP address (not shared / CGNAT)." />

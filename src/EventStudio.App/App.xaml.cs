@@ -76,7 +76,11 @@ public partial class App : Application
         builder.Services.AddSingleton(sp => new NetworkCheckService(
             new UpnpClient(new HttpClient { Timeout = TimeSpan.FromSeconds(5) }, sp.GetRequiredService<ILogger<UpnpClient>>()),
             sp.GetRequiredService<ILogger<NetworkCheckService>>()));
+        builder.Services.AddSingleton(sp => new EventStudio.Web.Engagement.ChatService(sp.GetRequiredService<EngagementStore>(),
+            sp.GetRequiredService<EventService>(), TimeProvider.System) { WordFilter = () => settings.ChatWordFilter });
+        builder.Services.AddSingleton<EventStudio.Web.Engagement.ViewerTracker>();
         builder.Services.AddSingleton<WebHostController>();
+        builder.Services.AddSingleton<ModerationViewModel>();
         builder.Services.AddSingleton<LinkService>();
         builder.Services.AddSingleton<SettingsViewModel>();
         builder.Services.AddTransient<SetupWizardViewModel>();

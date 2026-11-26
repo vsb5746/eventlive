@@ -55,6 +55,28 @@ try {
     };
   }));
   await page.screenshot({ path: join(outDir, 'player-live.png') });
+
+  // M2: chat as a guest, see the host's message and the viewer count (FR-WEB-05/06).
+  try {
+    await page.waitForSelector('#messages li.host', { timeout: 20_000 });
+    result.hostMessageSeen = true;
+    if (!(await page.isHidden('#name-form'))) {
+      await page.fill('#name-input', 'E2E Guest');
+      await page.click('#name-form button');
+    }
+    await page.waitForSelector('#chat-form:not([hidden])', { timeout: 10_000 });
+    await page.fill('#chat-input', 'Hello from the E2E test 🎉');
+    await page.click('#chat-form button');
+    await page.waitForFunction(() => [...document.querySelectorAll('#messages li')].some(li => li.textContent.includes('Hello from the E2E test')), null, { timeout: 10_000 });
+    result.chatRoundTrip = true;
+    await page.click('.react[data-kind="heart"]');
+    result.viewerCountText = await page.textContent('#viewers');
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: join(outDir, 'player-chat.png') });
+  } catch (e) {
+    result.chatError = String(e);
+  }
+  if (!result.hostMessageSeen || !result.chatRoundTrip) { result.ok = false; result.error = result.error || 'chat check failed'; }
   result.ok = result.videoWidth > 0 && result.currentTime > 5 && !result.paused && result.liveBadge;
   if (result.latencyMs !== null && result.latencyMs > 15_000) { result.ok = false; result.error = 'delay above 15 s (NFR-01)'; }
   if (result.firstFrameMs > 10_000) { result.ok = false; result.error = 'first frame took more than 10 s'; }

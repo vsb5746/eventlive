@@ -44,6 +44,12 @@ public sealed class AppSettings
     /// <summary>Upload speed from the ISP plan or a speed test, in Mbps (FR-NET-07 Mode A). 0 = unknown.</summary>
     public double UploadMbps { get; set; }
 
+    /// <summary>FR-MOD-03: words masked in guest chat (one per entry).</summary>
+    public List<string> ChatWordFilter { get; set; } = [];
+
+    /// <summary>FR-WEB-11: business logo file name inside the data folder's <c>assets</c> (null = none).</summary>
+    public string? LogoFile { get; set; }
+
     /// <summary>The setup wizard has been completed (or skipped) once (FR-SETUP).</summary>
     public bool SetupCompleted { get; set; }
     public string? FfmpegPath { get; set; }
