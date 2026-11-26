@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.2 — 2026-11-27 — Install without administrator rights
+
+- Installer now offers **Install for me only**: no administrator rights, installs to `%LocalAppData%\Programs`, Start-menu
+  shortcut for that user, "Start with Windows" per user. "Install for all users" (with the firewall rule) stays the
+  default. Silent per-user install: `/CURRENTUSER` (D-041, NFR-06).
+- Data folder falls back to `%LocalAppData%\EventStudio` when `%ProgramData%` is not writable.
+- Windows E2E: a real standard (non-admin) Windows account installs, runs (goes live, ends) and uninstalls the app.
+
 ## 0.5.1 — 2026-11-26 — Guest page matches the app
 
 - Guest page restyled in the same "night event" look as the desktop app: dark background with a soft glow, the

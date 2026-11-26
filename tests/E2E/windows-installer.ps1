@@ -1,6 +1,7 @@
 <#
 .SYNOPSIS
-  AT-M3 #5: install, run, upgrade (data kept), uninstall keeping data, uninstall deleting data.
+  AT-M3 #5: install, run, upgrade (data kept), uninstall keeping data, uninstall deleting data;
+  then "Install for me only" + run + uninstall as a standard (non-admin) user (D-041).
   Needs two installers built from the same app with different versions.
 #>
 param(
@@ -92,6 +93,48 @@ $r.dataStillThereAfterReinstall = Test-Path (Join-Path $data "eventstudio.db")
 $r.uninstallDeleteExit = Uninstall "/DELETEDATA=1"
 $r.dataDeleted = -not (Test-Path $data)
 if (-not $r.dataDeleted) { $failures += "uninstall(delete): data folder still exists" }
+
+# 6. "Install for me only" as a real standard user (no administrator rights at all, D-041)
+Write-Host "[installer-test] 6/6 per-user install as a standard user  $(Get-Date -Format HH:mm:ss)"
+$userName = "esstd"
+$plain = "Es-" + [guid]::NewGuid().ToString("N").Substring(0, 16) + "!a1"
+net user $userName $plain /add /y | Out-Null
+net localgroup Administrators | Out-String | ForEach-Object { $r.stdUserIsAdmin = $_ -match "\b$userName\b" }
+$cred = New-Object System.Management.Automation.PSCredential($userName, (ConvertTo-SecureString $plain -AsPlainText -Force))
+$userLog = Join-Path $env:PUBLIC "es-peruser-install.log"
+function AsUser($file, [string[]]$argList, [int]$timeoutMs) {
+    $p = Start-Process -FilePath $file -ArgumentList $argList -Credential $cred -LoadUserProfile -WorkingDirectory $env:PUBLIC -PassThru
+    if (-not $p.WaitForExit($timeoutMs)) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; return "timeout" }
+    return $p.ExitCode
+}
+# The standard user must be able to read the setup file.
+$pubSetup = Join-Path $env:PUBLIC (Split-Path $SetupV2 -Leaf)
+Copy-Item $SetupV2 $pubSetup -Force
+$r.perUserInstallExit = AsUser $pubSetup @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/LOG=`"$userLog`"") 180000
+$userApp = "C:\Users\$userName\AppData\Local\Programs\EventStudio"
+$r.perUserExe = Test-Path (Join-Path $userApp "EventStudio.exe")
+$r.perUserStartMenu = Test-Path "C:\Users\$userName\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\EventStudio.lnk"
+$r.perUserNothingInProgramFiles = -not (Test-Path (Join-Path $app "EventStudio.exe"))
+$r.perUserNoFirewallRule = -not (FirewallRule)
+if ($r.perUserExe) {
+    # Run the installed app as the standard user: it must start, go live and end without elevation.
+    Start-Process -FilePath (Join-Path $userApp "EventStudio.exe") -ArgumentList "--self-test", "--self-test-end-after=15" -Credential $cred -LoadUserProfile -WorkingDirectory $env:PUBLIC | Out-Null
+    for ($i = 0; $i -lt 120 -and -not (Test-Path (Join-Path $data "selftest-ended.json")); $i++) { Start-Sleep -Milliseconds 500 }
+    $r.perUserSelfTestEnded = Test-Path (Join-Path $data "selftest-ended.json")
+    Get-Process EventStudio, ffmpeg -ErrorAction SilentlyContinue | Stop-Process -Force
+    Start-Sleep -Seconds 2
+    $r.perUserUninstallExit = AsUser (Join-Path $userApp "unins000.exe") @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DELETEDATA=1") 120000
+    for ($i = 0; $i -lt 60 -and (Test-Path (Join-Path $userApp "EventStudio.exe")); $i++) { Start-Sleep -Milliseconds 500 }
+    $r.perUserRemoved = -not (Test-Path (Join-Path $userApp "EventStudio.exe"))
+}
+else {
+    Get-Content $userLog -Tail 40 -ErrorAction SilentlyContinue | Write-Host
+}
+foreach ($k in "perUserExe", "perUserStartMenu", "perUserNothingInProgramFiles", "perUserNoFirewallRule", "perUserSelfTestEnded", "perUserRemoved") {
+    if (-not $r[$k]) { $failures += "per-user: $k is false" }
+}
+if ($r.stdUserIsAdmin) { $failures += "per-user: test account is unexpectedly an administrator" }
+net user $userName /delete | Out-Null
 
 $r.failures = $failures
 $r.Remove("dataAcl")

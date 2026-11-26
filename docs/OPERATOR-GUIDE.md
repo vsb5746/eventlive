@@ -2,6 +2,34 @@
 
 > Full guide is written in M1–M3. Until internet access is set up (below), guest links work on the **same Wi-Fi** only.
 
+## Install EventStudio
+
+1. Download **EventStudio-Setup** from the latest green **Windows E2E** run on `main` (GitHub → Actions), unzip it and
+   run `EventStudio-Setup-x.y.z.exe`. Windows SmartScreen: **More info → Run anyway** (the installer is not signed yet).
+2. The installer asks **who to install for**:
+   - **Install for all users (recommended)** — needs an administrator once. Installs to Program Files and allows
+     guests through Windows Firewall automatically.
+   - **Install for me only** — **no administrator rights needed**. Installs to your own folder
+     (`%LocalAppData%\Programs\EventStudio`) with a Start-menu shortcut for you only.
+3. EventStudio itself always runs as a normal user; it never needs "Run as administrator".
+
+**"Install for me only" and Windows Firewall.** Adding a firewall rule is the one thing Windows reserves for
+administrators. Without it, you can preview and test on this PC (open the guest link in a browser on the same PC),
+but phones and other computers cannot reach the guest page. To fix it once, any of:
+
+- In EventStudio: **Settings → Internet access → Allow through Windows Firewall** and have an administrator type
+  their password in the Windows prompt; or
+- an administrator runs this once in an elevated PowerShell (adjust the user name in the path):
+
+  ```powershell
+  netsh advfirewall firewall add rule name="EventStudio (guests)" dir=in action=allow protocol=TCP localport=80,443,8080 program="C:\Users\<user>\AppData\Local\Programs\EventStudio\EventStudio.exe" profile=any
+  ```
+- or, when Windows Firewall pops up the first time you go live, an administrator approves it for **Private networks**.
+
+Your events, recordings and settings are kept in `C:\ProgramData\EventStudio` (or `%LocalAppData%\EventStudio` if that
+folder is locked on your PC). **Portable alternative:** unzip **EventStudio-portable-win-x64** anywhere in your own
+folders and run `EventStudio.exe` — also no administrator needed, same firewall note.
+
 ## Let guests watch from anywhere (one-time setup)
 
 You need: a domain name you control, ports 80 and 443 forwarded to this PC, and a public (not shared/CGNAT) internet
