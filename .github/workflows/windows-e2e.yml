@@ -7,6 +7,9 @@ on:
   push:
   workflow_dispatch:
 
+permissions:
+  contents: write   # to publish screenshots/metrics to the e2e-evidence branch
+
 jobs:
   e2e:
     runs-on: windows-latest
@@ -85,3 +88,20 @@ jobs:
           name: windows-e2e-evidence
           path: e2e-out
           retention-days: 14
+
+      - name: Publish evidence to the e2e-evidence branch
+        if: always()
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP "evidence"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          Copy-Item -Recurse -Force e2e-out/* $dir -ErrorAction SilentlyContinue
+          Set-Content (Join-Path $dir "RUN.txt") "Run: ${{ github.run_id }}`nBranch: ${{ github.ref_name }}`nCommit: ${{ github.sha }}"
+          Push-Location $dir
+          git init -q -b e2e-evidence
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -A
+          git commit -q -m "E2E evidence for run ${{ github.run_id }} (${{ github.ref_name }})"
+          git push -f -q "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}" e2e-evidence
+          Pop-Location

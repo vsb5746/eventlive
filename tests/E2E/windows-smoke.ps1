@@ -58,7 +58,7 @@ Save-Screenshot (Join-Path $OutDir "app-$Source.png")
 # Real browser playback.
 $playerOut = Join-Path $OutDir "player-$Source"
 New-Item -ItemType Directory -Force -Path $playerOut | Out-Null
-Push-Location (Join-Path $PSScriptRoot)
+Push-Location $PSScriptRoot
 node play.mjs "http://localhost:$Port/" $playerOut msedge
 $playOk = $LASTEXITCODE -eq 0
 Pop-Location
@@ -87,4 +87,5 @@ Copy-Item -Force $playlist (Join-Path $OutDir "index-$Source.m3u8") -ErrorAction
 $summary.failures = $failures
 $summary | ConvertTo-Json | Tee-Object -FilePath (Join-Path $OutDir "summary-$Source.json")
 
+Get-Content (Join-Path $playerOut "player-result.json") -ErrorAction SilentlyContinue | Write-Host
 if ($failures.Count -gt 0) { Write-Error ("Smoke test failed: " + ($failures -join "; ")) }
