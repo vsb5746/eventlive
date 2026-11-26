@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.5.0 — 2026-11-26 — M3: hardening (4-hour soak test deferred)
+
+- Self-healing stream: restarts by itself after an FFmpeg crash (1/2/5/10 s back-off, same playlist, guests' players
+  continue) and after a frozen/unplugged camera (10 s frame watchdog); repeated failures show guests "We'll be right
+  back" and switch back to live when the camera returns (FR-LIVE-07, FR-SRC-09).
+- Crash handling: crash report file, offer to restart; after a crash or power cut the live event resumes
+  automatically with the same camera settings (FR-OPS-04).
+- Pre-flight checklist before Go Live with consent reminder (FR-LIVE-01, PRIV-04).
+- Warnings: disk < 10 GB (and master recording stopped below 2 GB while live keeps going), battery, Windows Update
+  restart pending / active hours, CPU % (NFR-05, FR-LIVE-05/09/10).
+- FFmpeg integrity check against the packaged SHA-256 (SEC-10).
+- Daily clean-up: expired replays and their chat/viewer data, IP hashes after 30 days, old crash reports (FR-REC-04,
+  PRIV-01/03).
+- Settings → Backup and support: back up / restore (optionally with recordings), diagnostics bundle, open logs
+  (FR-OPS-02/03).
+- Windows installer (Inno Setup): Program Files + shared data folder, firewall rule, shortcuts, optional start with
+  Windows, upgrade in place, uninstall keeps data unless chosen (§14). Install/upgrade/uninstall tested in CI (AT-M3 #5).
+
 ## 0.4.0 — 2026-11-26 — M2: engagement
 
 - Guest chat: name once (remembered), 300-character messages, emoji, links shown as text, last 200 on join, host messages

@@ -14,7 +14,8 @@ Full requirements & design: [docs/EventStudio-Requirements-and-Design.md](docs/E
 | **M1a — Events & guest page** | Events, private links/PIN/QR/invite, guest page states, protected media, Go Live/End, replay | Done — verified on a Windows runner |
 | **M1b — Internet access** | HTTPS (Let's Encrypt), firewall, UPnP/CGNAT/reachability, setup wizard, settings | Done — needs the owner's domain for a real Let's Encrypt test |
 | **M2 — Engagement** | Chat + moderation, viewer count/cap, pause overlay, reactions, .ics, branding, reports | Done — verified on a Windows runner |
-| M3 — Hardening | Self-healing FFmpeg, device reconnect, disk/power/update warnings, retention, backup/restore, installer, soak test | Next |
+| **M3 — Hardening** | Self-healing FFmpeg, device reconnect, disk/power/update warnings, retention, backup/restore, installer | Done (4-hour soak test deferred) |
+| M4 — Venue → Home Base | Pairing, SRT relay, control API, master upload | Next |
 | M2 — Engagement | Chat, moderation, viewer cap… | Not started |
 | M3 — Hardening | Self-healing, installer, soak test… | Not started |
 | M4 — Venue → Home Base | Pairing, SRT relay… | Not started |
@@ -61,6 +62,15 @@ Set `EVENTSTUDIO_DATA=C:\some\folder` to use a scratch data folder instead of `%
 
 On Linux/macOS everything except running the WPF app builds and tests (the FFmpeg integration tests need
 `ffmpeg` on PATH).
+
+## Install
+
+Download **EventStudio-Setup** from the latest "Windows E2E" run (Actions tab) and run it. Windows SmartScreen may warn
+because the installer isn't code-signed: **More info → Run anyway**. Upgrading = run a newer setup; your events stay.
+Uninstalling keeps events and recordings unless you choose to delete them.
+
+Build it yourself: install [Inno Setup 6](https://jrsoftware.org/isinfo.php), publish (below), then
+`iscc /DAppVersion=0.5.0 /DPublishDir=..\publish installer\EventStudio.iss`.
 
 ## Publish
 

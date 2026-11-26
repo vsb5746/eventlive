@@ -1,0 +1,87 @@
+<#
+.SYNOPSIS
+  AT-M3 #5: install, run, upgrade (data kept), uninstall keeping data, uninstall deleting data.
+  Needs two installers built from the same app with different versions.
+#>
+param(
+    [Parameter(Mandatory)] [string]$SetupV1,
+    [Parameter(Mandatory)] [string]$SetupV2,
+    [Parameter(Mandatory)] [string]$OutDir
+)
+$ErrorActionPreference = "Stop"
+New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+$app = Join-Path ${env:ProgramFiles} "EventStudio"
+$data = Join-Path $env:ProgramData "EventStudio"
+$failures = @()
+$r = [ordered]@{}
+Remove-Item Env:\EVENTSTUDIO_DATA -ErrorAction SilentlyContinue
+
+function Install($setup, $log) {
+    $p = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOG=`"$log`"" -Wait -PassThru
+    return $p.ExitCode
+}
+function Uninstall([string]$extra) {
+    $args = @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART")
+    if ($extra) { $args += $extra }
+    $p = Start-Process -FilePath (Join-Path $app "unins000.exe") -ArgumentList $args -Wait -PassThru
+    # The uninstaller hands over to a temporary copy of itself: wait until it has really finished.
+    for ($i = 0; $i -lt 120 -and ((Test-Path (Join-Path $app "EventStudio.exe")) -or (Get-Process -Name "_iu*", "unins*" -ErrorAction SilentlyContinue)); $i++) { Start-Sleep -Milliseconds 500 }
+    Start-Sleep -Seconds 2
+    return $p.ExitCode
+}
+function FirewallRule() { netsh advfirewall firewall show rule name="EventStudio (guests)" | Out-Null; return $LASTEXITCODE -eq 0 }
+function InstalledVersion() {
+    $k = Get-ChildItem "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall" | Get-ItemProperty | Where-Object { $_.DisplayName -eq "EventStudio" } | Select-Object -First 1
+    return $k.DisplayVersion
+}
+
+# 1. Fresh install
+$r.installExit = Install $SetupV1 (Join-Path $OutDir "install-v1.log")
+$r.v1Version = InstalledVersion
+$r.exeInstalled = Test-Path (Join-Path $app "EventStudio.exe")
+$r.ffmpegInstalled = Test-Path (Join-Path $app "ffmpeg\ffmpeg.exe")
+$r.dataDirCreated = Test-Path $data
+$r.firewallRule = FirewallRule
+$r.dataAcl = (icacls $data | Out-String)
+$r.usersCanModify = $r.dataAcl -match "BUILTIN\\Users:.*\(M\)"
+$r.startMenu = Test-Path (Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\EventStudio.lnk")
+foreach ($k in "exeInstalled", "ffmpegInstalled", "dataDirCreated", "firewallRule", "usersCanModify", "startMenu") { if (-not $r[$k]) { $failures += "install: $k is false" } }
+
+# 2. Run the installed app (self-test) so there is real data to keep
+$p = Start-Process -FilePath (Join-Path $app "EventStudio.exe") -ArgumentList "--self-test", "--self-test-end-after=20" -PassThru
+for ($i = 0; $i -lt 120 -and -not (Test-Path (Join-Path $data "selftest-ended.json")); $i++) { Start-Sleep -Milliseconds 500 }
+$r.selfTestEnded = Test-Path (Join-Path $data "selftest-ended.json")
+Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+Get-Process ffmpeg -ErrorAction SilentlyContinue | Stop-Process -Force
+Start-Sleep -Seconds 2
+$r.dbAfterRun = Test-Path (Join-Path $data "eventstudio.db")
+if (-not $r.selfTestEnded) { $failures += "installed app self-test did not finish" }
+$dbSize = (Get-Item (Join-Path $data "eventstudio.db")).Length
+
+# 3. Upgrade in place, data kept
+$r.upgradeExit = Install $SetupV2 (Join-Path $OutDir "install-v2.log")
+$r.v2Version = InstalledVersion
+if ($r.v2Version -eq $r.v1Version) { $failures += "upgrade: version did not change ($($r.v2Version))" }
+$r.dbKeptOnUpgrade = (Test-Path (Join-Path $data "eventstudio.db")) -and ((Get-Item (Join-Path $data "eventstudio.db")).Length -ge $dbSize)
+if (-not $r.dbKeptOnUpgrade) { $failures += "upgrade lost the database" }
+$r.uninstallEntries = @(Get-ChildItem "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall" | Get-ItemProperty | Where-Object { $_.DisplayName -eq "EventStudio" }).Count
+if ($r.uninstallEntries -ne 1) { $failures += "expected one installed copy after upgrade, found $($r.uninstallEntries)" }
+
+# 4. Uninstall, keep data (default)
+$r.uninstallKeepExit = Uninstall ""
+$r.appRemoved = -not (Test-Path (Join-Path $app "EventStudio.exe"))
+$r.dataKept = Test-Path (Join-Path $data "eventstudio.db")
+$r.firewallRemoved = -not (FirewallRule)
+foreach ($k in "appRemoved", "dataKept", "firewallRemoved") { if (-not $r[$k]) { $failures += "uninstall(keep): $k is false" } }
+
+# 5. Reinstall, uninstall deleting data
+Install $SetupV2 (Join-Path $OutDir "install-v2b.log") | Out-Null
+$r.dataStillThereAfterReinstall = Test-Path (Join-Path $data "eventstudio.db")
+$r.uninstallDeleteExit = Uninstall "/DELETEDATA=1"
+$r.dataDeleted = -not (Test-Path $data)
+if (-not $r.dataDeleted) { $failures += "uninstall(delete): data folder still exists" }
+
+$r.failures = $failures
+$r.Remove("dataAcl")
+$r | ConvertTo-Json -Depth 4 | Tee-Object -FilePath (Join-Path $OutDir "installer-summary.json")
+if ($failures.Count -gt 0) { Write-Error ("Installer test failed: " + ($failures -join "; ")) }

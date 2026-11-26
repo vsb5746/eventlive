@@ -8,7 +8,7 @@
     <!-- Lets the WPF project build (not run) on Linux CI / dev containers. -->
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
-    <Version>0.4.0</Version>
+    <Version>0.5.0</Version>
     <Company>EventStudio</Company>
     <Product>EventStudio</Product>
   </PropertyGroup>
