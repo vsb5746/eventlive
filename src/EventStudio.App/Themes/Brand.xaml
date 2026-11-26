@@ -107,18 +107,19 @@
   </Style>
 
   <!-- ===== Cards & pages ===== -->
+  <LinearGradientBrush x:Key="CardFill" StartPoint="0,0" EndPoint="0,1">
+    <GradientStop Color="#1C2040" Offset="0" />
+    <GradientStop Color="#161931" Offset="1" />
+  </LinearGradientBrush>
   <Style x:Key="Card" TargetType="Border">
-    <Setter Property="Background" Value="{StaticResource Surface}" />
+    <Setter Property="Background" Value="{StaticResource CardFill}" />
     <Setter Property="BorderBrush" Value="{StaticResource Stroke}" />
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="CornerRadius" Value="{StaticResource CardRadius}" />
     <Setter Property="Padding" Value="18" />
     <Setter Property="Margin" Value="0,0,0,14" />
-    <Setter Property="Effect">
-      <Setter.Value>
-        <DropShadowEffect Color="Black" BlurRadius="28" ShadowDepth="6" Direction="270" Opacity="0.35" />
-      </Setter.Value>
-    </Setter>
+    <!-- No DropShadowEffect: cards hold live content (preview, chat) and an effect would be re-run on every update
+         — expensive on PCs without a graphics card. A lighter top edge gives the "lifted" look instead. -->
   </Style>
 
   <!-- Pages fade + rise in whenever they become visible -->

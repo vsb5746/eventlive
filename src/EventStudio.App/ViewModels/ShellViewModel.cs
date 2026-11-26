@@ -67,6 +67,9 @@ public sealed partial class ShellViewModel : ObservableObject
 
     [ObservableProperty] public partial int SelectedTab { get; set; }
 
+    /// <summary>Narrow window (small laptop screens): sidebar shows icons only.</summary>
+    [ObservableProperty] public partial bool IsCompact { get; set; }
+
     public async Task InitializeAsync()
     {
         await Events.LoadAsync();

@@ -45,11 +45,11 @@
 
     <Grid>
       <Grid.ColumnDefinitions>
-        <ColumnDefinition Width="300" />
-        <ColumnDefinition Width="16" />
-        <ColumnDefinition Width="*" />
-        <ColumnDefinition Width="16" />
-        <ColumnDefinition Width="320" />
+        <ColumnDefinition Width="0.9*" MinWidth="230" MaxWidth="300" />
+        <ColumnDefinition Width="14" />
+        <ColumnDefinition Width="2*" MinWidth="330" />
+        <ColumnDefinition Width="14" />
+        <ColumnDefinition Width="0.9*" MinWidth="250" MaxWidth="320" />
       </Grid.ColumnDefinitions>
 
       <!-- ===== Event list ===== -->

@@ -77,11 +77,11 @@
 
     <Grid>
       <Grid.ColumnDefinitions>
-        <ColumnDefinition Width="300" />
-        <ColumnDefinition Width="16" />
-        <ColumnDefinition Width="*" />
-        <ColumnDefinition Width="16" />
-        <ColumnDefinition Width="310" />
+        <ColumnDefinition Width="0.85*" MinWidth="240" MaxWidth="300" />
+        <ColumnDefinition Width="14" />
+        <ColumnDefinition Width="2*" MinWidth="340" />
+        <ColumnDefinition Width="14" />
+        <ColumnDefinition Width="0.85*" MinWidth="240" MaxWidth="310" />
       </Grid.ColumnDefinitions>
 
       <!-- ===== Left: event + source ===== -->
@@ -163,20 +163,26 @@
             <ColumnDefinition Width="*" />
             <ColumnDefinition Width="Auto" />
           </Grid.ColumnDefinitions>
-          <!-- Preview frame: gradient border; glows coral while live -->
+          <!-- Glow layer (static, behind) + preview frame (no effect on the element that holds the video) -->
+          <Border CornerRadius="18" Background="#05060F" Margin="2">
+            <Border.Style>
+              <Style TargetType="Border">
+                <Setter Property="Effect"><Setter.Value><DropShadowEffect Color="#8B5CF6" BlurRadius="30" ShadowDepth="0" Opacity="0.25" /></Setter.Value></Setter>
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding IsLive}" Value="True">
+                    <Setter Property="Effect"><Setter.Value><DropShadowEffect Color="#FF3B5C" BlurRadius="40" ShadowDepth="0" Opacity="0.55" /></Setter.Value></Setter>
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </Border.Style>
+          </Border>
           <Border x:Name="Stage" CornerRadius="18" BorderThickness="2" Padding="2" Background="#05060F">
             <Border.Style>
               <Style TargetType="Border">
                 <Setter Property="BorderBrush" Value="{StaticResource Stroke}" />
-                <Setter Property="Effect">
-                  <Setter.Value><DropShadowEffect Color="#8B5CF6" BlurRadius="30" ShadowDepth="0" Opacity="0.25" /></Setter.Value>
-                </Setter>
                 <Style.Triggers>
                   <DataTrigger Binding="{Binding IsLive}" Value="True">
                     <Setter Property="BorderBrush" Value="{StaticResource LiveGradient}" />
-                    <Setter Property="Effect">
-                      <Setter.Value><DropShadowEffect Color="#FF3B5C" BlurRadius="40" ShadowDepth="0" Opacity="0.55" /></Setter.Value>
-                    </Setter>
                   </DataTrigger>
                 </Style.Triggers>
               </Style>
@@ -189,7 +195,6 @@
               </StackPanel>
               <Border Style="{StaticResource Pill}" Background="{StaticResource LiveGradient}" Margin="14" HorizontalAlignment="Left" VerticalAlignment="Top"
                       Visibility="{Binding IsLive, Converter={StaticResource BoolToVis}}">
-                <Border.Effect><DropShadowEffect Color="#FF3B5C" BlurRadius="16" ShadowDepth="0" Opacity="0.8" /></Border.Effect>
                 <StackPanel Orientation="Horizontal">
                   <Ellipse Style="{StaticResource PulseDot}" VerticalAlignment="Center" Margin="0,0,8,0" />
                   <TextBlock Text="LIVE  " Foreground="White" FontWeight="Bold" />
