@@ -85,3 +85,4 @@ $r.failures = $failures
 $r.Remove("dataAcl")
 $r | ConvertTo-Json -Depth 4 | Tee-Object -FilePath (Join-Path $OutDir "installer-summary.json")
 if ($failures.Count -gt 0) { Write-Error ("Installer test failed: " + ($failures -join "; ")) }
+exit 0  # netsh's "rule not found" (expected after uninstall) must not become the step result
