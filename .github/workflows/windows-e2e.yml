@@ -110,15 +110,6 @@ jobs:
         shell: pwsh
         run: tests/E2E/windows-smoke.ps1 -AppDir "$PWD/publish" -OutDir "$PWD/e2e-out" -Source camera
 
-      - name: Installer test - install, upgrade, uninstall (AT-M3 #5)
-        if: always()
-        timeout-minutes: 8
-        shell: pwsh
-        run: |
-          $v1 = Get-ChildItem installer\Output -Filter "EventStudio-Setup-*.exe" | Where-Object { $_.Name -match '^EventStudio-Setup-\d' } | Select-Object -First 1
-          $v2 = Get-Item installer\Output\EventStudio-Setup-upgrade-test.exe
-          tests/E2E/windows-installer.ps1 -SetupV1 $v1.FullName -SetupV2 $v2.FullName -OutDir "$PWD/e2e-out"
-
       - name: Setup wizard screenshots
         if: always()
         timeout-minutes: 6
@@ -148,3 +139,14 @@ jobs:
           git commit -q -m "E2E evidence for run ${{ github.run_id }} (${{ github.ref_name }})"
           git push -f -q "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}" e2e-evidence
           Pop-Location
+
+      - name: Installer test - install, upgrade, uninstall (AT-M3 #5)
+        if: always()
+        timeout-minutes: 8
+        shell: pwsh
+        # Runs last: twice the hosted runner has "lost communication" during this step (no log survives),
+        # so the screenshots and metrics above are already published if that happens again.
+        run: |
+          $v1 = Get-ChildItem installer\Output -Filter "EventStudio-Setup-*.exe" | Where-Object { $_.Name -match '^EventStudio-Setup-\d' } | Select-Object -First 1
+          $v2 = Get-Item installer\Output\EventStudio-Setup-upgrade-test.exe
+          tests/E2E/windows-installer.ps1 -SetupV1 $v1.FullName -SetupV2 $v2.FullName -OutDir "$PWD/e2e-out"
