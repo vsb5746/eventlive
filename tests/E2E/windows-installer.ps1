@@ -102,8 +102,14 @@ net user $userName $plain /add /y | Out-Null
 net localgroup Administrators | Out-String | ForEach-Object { $r.stdUserIsAdmin = $_ -match "\b$userName\b" }
 $cred = New-Object System.Management.Automation.PSCredential($userName, (ConvertTo-SecureString $plain -AsPlainText -Force))
 $userLog = Join-Path $env:PUBLIC "es-peruser-install.log"
+# Start-Process -Credential passes on this (admin) session's TEMP, which a standard user cannot write to; a real
+# logon would give the user their own. Give the test user a temp folder it owns (Inno Setup and .NET need one).
+$userTemp = Join-Path $env:PUBLIC "es-std-temp"
+New-Item -ItemType Directory -Force $userTemp | Out-Null
+icacls $userTemp /grant "${userName}:(OI)(CI)F" | Out-Null
+$userEnv = @{ TEMP = $userTemp; TMP = $userTemp }
 function AsUser($file, [string[]]$argList, [int]$timeoutMs) {
-    $p = Start-Process -FilePath $file -ArgumentList $argList -Credential $cred -LoadUserProfile -WorkingDirectory $env:PUBLIC -PassThru
+    $p = Start-Process -FilePath $file -ArgumentList $argList -Credential $cred -LoadUserProfile -WorkingDirectory $env:PUBLIC -Environment $userEnv -PassThru
     if (-not $p.WaitForExit($timeoutMs)) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; return "timeout" }
     return $p.ExitCode
 }
@@ -118,7 +124,7 @@ $r.perUserNothingInProgramFiles = -not (Test-Path (Join-Path $app "EventStudio.e
 $r.perUserNoFirewallRule = -not (FirewallRule)
 if ($r.perUserExe) {
     # Run the installed app as the standard user: it must start, go live and end without elevation.
-    Start-Process -FilePath (Join-Path $userApp "EventStudio.exe") -ArgumentList "--self-test", "--self-test-end-after=15" -Credential $cred -LoadUserProfile -WorkingDirectory $env:PUBLIC | Out-Null
+    Start-Process -FilePath (Join-Path $userApp "EventStudio.exe") -ArgumentList "--self-test", "--self-test-end-after=15" -Credential $cred -LoadUserProfile -WorkingDirectory $env:PUBLIC -Environment $userEnv | Out-Null
     for ($i = 0; $i -lt 120 -and -not (Test-Path (Join-Path $data "selftest-ended.json")); $i++) { Start-Sleep -Milliseconds 500 }
     $r.perUserSelfTestEnded = Test-Path (Join-Path $data "selftest-ended.json")
     Get-Process EventStudio, ffmpeg -ErrorAction SilentlyContinue | Stop-Process -Force
@@ -128,6 +134,7 @@ if ($r.perUserExe) {
     $r.perUserRemoved = -not (Test-Path (Join-Path $userApp "EventStudio.exe"))
 }
 else {
+    Write-Host "[installer-test] per-user setup exit code: $($r.perUserInstallExit). Log tail:"
     Get-Content $userLog -Tail 40 -ErrorAction SilentlyContinue | Write-Host
 }
 foreach ($k in "perUserExe", "perUserStartMenu", "perUserNothingInProgramFiles", "perUserNoFirewallRule", "perUserSelfTestEnded", "perUserRemoved") {
