@@ -1,0 +1,169 @@
+using EventStudio.Core.Media;
+using EventStudio.Media.Pipeline;
+
+namespace EventStudio.Media.Tests;
+
+public class PipelineBuilderTests
+{
+    private static readonly LiveOutputs Out = new()
+    {
+        HlsDir = Path.Combine("data", "events", "e1", "live"),
+        MasterDir = Path.Combine("data", "events", "e1", "master"),
+        StartedAt = new DateTimeOffset(2026, 11, 26, 9, 30, 0, TimeSpan.Zero),
+    };
+
+    private static StreamProfile Dshow(Action<SourceSpec>? _ = null) => new()
+    {
+        Source = new SourceSpec
+        {
+            Kind = SourceKind.DirectShow,
+            VideoDevice = "USB Video",
+            AudioDevice = "Microphone (USB Audio)",
+            Capability = new VideoCapability(null, "mjpeg", 1920, 1080, 5, 60),
+        },
+    };
+
+    private static string ValueAfter(IReadOnlyList<string> args, string flag, int occurrence = 0)
+    {
+        var idx = args.Select((a, i) => (a, i)).Where(x => x.a == flag).Select(x => x.i).ElementAt(occurrence);
+        return args[idx + 1];
+    }
+
+    private static string Graph(FfmpegCommand c) => ValueAfter(c.Arguments, "-filter_complex");
+
+    [Fact]
+    public void Dshow_input_uses_selected_mode_and_both_devices()
+    {
+        var c = PipelineBuilder.BuildLive(Dshow(), Out);
+        var a = c.Arguments;
+
+        ValueAfter(a, "-f").Should().Be("dshow");
+        ValueAfter(a, "-video_size").Should().Be("1920x1080");
+        ValueAfter(a, "-framerate").Should().Be("25");
+        ValueAfter(a, "-vcodec").Should().Be("mjpeg");
+        ValueAfter(a, "-i").Should().Be("video=USB Video:audio=Microphone (USB Audio)");
+        a.Should().NotContain("anullsrc=channel_layout=stereo:sample_rate=48000");
+    }
+
+    [Fact]
+    public void Normal_preset_produces_720p_2500k_hls_with_2s_keyframes()
+    {
+        var c = PipelineBuilder.BuildLive(Dshow(), Out);
+        var a = c.Arguments;
+
+        Graph(c).Should().Contain("scale=1280:720");
+        ValueAfter(a, "-b:v").Should().Be("2500k");
+        ValueAfter(a, "-maxrate").Should().Be("2500k");
+        ValueAfter(a, "-bufsize").Should().Be("5000k");
+        ValueAfter(a, "-g").Should().Be("50");
+        ValueAfter(a, "-force_key_frames").Should().Be("expr:gte(t,n_forced*2)");
+        ValueAfter(a, "-b:a").Should().Be("128k");
+        ValueAfter(a, "-hls_time").Should().Be("2");
+        ValueAfter(a, "-hls_list_size").Should().Be("0");
+        ValueAfter(a, "-hls_playlist_type").Should().Be("event");
+        ValueAfter(a, "-hls_flags").Should().Be("independent_segments+program_date_time");
+        c.HlsPlaylistPath.Should().Be(Path.Combine(Out.HlsDir!, "index.m3u8"));
+        ValueAfter(a, "-hls_segment_filename").Should().EndWith("seg_%05d.ts");
+    }
+
+    [Fact]
+    public void Master_is_fragmented_mp4_at_8mbps()
+    {
+        var c = PipelineBuilder.BuildLive(Dshow(), Out);
+        c.MasterPath.Should().EndWith("master_20261126_093000.mp4");
+        ValueAfter(c.Arguments, "-b:v", 1).Should().Be("8000k");
+        ValueAfter(c.Arguments, "-movflags").Should().Be("+frag_keyframe+empty_moov+default_base_moof");
+        Graph(c).Should().Contain("split=3[vlive0][vmaster][vprev0]");
+    }
+
+    [Fact]
+    public void No_master_and_no_preview_removes_those_outputs()
+    {
+        var p = Dshow() with { RecordMaster = false, EmitPreview = false };
+        var c = PipelineBuilder.BuildLive(p, Out);
+        c.MasterPath.Should().BeNull();
+        c.PreviewOnStdout.Should().BeFalse();
+        c.Arguments.Should().NotContain("pipe:1");
+        Graph(c).Should().Contain("null[vlive0]").And.NotContain(",split=");
+    }
+
+    [Theory]
+    [InlineData(EncoderKind.Nvenc, "h264_nvenc")]
+    [InlineData(EncoderKind.Qsv, "h264_qsv")]
+    [InlineData(EncoderKind.Amf, "h264_amf")]
+    [InlineData(EncoderKind.X264, "libx264")]
+    public void Uses_requested_encoder_for_live_and_master(EncoderKind enc, string name)
+    {
+        var c = PipelineBuilder.BuildLive(Dshow() with { Encoder = enc }, Out);
+        c.Arguments.Count(a => a == name).Should().Be(2);
+    }
+
+    [Fact]
+    public void Missing_microphone_feeds_silence()
+    {
+        var p = Dshow() with { Source = Dshow().Source with { AudioDevice = null } };
+        var c = PipelineBuilder.BuildLive(p, Out);
+        ValueAfter(c.Arguments, "-i").Should().Be("video=USB Video");
+        c.Arguments.Should().Contain("anullsrc=channel_layout=stereo:sample_rate=48000");
+        Graph(c).Should().Contain("[1:a]aresample");
+    }
+
+    [Fact]
+    public void Positive_offset_delays_audio_negative_delays_video()
+    {
+        Graph(PipelineBuilder.BuildLive(Dshow() with { AudioDelayMs = 200 }, Out)).Should().Contain("adelay=delays=200:all=1");
+        var neg = Graph(PipelineBuilder.BuildLive(Dshow() with { AudioDelayMs = -150 }, Out));
+        neg.Should().Contain("setpts=PTS+0.15/TB").And.NotContain("adelay");
+    }
+
+    [Theory]
+    [InlineData(DeinterlaceMode.Auto, "yadif=mode=0:deint=interlaced")]
+    [InlineData(DeinterlaceMode.On, "yadif=mode=0:deint=all")]
+    public void Deinterlace_modes(DeinterlaceMode mode, string expected) =>
+        Graph(PipelineBuilder.BuildLive(Dshow() with { Deinterlace = mode }, Out)).Should().Contain(expected);
+
+    [Fact]
+    public void Deinterlace_off_and_rotation_mirror()
+    {
+        var g = Graph(PipelineBuilder.BuildLive(Dshow() with { Deinterlace = DeinterlaceMode.Off, RotationDegrees = 90, Mirror = true }, Out));
+        g.Should().NotContain("yadif").And.Contain("transpose=1,hflip");
+    }
+
+    [Fact]
+    public void Rtsp_uses_tcp_transport()
+    {
+        var p = new StreamProfile { Source = new SourceSpec { Kind = SourceKind.Network, Url = "rtsp://cam.local/stream1" } };
+        var a = PipelineBuilder.BuildLive(p, Out).Arguments;
+        ValueAfter(a, "-rtsp_transport").Should().Be("tcp");
+        ValueAfter(a, "-i").Should().Be("rtsp://cam.local/stream1");
+    }
+
+    [Fact]
+    public void Rejects_unknown_url_schemes()
+    {
+        var p = new StreamProfile { Source = new SourceSpec { Kind = SourceKind.Network, Url = "file:///etc/passwd" } };
+        FluentActions.Invoking(() => PipelineBuilder.BuildLive(p, Out)).Should().Throw<ArgumentException>();
+    }
+
+    [Fact]
+    public void Restart_continues_playlist_with_discontinuity()
+    {
+        var c = PipelineBuilder.BuildLive(Dshow(), Out with { ContinueAtSegment = 123 });
+        ValueAfter(c.Arguments, "-hls_flags").Should().Contain("append_list").And.Contain("discont_start");
+        ValueAfter(c.Arguments, "-start_number").Should().Be("123");
+    }
+
+    [Theory]
+    [InlineData(600, 0)]
+    [InlineData(0, 45)]
+    public void Validates_ranges(int delay, int rotation) =>
+        FluentActions.Invoking(() => PipelineBuilder.BuildLive(Dshow() with { AudioDelayMs = delay, RotationDegrees = rotation }, Out))
+            .Should().Throw<ArgumentOutOfRangeException>();
+
+    [Fact]
+    public void Arguments_never_contain_shell_quoting()
+    {
+        // ProcessStartInfo.ArgumentList does the quoting; literal quotes would reach FFmpeg verbatim.
+        PipelineBuilder.BuildLive(Dshow(), Out).Arguments.Should().NotContain(a => a.StartsWith('"'));
+    }
+}

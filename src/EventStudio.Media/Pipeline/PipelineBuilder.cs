@@ -1,0 +1,222 @@
+using System.Globalization;
+using EventStudio.Core.Media;
+
+namespace EventStudio.Media.Pipeline;
+
+/// <summary>
+/// Builds FFmpeg argument lists from a <see cref="StreamProfile"/> (§9.3). Pure function → unit-tested.
+/// One FFmpeg process opens the device and produces every output (§9.2 single-process rule).
+/// Argument choices were validated against FFmpeg 6.1 (Linux, libx264) — hardware encoder flags must be
+/// re-validated on Windows with the shipped build (see docs/DECISIONS.md D-006).
+/// </summary>
+public static class PipelineBuilder
+{
+    public const string PlaylistName = "index.m3u8";
+    public const string SegmentPattern = "seg_%05d.ts";
+
+    private static string I(int v) => v.ToString(CultureInfo.InvariantCulture);
+    private static string I(double v) => v.ToString("0.###", CultureInfo.InvariantCulture);
+
+    public static FfmpegCommand BuildLive(StreamProfile profile, LiveOutputs outputs)
+    {
+        Validate(profile);
+        if (outputs.HlsDir is null) throw new ArgumentException("HlsDir is required for a live pipeline.", nameof(outputs));
+
+        var preset = QualityPresets.Get(profile.Preset);
+        var recordMaster = profile.RecordMaster && outputs.MasterDir is not null;
+        var args = new List<string>
+        {
+            "-hide_banner", "-loglevel", "warning",
+            "-stats_period", "1", "-progress", "pipe:2",
+        };
+
+        var (videoIn, audioIn) = AddInputs(args, profile);
+
+        // ---- filter graph -------------------------------------------------------------
+        var videoBranches = new List<string> { "vlive0" };
+        if (recordMaster) videoBranches.Add("vmaster");
+        if (profile.EmitPreview) videoBranches.Add("vprev0");
+
+        var vchain = new List<string>();
+        switch (profile.Deinterlace)
+        {
+            case DeinterlaceMode.Auto: vchain.Add("yadif=mode=0:deint=interlaced"); break;
+            case DeinterlaceMode.On: vchain.Add("yadif=mode=0:deint=all"); break;
+        }
+        switch (profile.RotationDegrees)
+        {
+            case 90: vchain.Add("transpose=1"); break;
+            case 180: vchain.Add("hflip,vflip"); break;
+            case 270: vchain.Add("transpose=2"); break;
+        }
+        if (profile.Mirror) vchain.Add("hflip");
+        if (profile.AudioDelayMs < 0)
+        {
+            vchain.Add($"setpts=PTS+{I(-profile.AudioDelayMs / 1000.0)}/TB");
+        }
+        vchain.Add("format=yuv420p");
+        vchain.Add(videoBranches.Count == 1
+            ? $"null[{videoBranches[0]}]"
+            : $"split={videoBranches.Count}{string.Concat(videoBranches.Select(b => $"[{b}]"))}");
+
+        var graph = new List<string>
+        {
+            $"[{videoIn}]{string.Join(',', vchain)}",
+            $"[vlive0]scale={I(preset.Width)}:{I(preset.Height)}:force_original_aspect_ratio=decrease," +
+            $"pad={I(preset.Width)}:{I(preset.Height)}:(ow-iw)/2:(oh-ih)/2,setsar=1[vlive]",
+        };
+        if (profile.EmitPreview)
+        {
+            // yuvj420p: the MJPEG encoder wants full-range input.
+            graph.Add($"[vprev0]scale={I(profile.PreviewWidth)}:-2,fps={I(profile.PreviewFps)},format=yuvj420p[vprev]");
+        }
+
+        var audioBranches = new List<string> { "alive" };
+        if (recordMaster) audioBranches.Add("amaster");
+        audioBranches.Add("ameter");
+        var achain = new List<string>
+        {
+            "aresample=async=1", // keeps A/V locked over long events (AT-M3 drift ≤100 ms)
+            "aformat=sample_rates=48000:channel_layouts=stereo",
+        };
+        if (profile.AudioDelayMs > 0) achain.Add($"adelay=delays={I(profile.AudioDelayMs)}:all=1");
+        achain.Add($"asplit={audioBranches.Count}{string.Concat(audioBranches.Select(b => $"[{b}]"))}");
+        graph.Add($"[{audioIn}]{string.Join(',', achain)}");
+
+        // FR-SRC-08 audio meters: 100 ms windows, per-channel peak printed to stderr.
+        graph.Add("[ameter]asetnsamples=n=4800,astats=metadata=1:reset=1:measure_perchannel=Peak_level:measure_overall=none," +
+                  "ametadata=mode=print:file='pipe\\:2',anullsink");
+
+        args.Add("-filter_complex");
+        args.Add(string.Join(';', graph));
+
+        // ---- output 1: live HLS ---------------------------------------------------------
+        args.AddRange(["-map", "[vlive]", "-map", "[alive]"]);
+        AddVideoEncoder(args, profile.Encoder, preset.VideoKbps, profile.Fps, live: true);
+        args.AddRange(["-c:a", "aac", "-b:a", $"{I(preset.AudioKbps)}k", "-ar", "48000", "-ac", "2"]);
+        AddHls(args, profile, outputs);
+
+        // ---- output 2: master MP4 (fragmented → survives crash/power loss) -------------
+        string? masterPath = null;
+        if (recordMaster)
+        {
+            masterPath = Path.Combine(outputs.MasterDir!, $"master_{outputs.StartedAt.UtcDateTime:yyyyMMdd_HHmmss}.mp4");
+            args.AddRange(["-map", "[vmaster]", "-map", "[amaster]"]);
+            AddVideoEncoder(args, profile.Encoder, profile.MasterVideoKbps, profile.Fps, live: false);
+            args.AddRange(["-c:a", "aac", "-b:a", $"{I(profile.MasterAudioKbps)}k", "-ar", "48000", "-ac", "2"]);
+            args.AddRange(["-f", "mp4", "-movflags", "+frag_keyframe+empty_moov+default_base_moof", masterPath]);
+        }
+
+        // ---- output 3: preview frames on stdout ----------------------------------------
+        if (profile.EmitPreview)
+        {
+            args.AddRange(["-map", "[vprev]", "-c:v", "mjpeg", "-q:v", "6", "-f", "mjpeg", "pipe:1"]);
+        }
+
+        return new FfmpegCommand(args, Path.Combine(outputs.HlsDir, PlaylistName), masterPath, profile.EmitPreview);
+    }
+
+    /// <summary>Command that finalises a fragmented master into a normal MP4 (FR-REC-02).</summary>
+    public static FfmpegCommand BuildFinaliseMaster(string fragmentedPath, string finalPath) => new(
+        ["-hide_banner", "-loglevel", "warning", "-y", "-i", fragmentedPath, "-map", "0", "-c", "copy", "-movflags", "+faststart", finalPath],
+        null, finalPath, false);
+
+    private static void Validate(StreamProfile p)
+    {
+        if (p.AudioDelayMs is < -500 or > 500) throw new ArgumentOutOfRangeException(nameof(p), "AudioDelayMs must be within ±500 ms (FR-SRC-06).");
+        if (p.RotationDegrees is not (0 or 90 or 180 or 270)) throw new ArgumentOutOfRangeException(nameof(p), "Rotation must be 0/90/180/270.");
+        if (p.Fps is < 1 or > 60) throw new ArgumentOutOfRangeException(nameof(p), "Fps must be 1–60.");
+        if (p.SegmentSeconds is < 1 or > 10) throw new ArgumentOutOfRangeException(nameof(p), "SegmentSeconds must be 1–10.");
+    }
+
+    /// <returns>Filter-graph labels of the video and audio inputs.</returns>
+    private static (string Video, string Audio) AddInputs(List<string> args, StreamProfile profile)
+    {
+        var src = profile.Source;
+        switch (src.Kind)
+        {
+            case SourceKind.DirectShow:
+            {
+                if (string.IsNullOrWhiteSpace(src.VideoDevice)) throw new ArgumentException("A video device is required.");
+                args.AddRange(["-f", "dshow", "-rtbufsize", "512M"]);
+                if (src.Capability is { } cap)
+                {
+                    args.AddRange(["-video_size", $"{I(cap.Width)}x{I(cap.Height)}"]);
+                    args.AddRange(["-framerate", I(Math.Clamp(profile.Fps, cap.MinFps, cap.MaxFps))]);
+                    if (cap.PixelFormat is not null) args.AddRange(["-pixel_format", cap.PixelFormat]);
+                    else if (cap.Codec is not null) args.AddRange(["-vcodec", cap.Codec]);
+                }
+                var spec = $"video={src.VideoDevice}";
+                if (!string.IsNullOrWhiteSpace(src.AudioDevice)) spec += $":audio={src.AudioDevice}";
+                args.AddRange(["-i", spec]);
+                if (!string.IsNullOrWhiteSpace(src.AudioDevice)) return ("0:v", "0:a");
+                AddSilence(args);
+                return ("0:v", "1:a");
+            }
+            case SourceKind.Network:
+            {
+                if (string.IsNullOrWhiteSpace(src.Url)) throw new ArgumentException("A camera URL is required.");
+                var url = src.Url.Trim();
+                if (url.StartsWith("rtsp://", StringComparison.OrdinalIgnoreCase) || url.StartsWith("rtsps://", StringComparison.OrdinalIgnoreCase))
+                {
+                    args.AddRange(["-rtsp_transport", "tcp"]); // FR-SRC-05 default
+                }
+                else if (!url.StartsWith("srt://", StringComparison.OrdinalIgnoreCase) && !url.StartsWith("rtmp://", StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new ArgumentException("Camera URL must start with rtsp://, srt:// or rtmp://.");
+                }
+                args.AddRange(["-i", url]);
+                if (src.NetworkHasAudio) return ("0:v", "0:a");
+                AddSilence(args);
+                return ("0:v", "1:a");
+            }
+            case SourceKind.TestPattern:
+                args.AddRange(["-re", "-f", "lavfi", "-i", $"testsrc2=size={I(profile.CaptureWidth)}x{I(profile.CaptureHeight)}:rate={I(profile.Fps)}"]);
+                args.AddRange(["-re", "-f", "lavfi", "-i", "sine=frequency=1000:sample_rate=48000"]);
+                return ("0:v", "1:a");
+            default:
+                throw new ArgumentOutOfRangeException(nameof(profile));
+        }
+    }
+
+    /// <summary>HLS needs an audio track; when the source has none, feed silence.</summary>
+    private static void AddSilence(List<string> args) =>
+        args.AddRange(["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000"]);
+
+    private static void AddVideoEncoder(List<string> args, EncoderKind encoder, int kbps, int fps, bool live)
+    {
+        args.AddRange(["-c:v", encoder.FfmpegName()]);
+        switch (encoder)
+        {
+            case EncoderKind.Nvenc:
+                args.AddRange(["-preset", live ? "p4" : "p5", "-rc", live ? "cbr" : "vbr", "-forced-idr", "1"]);
+                break;
+            case EncoderKind.Qsv:
+                args.AddRange(["-preset", live ? "medium" : "slow"]);
+                break;
+            case EncoderKind.Amf:
+                args.AddRange(["-quality", live ? "balanced" : "quality", "-rc", live ? "cbr" : "vbr_peak"]);
+                break;
+            case EncoderKind.X264:
+                args.AddRange(["-preset", live ? "veryfast" : "faster", "-sc_threshold", "0"]);
+                break;
+        }
+        args.AddRange(["-profile:v", "high", "-pix_fmt", "yuv420p"]);
+        args.AddRange(["-b:v", $"{I(kbps)}k", "-maxrate", $"{I(kbps)}k", "-bufsize", $"{I(kbps * 2)}k"]);
+        // Keyframe every 2 s regardless of encoder so HLS segments cut cleanly.
+        args.AddRange(["-g", I(fps * 2), "-force_key_frames", "expr:gte(t,n_forced*2)"]);
+        args.AddRange(["-fps_mode", "cfr", "-r", I(fps)]);
+    }
+
+    private static void AddHls(List<string> args, StreamProfile profile, LiveOutputs outputs)
+    {
+        var flags = "independent_segments+program_date_time";
+        if (outputs.ContinueAtSegment is not null) flags += "+append_list+discont_start";
+
+        args.AddRange(["-f", "hls", "-hls_time", I(profile.SegmentSeconds), "-hls_list_size", "0",
+            "-hls_playlist_type", "event", "-hls_flags", flags]);
+        if (outputs.ContinueAtSegment is { } n) args.AddRange(["-start_number", I(n)]);
+        args.AddRange(["-hls_segment_filename", Path.Combine(outputs.HlsDir!, SegmentPattern),
+            Path.Combine(outputs.HlsDir!, PlaylistName)]);
+    }
+}

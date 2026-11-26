@@ -1,0 +1,8 @@
+EventStudio uses the following third-party components:
+
+- FFmpeg (GPL build, run as a separate process; not linked) - https://ffmpeg.org - see tools/ffmpeg/LICENSE.txt and SOURCE.txt
+- hls.js 1.7.4 (Apache-2.0) - https://github.com/video-dev/hls.js - see web/vendor/hls.js/LICENSE
+- .NET / ASP.NET Core (MIT) - https://github.com/dotnet
+- CommunityToolkit.Mvvm (MIT) - https://github.com/CommunityToolkit/dotnet
+- Serilog, Serilog.Extensions.Hosting, Serilog.Sinks.File (Apache-2.0) - https://serilog.net
+Test-only: xUnit v3 (Apache-2.0), AwesomeAssertions (Apache-2.0).
