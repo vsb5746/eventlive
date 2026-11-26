@@ -46,7 +46,8 @@
         </StackPanel>
 
         <!-- 2. Camera -->
-        <StackPanel Visibility="{Binding Current.Section, Converter={StaticResource Step}, ConverterParameter=Camera}" DataContext="{Binding Studio}">
+        <StackPanel Visibility="{Binding Current.Section, Converter={StaticResource Step}, ConverterParameter=Camera}">
+        <StackPanel DataContext="{Binding Studio}">
           <TextBlock Text="Camera and sound" FontSize="22" FontWeight="SemiBold" />
           <TextBlock TextWrapping="Wrap" Margin="0,6,0,10" Text="Plug in the camera (or HDMI capture dongle) and microphone, choose them, then record a 10-second test and check it plays back with sound." />
           <TextBlock Text="Camera" FontWeight="SemiBold" />
@@ -71,6 +72,7 @@
               <ProgressBar Orientation="Vertical" Width="14" Minimum="-60" Maximum="0" Value="{Binding RightDb, Mode=OneWay}" Foreground="{StaticResource GoGreen}" />
             </StackPanel>
           </Grid>
+        </StackPanel>
         </StackPanel>
 
         <!-- 3. Encoder -->
