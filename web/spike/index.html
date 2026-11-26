@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>EventStudio – test stream</title>
+  <link rel="stylesheet" href="spike.css">
+</head>
+<body>
+  <main>
+    <h1>EventStudio test stream</h1>
+    <p id="status" role="status">Connecting…</p>
+    <div class="player">
+      <video id="video" controls playsinline muted autoplay></video>
+      <button id="unmute" type="button" hidden>🔇 Tap to unmute</button>
+    </div>
+    <p class="note">M0 technical spike — LAN only. Guest pages with private links arrive in M1.</p>
+  </main>
+  <script src="/vendor/hls.js/hls.light.min.js"></script>
+  <script src="spike.js"></script>
+</body>
+</html>

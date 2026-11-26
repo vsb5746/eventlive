@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <AssemblyName>EventStudio</AssemblyName>
+    <RootNamespace>EventStudio.App</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\EventStudio.Core\EventStudio.Core.csproj" />
+    <ProjectReference Include="..\EventStudio.Media\EventStudio.Media.csproj" />
+    <ProjectReference Include="..\EventStudio.Web\EventStudio.Web.csproj" />
+    <ProjectReference Include="..\EventStudio.Data\EventStudio.Data.csproj" />
+    <ProjectReference Include="..\EventStudio.Network\EventStudio.Network.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="CommunityToolkit.Mvvm" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" />
+    <PackageReference Include="Serilog" />
+    <PackageReference Include="Serilog.Extensions.Hosting" />
+    <PackageReference Include="Serilog.Sinks.File" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Bundled FFmpeg (fetched by tools/ffmpeg/get-ffmpeg.ps1) goes to .\ffmpeg\ next to the exe. -->
+    <None Include="..\..\tools\ffmpeg\*.exe;..\..\tools\ffmpeg\LICENSE*;..\..\tools\ffmpeg\SOURCE*.txt;..\..\tools\ffmpeg\SHA256*" LinkBase="ffmpeg" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

@@ -1,1 +1,59 @@
-# eventlive
+# EventStudio
+
+Self-hosted live streaming for private celebrations and business events — one Windows app that captures the
+camera, encodes, serves the guest web pages (HLS), chat and replays from your own PC. No subscriptions, no
+third-party streaming services.
+
+Full requirements & design: [docs/EventStudio-Requirements-and-Design.md](docs/EventStudio-Requirements-and-Design.md)
+
+## Status
+
+| Milestone | Scope | Status |
+|---|---|---|
+| **M0 — Technical spike** | WPF shell, device enumeration, FFmpeg capture → HLS, Kestrel serving it, preview | **Code complete — needs Windows acceptance test (AT-M0)** |
+| M1 — All-in-One MVP | Events, private links, guest pages, HTTPS, wizard… | Not started |
+| M2 — Engagement | Chat, moderation, viewer cap… | Not started |
+| M3 — Hardening | Self-healing, installer, soak test… | Not started |
+| M4 — Venue → Home Base | Pairing, SRT relay… | Not started |
+
+## Repository layout (§10.2)
+
+```text
+EventStudio.sln
+src/
+  EventStudio.App       WPF desktop app (Studio screen)            net10.0-windows
+  EventStudio.Core      Domain models, presets, state machine, settings
+  EventStudio.Media     Device discovery, encoder probe, pipeline builder, FFmpeg process mgmt
+  EventStudio.Web       Kestrel host: guest pages + HLS media endpoints
+  EventStudio.Data      EF Core + SQLite (M1)
+  EventStudio.Network   LAN/CGNAT helpers (UPnP, ACME, pairing later)
+web/                    Guest page assets (hls.js bundled locally)
+tools/ffmpeg/           get-ffmpeg.ps1 (binaries are not committed)
+tests/                  xUnit v3 tests (Core, Media incl. real-FFmpeg integration, Web)
+docs/                   Requirements, DECISIONS.md, CHANGELOG.md, OPERATOR-GUIDE.md
+```
+
+## Build & run (Windows 10/11 x64)
+
+Prerequisites: [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), PowerShell.
+
+```powershell
+pwsh tools\ffmpeg\get-ffmpeg.ps1          # one-off: fetch FFmpeg into tools\ffmpeg
+dotnet build EventStudio.sln
+dotnet test --solution EventStudio.sln
+dotnet run --project src\EventStudio.App
+```
+
+The first time Windows asks, allow EventStudio through the firewall on **private networks** (needed so a phone on
+your Wi-Fi can reach port 8080). See [docs/OPERATOR-GUIDE.md](docs/OPERATOR-GUIDE.md) for the M0 test procedure.
+
+Set `EVENTSTUDIO_DATA=C:\some\folder` to use a scratch data folder instead of `%ProgramData%\EventStudio`.
+
+On Linux/macOS everything except running the WPF app builds and tests (the FFmpeg integration tests need
+`ffmpeg` on PATH).
+
+## Publish
+
+```powershell
+dotnet publish src\EventStudio.App -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false
+```

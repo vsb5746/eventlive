@@ -1,0 +1,13 @@
+bin/
+obj/
+*.user
+*.suo
+.vs/
+.vscode/
+TestResults/
+artifacts/
+publish/
+# FFmpeg binaries are fetched by tools/ffmpeg/get-ffmpeg.ps1, never committed
+tools/ffmpeg/*.exe
+tools/ffmpeg/*.dll
+tools/ffmpeg/download/

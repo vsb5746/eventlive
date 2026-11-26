@@ -1,0 +1,29 @@
+namespace EventStudio.Media.Pipeline;
+
+/// <summary>A ready-to-run FFmpeg invocation plus the files it will produce.</summary>
+public sealed record FfmpegCommand(
+    IReadOnlyList<string> Arguments,
+    string? HlsPlaylistPath,
+    string? MasterPath,
+    bool PreviewOnStdout)
+{
+    /// <summary>For logs/diagnostics only — not a valid shell command line on every OS.</summary>
+    public override string ToString() =>
+        string.Join(' ', Arguments.Select(a => a.Contains(' ') || a.Contains(';') ? $"\"{a}\"" : a));
+}
+
+/// <summary>Where a live pipeline writes its outputs.</summary>
+public sealed record LiveOutputs
+{
+    /// <summary>Folder for <c>index.m3u8</c> + <c>seg_NNNNN.ts</c> (Mode A / Home Base).</summary>
+    public string? HlsDir { get; init; }
+
+    /// <summary>Folder for the master MP4 (FR-REC-01). Ignored when the profile disables master recording.</summary>
+    public string? MasterDir { get; init; }
+
+    /// <summary>Timestamp used in the master file name.</summary>
+    public DateTimeOffset StartedAt { get; init; } = DateTimeOffset.UtcNow;
+
+    /// <summary>FR-LIVE-07 restart: continue the existing playlist at this segment number with a discontinuity.</summary>
+    public int? ContinueAtSegment { get; init; }
+}

@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>EventStudio.Web</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\EventStudio.Core\EventStudio.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Guest page assets live in /web at the repo root; ship them as wwwroot next to the app. -->
+    <Content Include="..\..\web\**\*" LinkBase="wwwroot" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="EventStudio.Web.Tests" />
+  </ItemGroup>
+</Project>
