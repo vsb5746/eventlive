@@ -21,6 +21,12 @@ public sealed class AppSettings
     public bool Mirror { get; set; }
     public EncoderKind? DetectedEncoder { get; set; }
     public int HttpPort { get; set; } = 8080;
+
+    /// <summary>Base of guest links, e.g. https://events.example.com (M1b). Null = this PC's LAN address.</summary>
+    public string? PublicBaseUrl { get; set; }
+
+    /// <summary>"Streamed by …" footer and invite signature (FR-WEB-11, D7).</summary>
+    public string? BusinessName { get; set; }
     public string? FfmpegPath { get; set; }
 }
 

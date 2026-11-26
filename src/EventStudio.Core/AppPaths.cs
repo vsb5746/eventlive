@@ -22,6 +22,14 @@ public sealed class AppPaths
     public string LogsDir => Path.Combine(DataRoot, "logs");
     public string EventsDir => Path.Combine(DataRoot, "events");
 
+    /// <summary>Folder name for an event id (32 hex chars).</summary>
+    public static string Folder(Guid eventId) => eventId.ToString("N");
+
+    public string EventDir(Guid eventId) => EventDir(Folder(eventId));
+    public string EventLiveDir(Guid eventId) => EventLiveDir(Folder(eventId));
+    public string EventMasterDir(Guid eventId) => EventMasterDir(Folder(eventId));
+    public string EventAssetsDir(Guid eventId) => EventAssetsDir(Folder(eventId));
+
     public string EventDir(string eventId) => Path.Combine(EventsDir, SafeId(eventId));
     public string EventLiveDir(string eventId) => Path.Combine(EventDir(eventId), "live");
     public string EventMasterDir(string eventId) => Path.Combine(EventDir(eventId), "master");

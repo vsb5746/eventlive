@@ -25,10 +25,22 @@ public sealed class LivePipelineRunner(FfmpegLocator locator, AppPaths paths, IL
     public FfmpegCommand? CurrentCommand => _process?.Command;
     public IReadOnlyCollection<string> RecentLog => _process?.RecentLog ?? [];
 
-    /// <param name="freshPlaylist">Delete any previous live files first (M0 spike re-runs).</param>
-    public FfmpegCommand Start(string eventId, StreamProfile profile, bool freshPlaylist)
+    /// <param name="freshPlaylist">Delete any previous live files first (self-test re-runs).</param>
+    public FfmpegCommand Start(string eventId, StreamProfile profile, bool freshPlaylist) =>
+        Start(eventId, profile, freshPlaylist, continuePlaylist: false);
+
+    /// <param name="continuePlaylist">
+    /// FR-LIVE-07 / FR-OPS-04: append to an existing (unfinished) playlist with a discontinuity instead of
+    /// overwriting it, so guests' players carry on and the replay keeps everything.
+    /// </param>
+    public FfmpegCommand Start(string eventId, StreamProfile profile, bool freshPlaylist, bool continuePlaylist)
     {
         if (IsRunning) throw new InvalidOperationException("A pipeline is already running (one live event at a time, FR-EVT-10).");
+        if (_process is { } dead)
+        {
+            _process = null;
+            _ = dead.DisposeAsync().AsTask(); // previous run that exited on its own
+        }
 
         var liveDir = paths.EventLiveDir(eventId);
         if (freshPlaylist && Directory.Exists(liveDir)) Directory.Delete(liveDir, recursive: true);
@@ -36,11 +48,15 @@ public sealed class LivePipelineRunner(FfmpegLocator locator, AppPaths paths, IL
         var masterDir = paths.EventMasterDir(eventId);
         Directory.CreateDirectory(masterDir);
 
+        var playlistPath = Path.Combine(liveDir, PipelineBuilder.PlaylistName);
+        var append = continuePlaylist && File.Exists(playlistPath) && File.ReadAllText(playlistPath).Contains(".ts", StringComparison.Ordinal);
+
         var command = PipelineBuilder.BuildLive(profile, new LiveOutputs
         {
             HlsDir = liveDir,
             MasterDir = masterDir,
             StartedAt = DateTimeOffset.UtcNow,
+            AppendToPlaylist = append,
         });
 
         var p = new FfmpegProcess(locator.RequireFfmpeg(), command, loggerFactory.CreateLogger<FfmpegProcess>());
@@ -53,13 +69,13 @@ public sealed class LivePipelineRunner(FfmpegLocator locator, AppPaths paths, IL
         return command;
     }
 
-    /// <summary>Graceful stop; then marks the playlist ended so it becomes the replay (FR-REC-03).</summary>
-    public async Task StopAsync()
+    /// <summary>Graceful stop. With <paramref name="endPlaylist"/>, marks the playlist ended so it becomes the replay (FR-REC-03).</summary>
+    public async Task StopAsync(bool endPlaylist = true)
     {
         var p = _process;
         if (p is null) return;
         await p.StopAsync().ConfigureAwait(false);
-        if (p.Command.HlsPlaylistPath is { } playlist)
+        if (endPlaylist && p.Command.HlsPlaylistPath is { } playlist)
         {
             await HlsPlaylist.EnsureEndedAsync(playlist).ConfigureAwait(false);
         }

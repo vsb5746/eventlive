@@ -24,6 +24,9 @@ public sealed record LiveOutputs
     /// <summary>Timestamp used in the master file name.</summary>
     public DateTimeOffset StartedAt { get; init; } = DateTimeOffset.UtcNow;
 
-    /// <summary>FR-LIVE-07 restart: continue the existing playlist at this segment number with a discontinuity.</summary>
-    public int? ContinueAtSegment { get; init; }
+    /// <summary>
+    /// FR-LIVE-07 restart: append to the existing playlist. FFmpeg continues the segment numbering and inserts
+    /// one #EXT-X-DISCONTINUITY by itself (D-019: <c>discont_start</c>/<c>-start_number</c> from §9.3 corrupt it).
+    /// </summary>
+    public bool AppendToPlaylist { get; init; }
 }

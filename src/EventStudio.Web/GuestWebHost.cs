@@ -1,11 +1,15 @@
+using System.Threading.RateLimiting;
+using EventStudio.Core.Events;
+using EventStudio.Web.Guest;
 using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.Extensions.FileProviders;
 
 namespace EventStudio.Web;
 
 /// <summary>
-/// Builds the Kestrel web server hosted inside the desktop app (§10.1). Exposes ONLY guest routes
-/// and media files — never admin functions (SEC-01).
+/// Builds the Kestrel web server hosted inside the desktop app (§10.1). Exposes ONLY guest routes,
+/// media files and the guest hub — never admin functions (SEC-01).
+/// The caller must register <c>EventService</c>, <c>AppPaths</c> (via <paramref name="configure"/>).
 /// </summary>
 public static class GuestWebHost
 {
@@ -20,36 +24,59 @@ public static class GuestWebHost
         {
             k.AddServerHeader = false;
             k.ListenAnyIP(options.HttpPort);
-            k.Limits.MaxRequestBodySize = 64 * 1024; // guests never upload (SEC-06)
+            k.Limits.MaxRequestBodySize = 16 * 1024; // guests only post tiny JSON (SEC-06)
         });
         builder.Services.AddResponseCompression(o =>
         {
             // FR-WEB-09: page weight is measured as transferred bytes; hls.js is ~120 KB gzipped.
             o.Providers.Add<GzipCompressionProvider>();
             o.Providers.Add<BrotliCompressionProvider>();
-            o.MimeTypes = ["text/html", "text/css", "text/javascript", "application/javascript", "application/vnd.apple.mpegurl"];
+            o.MimeTypes = ["text/html", "text/css", "text/javascript", "application/javascript", "application/json", "application/vnd.apple.mpegurl"];
+        });
+        builder.Services.AddRateLimiter(o =>
+        {
+            // SEC-06: generous per-IP ceiling (a household of viewers shares one IP; each fetches a segment every 2 s).
+            o.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(ctx =>
+                RateLimitPartition.GetFixedWindowLimiter(ctx.Connection.RemoteIpAddress?.ToString() ?? "?",
+                    _ => new FixedWindowRateLimiterOptions { PermitLimit = 1200, Window = TimeSpan.FromMinutes(1) }));
+            o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+        });
+        builder.Services.AddSignalR(o =>
+        {
+            o.MaximumReceiveMessageSize = 4 * 1024;
+            o.EnableDetailedErrors = false;
         });
         builder.Services.AddSingleton(options);
+        builder.Services.AddSingleton(TimeProvider.System);
+        builder.Services.AddSingleton<GuestAccessService>();
+        builder.Services.AddSingleton<PinAttemptLimiter>();
+        builder.Services.AddSingleton<IGuestNotifier, SignalRGuestNotifier>();
         configure?.Invoke(builder);
 
         var app = builder.Build();
         app.UseSecurityHeaders();
+        app.UseRateLimiter();
         app.UseResponseCompression();
 
         if (Directory.Exists(options.WebRoot))
         {
-            var files = new PhysicalFileProvider(options.WebRoot);
-            app.UseDefaultFiles(new DefaultFilesOptions { FileProvider = files, RequestPath = "" });
-            app.UseStaticFiles(new StaticFileOptions
+            // Only shared assets are static; guest pages go through the access checks in GuestEndpoints.
+            foreach (var folder in new[] { "vendor", "assets" })
             {
-                FileProvider = files,
-                OnPrepareResponse = ctx => ctx.Context.Response.Headers.CacheControl = "no-cache",
-            });
+                var dir = Path.Combine(options.WebRoot, folder);
+                if (!Directory.Exists(dir)) continue;
+                app.UseStaticFiles(new StaticFileOptions
+                {
+                    FileProvider = new PhysicalFileProvider(dir),
+                    RequestPath = "/" + folder,
+                    OnPrepareResponse = ctx => ctx.Context.Response.Headers.CacheControl = "public, max-age=3600",
+                });
+            }
         }
 
         app.MapGet("/healthz", () => Results.Text("ok"));
-        app.MapGet("/", () => Results.Redirect("/spike/"));
-        app.MapMediaEndpoints(options);
+        app.MapGuestEndpoints(options);
+        app.MapHub<GuestHub>("/hubs/guest");
         return app;
     }
 }
