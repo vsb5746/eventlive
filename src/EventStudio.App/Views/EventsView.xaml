@@ -119,7 +119,8 @@
               <TextBlock Style="{StaticResource FieldLabel}" Text="Replay" />
               <StackPanel Orientation="Horizontal">
                 <CheckBox Content="On, keep for" IsChecked="{Binding ReplayEnabled}" VerticalAlignment="Center" Margin="0,0,6,0" />
-                <ComboBox ItemsSource="{Binding DataContext.Expiries, RelativeSource={RelativeSource AncestorType=UserControl}}" SelectedItem="{Binding ReplayExpiry}" Width="100" />
+                <ComboBox ItemsSource="{Binding DataContext.Expiries, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                          SelectedValuePath="Key" DisplayMemberPath="Value" SelectedValue="{Binding ReplayExpiry}" Width="100" />
               </StackPanel>
             </StackPanel>
           </Grid>

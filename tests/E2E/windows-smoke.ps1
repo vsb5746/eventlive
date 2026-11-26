@@ -37,8 +37,9 @@ function Save-Screenshot([string]$path) {
 }
 
 function Get-Status([string]$url) {
-    try { return (Invoke-WebRequest -UseBasicParsing -MaximumRedirection 0 -Uri $url -TimeoutSec 5 -SkipHttpErrorCheck).StatusCode }
-    catch { return -1 }
+    # curl.exe reports redirects as-is (Invoke-WebRequest throws on a 302 when redirects are disabled).
+    $code = & curl.exe -s -o NUL -w "%{http_code}" --max-time 5 $url
+    return [int]$code
 }
 
 $sourceArg = if ($Source -eq "camera") { "--self-test=camera" } else { "--self-test" }

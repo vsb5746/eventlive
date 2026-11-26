@@ -29,7 +29,11 @@ public sealed partial class EventsViewModel(
     public ObservableCollection<EventRow> Rows { get; } = [];
     public IReadOnlyList<EventFilter> Filters { get; } = [EventFilter.Upcoming, EventFilter.Live, EventFilter.Past, EventFilter.All];
     public IReadOnlyList<EventType> Types { get; } = Enum.GetValues<EventType>();
-    public IReadOnlyList<ReplayExpiry> Expiries { get; } = Enum.GetValues<ReplayExpiry>();
+    public IReadOnlyList<KeyValuePair<ReplayExpiry, string>> Expiries { get; } =
+    [
+        new(ReplayExpiry.Days7, "7 days"), new(ReplayExpiry.Days30, "30 days"),
+        new(ReplayExpiry.Days90, "90 days"), new(ReplayExpiry.Never, "forever"),
+    ];
     public IReadOnlyList<string> TimeZones { get; } = EventEditor.CommonTimeZones;
 
     [ObservableProperty] public partial EventFilter Filter { get; set; } = EventFilter.Upcoming;
