@@ -1,11 +1,23 @@
+using System.Security.Cryptography.X509Certificates;
+
 namespace EventStudio.Web;
 
 public sealed class WebServerOptions
 {
-    /// <summary>
-    /// M1a: plain HTTP (default 8080). HTTPS on 443 + HTTP→HTTPS redirect on 80 arrive in M1b (FR-NET-01, SEC-02).
-    /// </summary>
+    /// <summary>Plain-HTTP port for guests on the same Wi-Fi (always on; many routers can't loop back to the public address).</summary>
     public int HttpPort { get; set; } = 8080;
+
+    /// <summary>
+    /// Internet mode (FR-NET-01): when a domain is configured, also listen on <see cref="PublicHttpPort"/> (80: ACME
+    /// challenges + redirect to HTTPS) and <see cref="PublicHttpsPort"/> (443) using <see cref="Certificate"/>.
+    /// </summary>
+    public bool InternetMode { get; set; }
+
+    public int PublicHttpPort { get; set; } = 80;
+    public int PublicHttpsPort { get; set; } = 443;
+
+    /// <summary>Current certificate, read on every TLS handshake so renewals apply without a restart (FR-NET-09).</summary>
+    public Func<X509Certificate2?> Certificate { get; set; } = () => null;
 
     /// <summary>Static guest assets; defaults to <c>wwwroot</c> next to the app.</summary>
     public string WebRoot { get; set; } = Path.Combine(AppContext.BaseDirectory, "wwwroot");

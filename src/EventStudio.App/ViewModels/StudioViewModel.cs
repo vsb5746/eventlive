@@ -129,12 +129,12 @@ public sealed partial class StudioViewModel : ObservableObject
     // ---- status -----------------------------------------------------------------------------
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanEditSettings))]
-    [NotifyCanExecuteChangedFor(nameof(GoLiveCommand), nameof(EndCommand), nameof(RefreshDevicesCommand), nameof(ResumeCommand))]
+    [NotifyCanExecuteChangedFor(nameof(GoLiveCommand), nameof(EndCommand), nameof(RefreshDevicesCommand), nameof(ResumeCommand), nameof(TestRecordingCommand))]
     public partial bool IsLive { get; set; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanEditSettings))]
-    [NotifyCanExecuteChangedFor(nameof(GoLiveCommand), nameof(EndCommand), nameof(RefreshDevicesCommand), nameof(ResumeCommand))]
+    [NotifyCanExecuteChangedFor(nameof(GoLiveCommand), nameof(EndCommand), nameof(RefreshDevicesCommand), nameof(ResumeCommand), nameof(TestRecordingCommand))]
     public partial bool IsBusy { get; set; }
 
     /// <summary>An event is Live/Paused but nothing is streaming (crash, app restart): offer Resume or End.</summary>
@@ -302,6 +302,7 @@ public sealed partial class StudioViewModel : ObservableObject
 
     // ---- go live / end / resume (FR-LIVE-02, FR-LIVE-07, FR-OPS-04) ------------------------
     private bool CanGoLive() => !IsLive && !IsBusy && SelectedEvent is not null && InterruptedEvent is null;
+    private bool CanTest() => !IsLive && !IsBusy && InterruptedEvent is null;
     private bool CanEnd() => (IsLive || InterruptedEvent is not null) && !IsBusy;
     private bool CanResume() => !IsLive && !IsBusy && InterruptedEvent is not null;
 
@@ -549,6 +550,44 @@ public sealed partial class StudioViewModel : ObservableObject
         catch (IOException ex)
         {
             _logger.LogWarning(ex, "Could not save settings");
+        }
+    }
+
+    /// <summary>FR-SETUP step 3: record 10 s from the selected camera/microphone and play it back.</summary>
+    [RelayCommand(CanExecute = nameof(CanTest))]
+    private async Task TestRecordingAsync()
+    {
+        ClearError();
+        IsBusy = true;
+        try
+        {
+            var profile = await BuildProfileAsync();
+            if (profile is null) return;
+            StatusMessage = "Recording a 10-second test… say something and wave at the camera.";
+            IsLive = true; // shows preview + meters
+            var cmd = _runner.Start("camera-test", profile, freshPlaylist: true);
+            await Task.Delay(TimeSpan.FromSeconds(10));
+            await _runner.StopAsync();
+            if (cmd.MasterPath is { } file && File.Exists(file) && new FileInfo(file).Length > 0)
+            {
+                StatusMessage = "Test recording saved — it opens in your video player now. Check the picture and the sound.";
+                Process.Start(new ProcessStartInfo(file) { UseShellExecute = true });
+            }
+            else
+            {
+                ReportError("The test recording is empty.", "Check the camera is on and not used by another app, then try again.");
+            }
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or FileNotFoundException or System.ComponentModel.Win32Exception)
+        {
+            ReportError("The camera test failed: " + ex.Message, "Check the camera is plugged in and not open in another app, then try again.");
+        }
+        finally
+        {
+            IsLive = false;
+            PreviewImage = null;
+            LeftDb = RightDb = AudioLevels.Silence;
+            IsBusy = false;
         }
     }
 

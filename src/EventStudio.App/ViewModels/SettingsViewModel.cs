@@ -1,0 +1,335 @@
+using System.Collections.ObjectModel;
+using System.IO;
+using System.Net.Http;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using EventStudio.App.Services;
+using EventStudio.Core;
+using EventStudio.Core.Media;
+using EventStudio.Core.Networking;
+using EventStudio.Core.Planning;
+using EventStudio.Core.Settings;
+using EventStudio.Data;
+using EventStudio.Network;
+using EventStudio.Network.Acme;
+using Microsoft.Extensions.Logging;
+
+namespace EventStudio.App.ViewModels;
+
+/// <summary>A preset with the viewer cap for the entered upload speed (FR-NET-06, §9.4).</summary>
+public sealed record CapacityRow(string Preset, string PerViewer, string Viewers);
+
+/// <summary>
+/// Settings (FR-SET subset for M1b) and the network part of the setup wizard: business name, domain + HTTPS
+/// certificate (FR-NET-08/09), network checks (FR-NET-03/04), firewall (FR-NET-02), phone test (FR-NET-05),
+/// upload speed → viewer cap (FR-NET-06/07).
+/// </summary>
+public sealed partial class SettingsViewModel : ObservableObject
+{
+    private readonly AppSettings _settings;
+    private readonly SettingsStore _store;
+    private readonly AppPaths _paths;
+    private readonly WebHostController _web;
+    private readonly CertificateService _certificates;
+    private readonly NetworkCheckService _network;
+    private readonly ReachabilityProbe _probe;
+    private readonly LinkService _links;
+    private readonly ILogger<SettingsViewModel> _logger;
+    private readonly Dispatcher _ui = Dispatcher.CurrentDispatcher;
+    private string? _phoneCode;
+
+    public SettingsViewModel(AppSettings settings, SettingsStore store, AppPaths paths, WebHostController web,
+        CertificateService certificates, NetworkCheckService network, ReachabilityProbe probe, LinkService links,
+        ILogger<SettingsViewModel> logger)
+    {
+        _settings = settings;
+        _store = store;
+        _paths = paths;
+        _web = web;
+        _certificates = certificates;
+        _network = network;
+        _probe = probe;
+        _links = links;
+        _logger = logger;
+
+        BusinessName = settings.BusinessName ?? AppSettings.DefaultBusinessName;
+        Domain = settings.Domain ?? "";
+        AcmeEmail = settings.AcmeEmail ?? "";
+        AcmeStaging = settings.AcmeStaging;
+        UploadMbps = settings.UploadMbps > 0 ? settings.UploadMbps.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) : "";
+        HttpPort = settings.HttpPort;
+        PublicHttpPort = settings.PublicHttpPort;
+        PublicHttpsPort = settings.PublicHttpsPort;
+
+        _certificates.StatusChanged += _ => _ui.BeginInvoke(UpdateCertificateText);
+        _probe.Hit += OnProbeHit;
+        UpdateCertificateText();
+        UpdateCapacity();
+        UpdateStorage();
+        FirewallText = FirewallHelper.RuleExists() ? "✅ EventStudio is allowed through Windows Firewall." : "⚠️ Not yet allowed through Windows Firewall.";
+    }
+
+    // ---- business & links ----
+    [ObservableProperty] public partial string BusinessName { get; set; }
+    [ObservableProperty] public partial string Domain { get; set; }
+    [ObservableProperty] public partial string AcmeEmail { get; set; }
+    [ObservableProperty] public partial bool AcmeStaging { get; set; }
+    [ObservableProperty] public partial int HttpPort { get; set; }
+    [ObservableProperty] public partial int PublicHttpPort { get; set; }
+    [ObservableProperty] public partial int PublicHttpsPort { get; set; }
+    [ObservableProperty] public partial string? Message { get; set; }
+    [ObservableProperty] public partial string? ErrorMessage { get; set; }
+    [ObservableProperty] public partial string LinkBaseText { get; set; } = "";
+
+    // ---- certificate ----
+    [ObservableProperty] public partial string CertificateText { get; set; } = "";
+    [ObservableProperty] public partial bool IsBusy { get; set; }
+
+    // ---- network checks / firewall / phone test ----
+    public ObservableCollection<NetworkCheck> Checks { get; } = [];
+    [ObservableProperty] public partial string ManualInstructions { get; set; } = "";
+    [ObservableProperty] public partial string FirewallText { get; set; } = "";
+    [ObservableProperty] public partial string PhoneTestUrl { get; set; } = "";
+    [ObservableProperty] public partial ImageSource? PhoneTestQr { get; set; }
+    [ObservableProperty] public partial string PhoneTestResult { get; set; } = "";
+
+    // ---- upload & capacity ----
+    [ObservableProperty] public partial string UploadMbps { get; set; }
+    public ObservableCollection<CapacityRow> Capacity { get; } = [];
+    [ObservableProperty] public partial string RecommendedPreset { get; set; } = "";
+
+    // ---- storage ----
+    [ObservableProperty] public partial string StorageText { get; set; } = "";
+
+    partial void OnUploadMbpsChanged(string value) => UpdateCapacity();
+
+    [RelayCommand]
+    private async Task SaveAsync()
+    {
+        ErrorMessage = null;
+        var domain = NormaliseDomain(Domain);
+        if (domain is not null && Uri.CheckHostName(domain) != UriHostNameType.Dns)
+        {
+            ErrorMessage = "The domain should look like events.pureheartevents.com.au (no http://, no slashes).";
+            return;
+        }
+        if (domain is not null && System.Net.IPAddress.TryParse(domain, out _))
+        {
+            ErrorMessage = "Please enter a domain name, not an IP address — HTTPS certificates need a domain (FR-NET-08).";
+            return;
+        }
+        if (!string.IsNullOrWhiteSpace(AcmeEmail) && !AcmeEmail.Contains('@'))
+        {
+            ErrorMessage = "The email address doesn't look right.";
+            return;
+        }
+        if (!TryUpload(out var upload))
+        {
+            ErrorMessage = "Upload speed must be a number in Mbps, e.g. 20.";
+            return;
+        }
+
+        var networkChanged = domain != _settings.Domain || HttpPort != _settings.HttpPort || PublicHttpPort != _settings.PublicHttpPort
+                             || PublicHttpsPort != _settings.PublicHttpsPort || AcmeStaging != _settings.AcmeStaging
+                             || BusinessName.Trim() != (_settings.BusinessName ?? "");
+        _settings.BusinessName = string.IsNullOrWhiteSpace(BusinessName) ? null : BusinessName.Trim();
+        _settings.Domain = domain;
+        _settings.AcmeEmail = string.IsNullOrWhiteSpace(AcmeEmail) ? null : AcmeEmail.Trim();
+        _settings.AcmeStaging = AcmeStaging;
+        _settings.UploadMbps = upload;
+        _settings.HttpPort = HttpPort;
+        _settings.PublicHttpPort = PublicHttpPort;
+        _settings.PublicHttpsPort = PublicHttpsPort;
+        _store.Save(_settings);
+        Domain = domain ?? "";
+
+        if (networkChanged)
+        {
+            try
+            {
+                IsBusy = true;
+                await _web.RestartAsync();
+                if (_web.LastError is { } err) ErrorMessage = err + " What to do: close the other program or change the ports below.";
+            }
+            catch (InvalidOperationException ex)
+            {
+                ErrorMessage = ex.Message;
+                return;
+            }
+            finally
+            {
+                IsBusy = false;
+            }
+        }
+        UpdateCertificateText();
+        Message = domain is null
+            ? "Saved. Guest links work on this Wi-Fi only until a domain is set."
+            : "Saved. Next: run the network checks, then press \"Get certificate now\".";
+    }
+
+    [RelayCommand]
+    private async Task GetCertificateAsync()
+    {
+        ErrorMessage = null;
+        if (string.IsNullOrWhiteSpace(_settings.Domain))
+        {
+            ErrorMessage = "Enter your domain and press Save first.";
+            return;
+        }
+        IsBusy = true;
+        CertificateText = "Requesting a certificate from Let's Encrypt… (up to a minute)";
+        try
+        {
+            var ok = await _certificates.EnsureAsync(force: true, CancellationToken.None);
+            Message = ok ? "Certificate installed. Guest links now use https://" + _settings.Domain : null;
+            if (!ok) ErrorMessage = _certificates.Status.LastError;
+        }
+        finally
+        {
+            IsBusy = false;
+            UpdateCertificateText();
+        }
+    }
+
+    /// <summary>Button: run the checks and try automatic port forwarding (FR-NET-03).</summary>
+    [RelayCommand]
+    private Task RunChecksAsync() => RunChecksCoreAsync(mapPorts: true);
+
+    /// <summary>Read-only checks (no router changes) — run automatically when the wizard reaches the Internet step.</summary>
+    public Task CheckWithoutChangesAsync() => Checks.Count == 0 ? RunChecksCoreAsync(mapPorts: false) : Task.CompletedTask;
+
+    private async Task RunChecksCoreAsync(bool mapPorts)
+    {
+        IsBusy = true;
+        Checks.Clear();
+        try
+        {
+            var ports = new List<int> { _settings.PublicHttpPort, _settings.PublicHttpsPort };
+            var report = await _network.RunAsync(_settings.Domain, ports, mapPorts, CancellationToken.None);
+            foreach (var c in report.Checks) Checks.Add(c);
+            ManualInstructions = report.UpnpAvailable && report.PortsMapped ? "" : report.ManualInstructions;
+        }
+        catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException or HttpRequestException)
+        {
+            _logger.LogWarning(ex, "Network checks failed");
+            Checks.Add(new NetworkCheck("Network checks", CheckLevel.Problem, "The checks could not run: " + ex.Message, "Check the PC is online and try again."));
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private void AllowFirewall()
+    {
+        var exe = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "EventStudio.exe");
+        var ok = FirewallHelper.AddRule([_settings.HttpPort, _settings.PublicHttpPort, _settings.PublicHttpsPort], exe);
+        FirewallText = ok && FirewallHelper.RuleExists()
+            ? "✅ EventStudio is allowed through Windows Firewall."
+            : "⚠️ Not allowed — Windows asked for permission and it was not given. Press the button again and choose Yes.";
+    }
+
+    /// <summary>FR-NET-05: open this on a phone with Wi-Fi OFF; the app shows ✅ when it arrives.</summary>
+    [RelayCommand]
+    private void StartPhoneTest()
+    {
+        _phoneCode = _probe.NewCode();
+        PhoneTestUrl = _links.BaseUrl + "/reach/" + _phoneCode;
+        PhoneTestQr = ToImage(EventService.QrPng(PhoneTestUrl, 6));
+        PhoneTestResult = _links.IsLanOnly
+            ? "Waiting… (No domain yet: this only proves phones on your Wi-Fi can connect.)"
+            : "Waiting… Turn Wi-Fi OFF on your phone, then scan the code or open the link.";
+    }
+
+    private void OnProbeHit(ReachabilityHit hit)
+    {
+        if (hit.Code != _phoneCode) return;
+        _ui.BeginInvoke(() => PhoneTestResult = hit.FromLocalNetwork
+            ? $"Reached from your own network ({hit.RemoteIp}). Turn Wi-Fi OFF on the phone and try again to test from the internet."
+            : $"✅ Success — a phone on the internet reached EventStudio ({(hit.IsHttps ? "secure HTTPS" : "HTTP")}).");
+    }
+
+    private void UpdateCertificateText()
+    {
+        var s = _certificates.Status;
+        LinkBaseText = "Guest links start with: " + _links.BaseUrl;
+        if (string.IsNullOrWhiteSpace(_settings.Domain))
+        {
+            CertificateText = "No domain set — no certificate needed yet.";
+            return;
+        }
+        var cert = _certificates.Current;
+        CertificateText = cert is null
+            ? "No certificate yet." + (s.LastError is { } e ? " Last attempt failed: " + e : "")
+            : $"✅ Certificate for {_settings.Domain} valid until {cert.NotAfter:d MMM yyyy}{(_settings.AcmeStaging ? " (TEST certificate — browsers will warn)" : "")}. Renews automatically." +
+              (s.LastError is { } e2 ? " ⚠️ Last renewal attempt failed: " + e2 : "");
+    }
+
+    private void UpdateCapacity()
+    {
+        Capacity.Clear();
+        if (!TryUpload(out var mbps) || mbps <= 0)
+        {
+            RecommendedPreset = "Enter your upload speed (from your NBN plan or a speed test) to see how many guests can watch.";
+            return;
+        }
+        foreach (var p in QualityPresets.All)
+        {
+            Capacity.Add(new CapacityRow(p.Label, $"{p.PerViewerMbps:0.##} Mbps", CapacityPlanner.MaxViewers(mbps, p).ToString(System.Globalization.CultureInfo.CurrentCulture)));
+        }
+        var normal = CapacityPlanner.MaxViewers(mbps, QualityPresets.Normal);
+        RecommendedPreset = normal >= 10
+            ? $"Recommended: Normal (720p) — up to {normal} viewers at once."
+            : $"Recommended: Weak (480p) — up to {CapacityPlanner.MaxViewers(mbps, QualityPresets.Weak)} viewers. A faster upload plan allows more.";
+    }
+
+    private void UpdateStorage()
+    {
+        try
+        {
+            var drive = new DriveInfo(Path.GetPathRoot(_paths.DataRoot)!);
+            var freeGb = drive.AvailableFreeSpace / 1e9;
+            var hours = freeGb / 4.9; // §9.5: ~4.9 GB per hour (Normal live + master)
+            StorageText = $"Recordings are saved in {_paths.DataRoot}. Free space: {freeGb:0} GB (about {hours:0} hours of events)." +
+                          (freeGb < 10 ? " ⚠️ Less than 10 GB free (NFR-05) — free up space or use another drive." : "");
+        }
+        catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException)
+        {
+            StorageText = "Recordings are saved in " + _paths.DataRoot;
+        }
+    }
+
+    private bool TryUpload(out double mbps)
+    {
+        mbps = 0;
+        if (string.IsNullOrWhiteSpace(UploadMbps)) return true;
+        return double.TryParse(UploadMbps.Replace(',', '.'), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out mbps) && mbps >= 0;
+    }
+
+    private static string? NormaliseDomain(string? d)
+    {
+        if (string.IsNullOrWhiteSpace(d)) return null;
+        d = d.Trim().ToLowerInvariant();
+        if (d.StartsWith("https://", StringComparison.Ordinal)) d = d[8..];
+        if (d.StartsWith("http://", StringComparison.Ordinal)) d = d[7..];
+        return d.TrimEnd('/');
+    }
+
+    private static BitmapImage ToImage(byte[] png)
+    {
+        var bmp = new BitmapImage();
+        bmp.BeginInit();
+        bmp.CacheOption = BitmapCacheOption.OnLoad;
+        bmp.StreamSource = new MemoryStream(png);
+        bmp.EndInit();
+        bmp.Freeze();
+        return bmp;
+    }
+
+    public void CopyToClipboard(string text) => Clipboard.SetText(text);
+}

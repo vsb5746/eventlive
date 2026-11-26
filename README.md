@@ -12,7 +12,8 @@ Full requirements & design: [docs/EventStudio-Requirements-and-Design.md](docs/E
 |---|---|---|
 | **M0 — Technical spike** | WPF shell, device enumeration, FFmpeg capture → HLS, Kestrel serving it, preview | Done — verified on a Windows runner (virtual camera); real camera/GPU/phone test pending |
 | **M1a — Events & guest page** | Events, private links/PIN/QR/invite, guest page states, protected media, Go Live/End, replay | Done — verified on a Windows runner |
-| M1b — Internet access | HTTPS (Let's Encrypt), firewall, UPnP/CGNAT/reachability, setup wizard, settings | Next |
+| **M1b — Internet access** | HTTPS (Let's Encrypt), firewall, UPnP/CGNAT/reachability, setup wizard, settings | Done — needs the owner's domain for a real Let's Encrypt test |
+| M2 — Engagement | Chat + moderation, viewer count/cap, pause overlay, reactions, .ics, branding, reports | Next |
 | M2 — Engagement | Chat, moderation, viewer cap… | Not started |
 | M3 — Hardening | Self-healing, installer, soak test… | Not started |
 | M4 — Venue → Home Base | Pairing, SRT relay… | Not started |
@@ -27,7 +28,7 @@ src/
   EventStudio.Media     Device discovery, encoder probe, pipeline builder, FFmpeg process mgmt
   EventStudio.Web       Kestrel host: guest pages + HLS media endpoints
   EventStudio.Data      EF Core + SQLite, EventService (events, links, PINs, QR, invite)
-  EventStudio.Network   LAN/CGNAT helpers (UPnP, ACME, pairing later)
+  EventStudio.Network   ACME (Let's Encrypt) client + certificates, UPnP, CGNAT/DNS checks
 web/                    Guest page assets (hls.js bundled locally)
 tools/ffmpeg/           get-ffmpeg.ps1 (binaries are not committed)
 tests/                  xUnit v3 tests (Core, Media incl. real-FFmpeg integration, Web)

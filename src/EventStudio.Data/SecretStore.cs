@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using EventStudio.Core.Security;
 
 namespace EventStudio.Data;
 
@@ -8,7 +9,7 @@ namespace EventStudio.Data;
 /// (LocalMachine scope: the data folder is shared by all users of the PC). On other OSes (dev/CI only)
 /// it is stored unencrypted.
 /// </summary>
-public sealed class SecretStore(string path)
+public sealed class SecretStore(string path) : ISecretStore
 {
     private static readonly byte[] Entropy = "EventStudio.secrets.v1"u8.ToArray();
     private readonly Lock _lock = new();
@@ -27,6 +28,29 @@ public sealed class SecretStore(string path)
             all[name] = Convert.ToBase64String(key);
             Save(all);
             return key;
+        }
+    }
+
+    public byte[] GetOrCreate(string name, Func<byte[]> create)
+    {
+        lock (_lock)
+        {
+            var all = Load();
+            if (all.TryGetValue(name, out var b64)) return Convert.FromBase64String(b64);
+            var value = create();
+            all[name] = Convert.ToBase64String(value);
+            Save(all);
+            return value;
+        }
+    }
+
+    public void Set(string name, byte[] value)
+    {
+        lock (_lock)
+        {
+            var all = Load();
+            all[name] = Convert.ToBase64String(value);
+            Save(all);
         }
     }
 

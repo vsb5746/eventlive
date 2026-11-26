@@ -7,6 +7,9 @@ namespace EventStudio.Core.Settings;
 /// <summary>Non-secret per-machine settings stored in <c>settings.json</c> (§10.4, FR-SRC-10).</summary>
 public sealed class AppSettings
 {
+    /// <summary>D7: business name supplied by the owner (26 Nov 2026).</summary>
+    public const string DefaultBusinessName = "Pure Heart Events";
+
     public string? LastVideoDevice { get; set; }
     public string? LastAudioDevice { get; set; }
     public SourceKind LastSourceKind { get; set; } = SourceKind.DirectShow;
@@ -22,11 +25,27 @@ public sealed class AppSettings
     public EncoderKind? DetectedEncoder { get; set; }
     public int HttpPort { get; set; } = 8080;
 
-    /// <summary>Base of guest links, e.g. https://events.example.com (M1b). Null = this PC's LAN address.</summary>
-    public string? PublicBaseUrl { get; set; }
+    /// <summary>"Streamed by …" footer and invite signature (FR-WEB-11, D7 — supplied by the owner).</summary>
+    public string? BusinessName { get; set; } = DefaultBusinessName;
 
-    /// <summary>"Streamed by …" footer and invite signature (FR-WEB-11, D7).</summary>
-    public string? BusinessName { get; set; }
+    /// <summary>Owner's domain, e.g. events.example.com.au (FR-NET-08). Null = LAN-only links.</summary>
+    public string? Domain { get; set; }
+
+    /// <summary>Let's Encrypt contact for expiry notices (optional).</summary>
+    public string? AcmeEmail { get; set; }
+
+    /// <summary>Use Let's Encrypt's staging service (test certificates, browsers warn) while setting up.</summary>
+    public bool AcmeStaging { get; set; }
+
+    /// <summary>Public ports (FR-NET-01): 80 for HTTP→HTTPS + ACME, 443 for HTTPS.</summary>
+    public int PublicHttpPort { get; set; } = 80;
+    public int PublicHttpsPort { get; set; } = 443;
+
+    /// <summary>Upload speed from the ISP plan or a speed test, in Mbps (FR-NET-07 Mode A). 0 = unknown.</summary>
+    public double UploadMbps { get; set; }
+
+    /// <summary>The setup wizard has been completed (or skipped) once (FR-SETUP).</summary>
+    public bool SetupCompleted { get; set; }
     public string? FfmpegPath { get; set; }
 }
 

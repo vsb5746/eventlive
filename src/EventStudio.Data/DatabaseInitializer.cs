@@ -21,7 +21,9 @@ public static class DatabaseSetup
     {
         Directory.CreateDirectory(paths.DataRoot);
         services.AddDbContextFactory<EventStudioDbContext>(o => o.UseSqlite(ConnectionString(paths.DatabaseFile)));
-        services.AddSingleton(new SecretStore(paths.SecretsFile));
+        var secrets = new SecretStore(paths.SecretsFile);
+        services.AddSingleton(secrets);
+        services.AddSingleton<Core.Security.ISecretStore>(secrets);
         services.AddSingleton<EventService>();
         services.AddSingleton<Core.Events.ILiveEventStore>(sp => sp.GetRequiredService<EventService>());
         return services;

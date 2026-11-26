@@ -51,7 +51,7 @@ public sealed partial class EventsViewModel(
 
     public bool HasSelection => Editor is { IsNew: false };
     public string LanNote => links.IsLanOnly
-        ? "Links work on this Wi-Fi only until internet access (domain + HTTPS) is set up in M1b."
+        ? "Links work on this Wi-Fi only until internet access (domain + HTTPS) is set up in Settings."
         : "";
 
     /// <summary>Raised when the operator wants to go live with the selected event.</summary>

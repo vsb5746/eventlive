@@ -1,7 +1,11 @@
 using System.IO;
 using System.Text.Json;
 using CommunityToolkit.Mvvm.ComponentModel;
+using System.Windows;
 using EventStudio.App.Services;
+using EventStudio.App.Views;
+using EventStudio.Network.Acme;
+using Microsoft.Extensions.DependencyInjection;
 using EventStudio.Core;
 using EventStudio.Core.Events;
 using EventStudio.Data;
@@ -14,17 +18,30 @@ public sealed partial class ShellViewModel : ObservableObject
 {
     public const int EventsTab = 0;
     public const int StudioTab = 1;
+    public const int SettingsTab = 2;
+    private readonly IServiceProvider _services;
 
     private readonly EventService _events;
     private readonly LinkService _links;
     private readonly AppPaths _paths;
     private readonly ILogger<ShellViewModel> _logger;
 
-    public ShellViewModel(StudioViewModel studio, EventsViewModel events, EventService eventService, LinkService links,
-        AppPaths paths, ILogger<ShellViewModel> logger)
+    public ShellViewModel(StudioViewModel studio, EventsViewModel events, SettingsViewModel settings, EventService eventService,
+        LinkService links, CertificateService certificates, IServiceProvider services, AppPaths paths, ILogger<ShellViewModel> logger)
     {
         Studio = studio;
         Events = events;
+        Settings = settings;
+        _services = services;
+        // FR-NET-09: alert the operator if a certificate request/renewal fails.
+        certificates.StatusChanged += s =>
+        {
+            if (s.LastError is { } err)
+            {
+                Application.Current?.Dispatcher.BeginInvoke(() => Studio.ReportError("HTTPS certificate problem: " + err,
+                    "Open Settings → Internet access, run the network checks, then press \"Get certificate now\"."));
+            }
+        };
         _events = eventService;
         _links = links;
         _paths = paths;
@@ -38,6 +55,7 @@ public sealed partial class ShellViewModel : ObservableObject
 
     public StudioViewModel Studio { get; }
     public EventsViewModel Events { get; }
+    public SettingsViewModel Settings { get; }
 
     [ObservableProperty] public partial int SelectedTab { get; set; }
 
@@ -47,6 +65,23 @@ public sealed partial class ShellViewModel : ObservableObject
         await Studio.InitializeAsync();
         // FR-OPS-04: an event left Live (crash / closed while live) → go straight to Studio with Resume offered.
         if (Studio.InterruptedEvent is not null) SelectedTab = StudioTab;
+    }
+
+    /// <summary>FR-SETUP wizard (first launch, or Settings → "Run setup again").</summary>
+    public async Task RunSetupWizardAsync(Window owner, int initialStep = 0)
+    {
+        var vm = _services.GetRequiredService<SetupWizardViewModel>();
+        vm.StepIndex = Math.Clamp(initialStep, 0, vm.Steps.Count - 1);
+        var window = new SetupWizardWindow(vm) { Owner = owner };
+        window.ShowDialog();
+        await Events.LoadAsync();
+        await Studio.RefreshEventsAsync();
+    }
+
+    [CommunityToolkit.Mvvm.Input.RelayCommand]
+    private async Task RunSetupAgainAsync()
+    {
+        if (Application.Current?.MainWindow is { } w) await RunSetupWizardAsync(w);
     }
 
     /// <summary>
