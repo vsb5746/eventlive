@@ -67,6 +67,9 @@ public sealed partial class ShellViewModel : ObservableObject
 
     [ObservableProperty] public partial int SelectedTab { get; set; }
 
+    /// <summary>Narrow window (small laptop screens): sidebar shows icons only.</summary>
+    [ObservableProperty] public partial bool IsCompact { get; set; }
+
     public async Task InitializeAsync()
     {
         await Events.LoadAsync();
@@ -112,6 +115,7 @@ public sealed partial class ShellViewModel : ObservableObject
         await Studio.RefreshEventsAsync();
         Studio.Select(e.Id);
         Studio.UseSelfTestSource(useCamera);
+        Studio.SkipPreflight = true;
         SelectedTab = StudioTab;
 
         await Studio.GoLiveCommand.ExecuteAsync(null);
@@ -148,6 +152,10 @@ public sealed partial class ShellViewModel : ObservableObject
             Events.SelectedRow = Events.Rows.FirstOrDefault(r => r.Event.Id == e.Id);
             SelectedTab = EventsTab;
             await File.WriteAllTextAsync(Path.Combine(_paths.DataRoot, "selftest-ended.json"), "{\"ended\":true}");
+            // Show the Settings page too, so the E2E run can screenshot every page.
+            await Task.Delay(TimeSpan.FromSeconds(6));
+            SelectedTab = SettingsTab;
+            await File.WriteAllTextAsync(Path.Combine(_paths.DataRoot, "selftest-settings.json"), "{}");
         }
     }
 }

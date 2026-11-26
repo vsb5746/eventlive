@@ -7,40 +7,46 @@
         xmlns:v="clr-namespace:EventStudio.App.Views"
         mc:Ignorable="d" d:DataContext="{d:DesignInstance Type=vm:SetupWizardViewModel}"
         Title="Set up EventStudio" Width="980" Height="700" MinWidth="800" MinHeight="560"
-        WindowStartupLocation="CenterOwner" FontSize="14">
+        WindowStartupLocation="CenterOwner" FontSize="14" FontFamily="{StaticResource UiFont}"
+        Background="{StaticResource Bg0}" Foreground="{StaticResource Text}">
   <Window.Resources>
     <v:NullToVisibilityConverter x:Key="HasValue" />
     <v:StepVisibilityConverter x:Key="Step" />
   </Window.Resources>
   <DockPanel>
-    <Border DockPanel.Dock="Left" Width="210" Background="{StaticResource Panel}" Padding="12">
+    <Border DockPanel.Dock="Left" Width="220" Background="{StaticResource SidebarGradient}" BorderBrush="{StaticResource Stroke}" BorderThickness="0,0,1,0" Padding="14,18">
       <StackPanel>
-        <TextBlock Text="Setup" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,12" />
-        <ListBox ItemsSource="{Binding Steps}" SelectedIndex="{Binding StepIndex}" DisplayMemberPath="Title" BorderThickness="0" Background="Transparent" />
+        <Border Width="42" Height="42" CornerRadius="12" Background="{StaticResource BrandGradient}" HorizontalAlignment="Left" Margin="4,0,0,12">
+          <Border.Effect><DropShadowEffect Color="#8B5CF6" BlurRadius="20" ShadowDepth="0" Opacity="0.7" /></Border.Effect>
+          <TextBlock Text="&#xE713;" FontFamily="{StaticResource IconFont}" FontSize="20" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
+        </Border>
+        <TextBlock Text="Setup" FontFamily="{StaticResource DisplayFont}" FontSize="20" FontWeight="Bold" Foreground="{StaticResource BrandGradient}" Margin="4,0,0,14" />
+        <ListBox ItemsSource="{Binding Steps}" SelectedIndex="{Binding StepIndex}" DisplayMemberPath="Title" BorderThickness="0" Background="Transparent"
+                 ItemContainerStyle="{StaticResource StepItem}" />
       </StackPanel>
     </Border>
-    <Border DockPanel.Dock="Bottom" Padding="16,10" BorderBrush="#DDD" BorderThickness="0,1,0,0">
+    <Border DockPanel.Dock="Bottom" Padding="20,12" BorderBrush="{StaticResource Stroke}" BorderThickness="0,1,0,0" Background="{StaticResource Bg1}">
       <DockPanel>
-        <Button DockPanel.Dock="Left" Content="Skip setup" Command="{Binding SkipCommand}" Padding="12,6" />
+        <Button DockPanel.Dock="Left" Style="{StaticResource GhostButton}" Content="Skip setup" Command="{Binding SkipCommand}" Margin="0" />
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-          <Button Content="‹ Back" Command="{Binding BackCommand}" Padding="16,6" Margin="0,0,8,0" />
-          <Button Content="Next ›" Command="{Binding NextCommand}" Padding="22,6" FontWeight="SemiBold"
+          <Button Style="{StaticResource GhostButton}" Content="‹ Back" Command="{Binding BackCommand}" Margin="0,0,10,0" />
+          <Button Style="{StaticResource PrimaryButton}" Content="Next ›" Command="{Binding NextCommand}" Margin="0" Padding="26,9"
                   Visibility="{Binding IsLast, Converter={StaticResource Step}, ConverterParameter=!}" />
-          <Button Content="Finish" Command="{Binding FinishCommand}" Padding="22,6" FontWeight="SemiBold"
-                  Background="{StaticResource GoGreen}" Foreground="White" Visibility="{Binding IsLast, Converter={StaticResource BoolToVis}}" />
+          <Button Style="{StaticResource GoButton}" Content="Finish  ✓" Command="{Binding FinishCommand}" Margin="0" Padding="26,9"
+                  Visibility="{Binding IsLast, Converter={StaticResource BoolToVis}}" />
         </StackPanel>
       </DockPanel>
     </Border>
-    <Border DockPanel.Dock="Top" Background="#FDECEA" Padding="12,8" Visibility="{Binding Settings.ErrorMessage, Converter={StaticResource HasValue}}">
-      <TextBlock Text="{Binding Settings.ErrorMessage}" Foreground="#8A1C1C" FontWeight="SemiBold" TextWrapping="Wrap" />
+    <Border DockPanel.Dock="Top" Style="{StaticResource ErrorBanner}" Margin="24,12,24,0" Visibility="{Binding Settings.ErrorMessage, Converter={StaticResource HasValue}}">
+      <TextBlock Text="{Binding Settings.ErrorMessage}" Foreground="#FFB3C1" FontWeight="SemiBold" TextWrapping="Wrap" />
     </Border>
-    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24,12">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="28,18">
       <StackPanel>
         <!-- 1. Welcome -->
         <StackPanel Visibility="{Binding Current.Section, Converter={StaticResource Step}, ConverterParameter=Welcome}">
-          <TextBlock Text="Welcome to EventStudio" FontSize="24" FontWeight="SemiBold" />
+          <TextBlock Text="Welcome to EventStudio" FontFamily="{StaticResource DisplayFont}" FontSize="30" FontWeight="Bold" Foreground="{StaticResource BrandGradient}" />
           <TextBlock TextWrapping="Wrap" Margin="0,8,0,0" Text="This short setup gets you ready to stream private events from this PC: camera, internet access, and how many guests can watch. You can change everything later in Settings." />
-          <TextBlock TextWrapping="Wrap" Margin="0,12,0,0" Foreground="#555"
+          <TextBlock TextWrapping="Wrap" Margin="0,12,0,0" Foreground="{StaticResource Text2}"
                      Text="Mode: All-in-One — this PC captures the camera and serves the guests. (Streaming from a client's venue to a home base PC arrives in a later version.)" />
           <v:SettingsSections DataContext="{Binding Settings}" OnlySection="Business" />
         </StackPanel>
@@ -48,28 +54,28 @@
         <!-- 2. Camera -->
         <StackPanel Visibility="{Binding Current.Section, Converter={StaticResource Step}, ConverterParameter=Camera}">
         <StackPanel DataContext="{Binding Studio}">
-          <TextBlock Text="Camera and sound" FontSize="22" FontWeight="SemiBold" />
+          <TextBlock Text="Camera and sound" Style="{StaticResource PageTitle}" />
           <TextBlock TextWrapping="Wrap" Margin="0,6,0,10" Text="Plug in the camera (or HDMI capture dongle) and microphone, choose them, then record a 10-second test and check it plays back with sound." />
           <TextBlock Text="Camera" FontWeight="SemiBold" />
           <DockPanel Width="420" HorizontalAlignment="Left" Margin="0,4,0,0">
-            <Button DockPanel.Dock="Right" Content="Refresh" Command="{Binding RefreshDevicesCommand}" Padding="10,2" Margin="6,0,0,0" />
+            <Button DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Content="Refresh" Command="{Binding RefreshDevicesCommand}" Margin="6,0,0,0" />
             <ComboBox ItemsSource="{Binding VideoDevices}" SelectedItem="{Binding SelectedVideo}" />
           </DockPanel>
-          <TextBlock Text="{Binding CapabilitiesText}" Foreground="#666" FontSize="12" TextWrapping="Wrap" />
+          <TextBlock Text="{Binding CapabilitiesText}" Foreground="{StaticResource Text3}" FontSize="12" TextWrapping="Wrap" />
           <TextBlock Text="Microphone / sound" FontWeight="SemiBold" Margin="0,10,0,0" />
           <ComboBox ItemsSource="{Binding AudioDevices}" SelectedItem="{Binding SelectedAudio}" Width="420" HorizontalAlignment="Left" Margin="0,4,0,0" />
           <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
-            <Button Content="● Record 10-second test" Command="{Binding TestRecordingCommand}" Padding="14,8" FontWeight="SemiBold" />
+            <Button Style="{StaticResource LiveButton}" Content="●  Record 10-second test" Command="{Binding TestRecordingCommand}" Margin="0" />
             <TextBlock Text="{Binding StatusMessage}" VerticalAlignment="Center" Margin="12,0,0,0" TextWrapping="Wrap" MaxWidth="400" />
           </StackPanel>
-          <TextBlock Text="{Binding ErrorMessage}" Foreground="#8A1C1C" TextWrapping="Wrap" Visibility="{Binding ErrorMessage, Converter={StaticResource HasValue}}" />
-          <TextBlock Text="{Binding ErrorWhatToDo}" Foreground="#8A1C1C" TextWrapping="Wrap" Visibility="{Binding ErrorWhatToDo, Converter={StaticResource HasValue}}" />
+          <TextBlock Text="{Binding ErrorMessage}" Foreground="#FFB3C1" TextWrapping="Wrap" Visibility="{Binding ErrorMessage, Converter={StaticResource HasValue}}" />
+          <TextBlock Text="{Binding ErrorWhatToDo}" Foreground="#FFB3C1" TextWrapping="Wrap" Visibility="{Binding ErrorWhatToDo, Converter={StaticResource HasValue}}" />
           <Grid Margin="0,10,0,0" Height="260" HorizontalAlignment="Left">
             <Grid.ColumnDefinitions><ColumnDefinition Width="460" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-            <Border Background="Black"><Image Source="{Binding PreviewImage}" Stretch="Uniform" /></Border>
+            <Border Background="#05060F" CornerRadius="14" BorderBrush="{StaticResource Stroke}" BorderThickness="1" ClipToBounds="True"><Image Source="{Binding PreviewImage}" Stretch="Uniform" /></Border>
             <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="8,0,0,0">
-              <ProgressBar Orientation="Vertical" Width="14" Minimum="-60" Maximum="0" Value="{Binding LeftDb, Mode=OneWay}" Foreground="{StaticResource GoGreen}" Margin="0,0,4,0" />
-              <ProgressBar Orientation="Vertical" Width="14" Minimum="-60" Maximum="0" Value="{Binding RightDb, Mode=OneWay}" Foreground="{StaticResource GoGreen}" />
+              <ProgressBar Style="{StaticResource Meter}" Value="{Binding LeftDb, Mode=OneWay}" Margin="0,0,6,0" />
+              <ProgressBar Style="{StaticResource Meter}" Value="{Binding RightDb, Mode=OneWay}" />
             </StackPanel>
           </Grid>
         </StackPanel>
@@ -77,15 +83,15 @@
 
         <!-- 3. Encoder -->
         <StackPanel Visibility="{Binding Current.Section, Converter={StaticResource Step}, ConverterParameter=Encoder}">
-          <TextBlock Text="Video encoder" FontSize="22" FontWeight="SemiBold" />
+          <TextBlock Text="Video encoder" Style="{StaticResource PageTitle}" />
           <TextBlock Text="{Binding Studio.EncoderStatus}" FontSize="16" Margin="0,10,0,0" TextWrapping="Wrap" />
-          <TextBlock TextWrapping="Wrap" Foreground="#555" Margin="0,8,0,0" Text="EventStudio uses the graphics chip (NVIDIA, Intel or AMD) when it can — it keeps the PC cool and quiet. Without one, the processor does the work; that's fine for the Normal quality on a modern laptop." />
+          <TextBlock TextWrapping="Wrap" Foreground="{StaticResource Text2}" Margin="0,8,0,0" Text="EventStudio uses the graphics chip (NVIDIA, Intel or AMD) when it can — it keeps the PC cool and quiet. Without one, the processor does the work; that's fine for the Normal quality on a modern laptop." />
         </StackPanel>
 
         <!-- 4. Internet -->
         <StackPanel Visibility="{Binding Current.Section, Converter={StaticResource Step}, ConverterParameter=Internet}">
-          <TextBlock Text="Internet access" FontSize="22" FontWeight="SemiBold" />
-          <TextBlock TextWrapping="Wrap" Foreground="#555" Margin="0,6,0,0" Text="No domain yet? Leave it empty and press Next — guest links will work on your Wi-Fi only until you add one in Settings." />
+          <TextBlock Text="Internet access" Style="{StaticResource PageTitle}" />
+          <TextBlock TextWrapping="Wrap" Foreground="{StaticResource Text2}" Margin="0,6,0,0" Text="No domain yet? Leave it empty and press Next — guest links will work on your Wi-Fi only until you add one in Settings." />
           <v:SettingsSections DataContext="{Binding Settings}" OnlySection="Internet" />
         </StackPanel>
 
@@ -97,17 +103,17 @@
         <!-- 6. Storage -->
         <StackPanel Visibility="{Binding Current.Section, Converter={StaticResource Step}, ConverterParameter=Storage}">
           <v:SettingsSections DataContext="{Binding Settings}" OnlySection="Storage" />
-          <TextBlock TextWrapping="Wrap" Foreground="#555" Margin="0,10,0,0" Text="A 3-hour event at Normal quality uses about 15 GB (live video + the full-quality recording)." />
+          <TextBlock TextWrapping="Wrap" Foreground="{StaticResource Text2}" Margin="0,10,0,0" Text="A 3-hour event at Normal quality uses about 15 GB (live video + the full-quality recording)." />
         </StackPanel>
 
         <!-- 7. Finish -->
         <StackPanel Visibility="{Binding Current.Section, Converter={StaticResource Step}, ConverterParameter=Finish}">
-          <TextBlock Text="You're ready" FontSize="24" FontWeight="SemiBold" />
+          <TextBlock Text="You're ready 🎉" FontFamily="{StaticResource DisplayFont}" FontSize="30" FontWeight="Bold" Foreground="{StaticResource BrandGradient}" />
           <TextBlock TextWrapping="Wrap" Margin="0,8,0,0" Text="{Binding Settings.LinkBaseText}" />
           <TextBlock TextWrapping="Wrap" Margin="0,4,0,0" Text="{Binding Settings.CertificateText}" />
           <TextBlock TextWrapping="Wrap" Margin="0,4,0,0" Text="{Binding Settings.RecommendedPreset}" />
           <CheckBox Content="Create a test event so I can try it with a friend" IsChecked="{Binding CreateTestEvent}" Margin="0,14,0,0" />
-          <TextBlock TextWrapping="Wrap" Foreground="#555" Margin="0,10,0,0" Text="Before every event: plug in the laptop, turn off camera auto power-off, pause Windows Update, and do a 5-minute test with a relative." />
+          <TextBlock TextWrapping="Wrap" Foreground="{StaticResource Text2}" Margin="0,10,0,0" Text="Before every event: plug in the laptop, turn off camera auto power-off, pause Windows Update, and do a 5-minute test with a relative." />
         </StackPanel>
       </StackPanel>
     </ScrollViewer>

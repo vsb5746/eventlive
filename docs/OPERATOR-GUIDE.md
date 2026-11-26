@@ -51,6 +51,21 @@ From then on, every event link starts with `https://your-domain/…`.
 Events → the event → **Report and exports…** shows viewers, watch time, chat and interruptions. **Export** saves
 `report.csv`, `report.html` (open → Print → "Microsoft Print to PDF" for a PDF), `chat.txt` and `chat.csv` for the client.
 
+## If something goes wrong during an event
+
+- **The stream stops by itself** (camera cable knocked, FFmpeg crash): EventStudio restarts it automatically within
+  seconds. A yellow banner says what's happening. If the camera was unplugged, plug it back in — guests see
+  "We'll be right back" meanwhile and the video returns by itself.
+- **The laptop crashes or loses power:** start EventStudio again — the event continues automatically.
+- **Yellow warnings** at the top of the Studio: low disk space, battery, Windows Update. Each says what to do. Below 2 GB
+  free, the full-quality recording stops so the live stream can continue — free up space.
+
+## Backups and support
+
+Settings → **Backup and support**: **Back up now…** (keep the file on a USB drive), **Restore from backup…** (EventStudio
+closes; open it again to finish), **Create diagnostics bundle…** (send it to your support person — it has no passwords
+or guest details).
+
 ## Self-test without a camera
 
 Run `EventStudio.exe --self-test` (add `--self-test-end-after=60` to end automatically). It creates a "Self-test" event,

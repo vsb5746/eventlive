@@ -149,6 +149,13 @@ public sealed class FfmpegProcess : IAsyncDisposable
         }
     }
 
+    /// <summary>Hard stop without the graceful 'q' — counts as unexpected so self-healing kicks in (stall watchdog).</summary>
+    public void Kill()
+    {
+        try { _process?.Kill(entireProcessTree: true); }
+        catch (InvalidOperationException) { }
+    }
+
     public async ValueTask DisposeAsync()
     {
         await StopAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);

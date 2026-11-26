@@ -10,6 +10,7 @@ using CommunityToolkit.Mvvm.Input;
 using EventStudio.App.Services;
 using EventStudio.Core;
 using EventStudio.Core.Events;
+using EventStudio.Core.Health;
 using EventStudio.Core.Media;
 using EventStudio.Core.Settings;
 using EventStudio.Data;
@@ -38,6 +39,9 @@ public sealed partial class StudioViewModel : ObservableObject
     private readonly SettingsStore _store;
     private readonly AppPaths _paths;
     private readonly ILogger<StudioViewModel> _logger;
+    private readonly WebHostController _web;
+    private readonly FfmpegLocator _locator;
+    private readonly DispatcherTimer _health;
     private readonly Dispatcher _ui;
     private readonly DispatcherTimer _clock;
     private readonly Dictionary<string, IReadOnlyList<VideoCapability>> _capsCache = new();
@@ -51,9 +55,11 @@ public sealed partial class StudioViewModel : ObservableObject
     public StudioViewModel(
         IDeviceService devices, IEncoderProbe encoderProbe, LivePipelineRunner runner, LiveSessionService live,
         EventService events, LinkService links, AppSettings settings, SettingsStore store, AppPaths paths,
-        ModerationViewModel moderation, ILogger<StudioViewModel> logger)
+        ModerationViewModel moderation, WebHostController web, FfmpegLocator locator, ILogger<StudioViewModel> logger)
     {
         Moderation = moderation;
+        _web = web;
+        _locator = locator;
         _devices = devices;
         _encoderProbe = encoderProbe;
         _runner = runner;
@@ -79,12 +85,19 @@ public sealed partial class StudioViewModel : ObservableObject
         _runner.Progress += p => _ui.BeginInvoke(() => _lastProgress = p);
         _runner.Levels += OnLevels;
         _runner.PreviewFrame += OnPreviewFrame;
-        _live.PipelineFailed += OnPipelineFailed;
+        _live.Healing += OnHealing;
+        _live.Healed += _ => _ui.BeginInvoke(() =>
+        {
+            HealingMessage = null;
+            StatusMessage = "Stream is back to normal.";
+        });
         _live.MasterFinalised += (id, ok) => _ui.BeginInvoke(() =>
             StatusMessage = ok ? "Recording saved and finalised. Open it from the Events screen." : "Recording saved, but finalising failed — the file is still playable. See the log.");
         _events.EventChanged += _ => _ui.BeginInvoke(async () => await RefreshEventsAsync());
 
         _clock = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background, (_, _) => OnClockTick(), _ui);
+        _health = new DispatcherTimer(TimeSpan.FromSeconds(10), DispatcherPriority.Background, async (_, _) => await CheckHealthAsync(), _ui);
+        _health.Start();
     }
 
     /// <summary>Chat &amp; moderation panel for the selected/live event (FR-MOD-01).</summary>
@@ -164,6 +177,16 @@ public sealed partial class StudioViewModel : ObservableObject
     [ObservableProperty] public partial string StatsText { get; set; } = "";
     [ObservableProperty] public partial string StatusMessage { get; set; } = "Ready.";
     [ObservableProperty] public partial string? ErrorMessage { get; set; }
+
+    /// <summary>FR-LIVE-07/FR-SRC-09: shown while the stream restarts itself (operator needn't act).</summary>
+    [ObservableProperty] public partial string? HealingMessage { get; set; }
+
+    /// <summary>FR-LIVE-05/09/10, NFR-05: disk, battery, Windows Update, CPU warnings.</summary>
+    public ObservableCollection<HealthWarning> HealthWarnings { get; } = [];
+    [ObservableProperty] public partial string SystemText { get; set; } = "";
+
+    /// <summary>Self-test runs unattended, so it skips the pre-flight dialog.</summary>
+    public bool SkipPreflight { get; set; }
     [ObservableProperty] public partial string? ErrorWhatToDo { get; set; }
     [ObservableProperty] public partial string GuestUrl { get; set; } = "";
     [ObservableProperty] public partial string DataFolder { get; set; } = "";
@@ -184,7 +207,9 @@ public sealed partial class StudioViewModel : ObservableObject
         StudioEvents.Clear();
         foreach (var e in list) StudioEvents.Add(e);
         SelectedEvent = StudioEvents.FirstOrDefault(e => e.Id == keep) ?? StudioEvents.FirstOrDefault();
-        InterruptedEvent = !_runner.IsRunning ? list.FirstOrDefault(e => EventStateMachine.IsOnAir(e.State)) : null;
+        // Interrupted = on air but no live session in charge (crash / app closed). During self-healing the session
+        // still owns the event, so no "Resume" is offered.
+        InterruptedEvent = _live.LiveEventId is null && !_runner.IsRunning ? list.FirstOrDefault(e => EventStateMachine.IsOnAir(e.State)) : null;
         await UpdateGuestUrlAsync();
     }
 
@@ -324,7 +349,47 @@ public sealed partial class StudioViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanGoLive))]
     private async Task GoLiveAsync()
     {
-        if (SelectedEvent is { } e) await StartAsync(e.Id);
+        if (SelectedEvent is not { } e) return;
+        if (!SkipPreflight && !await RunPreflightAsync(e)) return;
+        await StartAsync(e.Id);
+    }
+
+    /// <summary>FR-LIVE-01: checklist; ❌ critical blocks, other ❌ need "Go live anyway"; PRIV-04 consent tick.</summary>
+    private async Task<bool> RunPreflightAsync(LiveEvent e)
+    {
+        var devicePresent = true;
+        if (SelectedSourceKind.Kind == SourceKind.DirectShow)
+        {
+            var devices = await _devices.ListDevicesAsync();
+            devicePresent = SelectedVideo?.Device is { } v && devices.Any(d => d.Name == v.Name && d.Kind.HasFlag(DeviceKind.Video));
+        }
+        var expected = e.ViewerCap is { } cap ? Math.Min(cap, e.ExpectedViewers) : e.ExpectedViewers;
+        var items = HealthRules.Preflight(new PreflightInput(
+            SelectedSourceKind.Kind, devicePresent, SelectedAudio?.Device is not null, _locator.FindFfmpeg() is not null,
+            _web.IsRunning, !_links.IsLanOnly, SelectedPreset, 8000, 192, TimeSpan.FromMinutes(Math.Max(30, e.DurationMin)),
+            _settings.UploadMbps, expected, SystemStatus.Read(_paths.DataRoot)));
+        var dlg = new Views.PreflightWindow(e.Title, items) { Owner = Application.Current.MainWindow };
+        return dlg.ShowDialog() == true;
+    }
+
+    private bool _masterStopRequested;
+
+    private async Task CheckHealthAsync()
+    {
+        var snap = await Task.Run(() => SystemStatus.Read(_paths.DataRoot));
+        var perHour = (long)((SelectedPreset.VideoKbps + SelectedPreset.AudioKbps + 8192) * 1000 / 8 * 3600.0);
+        var warnings = HealthRules.Live(snap, IsLive, perHour);
+        HealthWarnings.Clear();
+        foreach (var w in warnings) HealthWarnings.Add(w);
+        SystemText = $"CPU {snap.CpuPercent:0}%  ·  Disk free {(snap.FreeBytes == long.MaxValue ? 0 : snap.FreeBytes / 1e9):0} GB";
+
+        // NFR-05: below 2 GB stop the master (not the live stream).
+        if (IsLive && snap.FreeBytes < HealthRules.StopMasterBytes && !_live.MasterRecordingStopped && !_masterStopRequested)
+        {
+            _masterStopRequested = true;
+            await _live.StopMasterRecordingAsync();
+        }
+        if (!IsLive) _masterStopRequested = false;
     }
 
     [RelayCommand(CanExecute = nameof(CanResume))]
@@ -333,17 +398,18 @@ public sealed partial class StudioViewModel : ObservableObject
         if (InterruptedEvent is { } e) await StartAsync(e.Id);
     }
 
-    private async Task StartAsync(Guid eventId)
+    private async Task StartAsync(Guid eventId, StreamProfile? savedProfile = null)
     {
         ClearError();
         IsBusy = true;
         try
         {
-            var profile = await BuildProfileAsync();
+            var profile = savedProfile ?? await BuildProfileAsync();
             if (profile is null) return;
-            SaveSettings();
+            if (savedProfile is null) SaveSettings();
 
             await _live.GoLiveAsync(eventId, profile);
+            HealingMessage = null;
             _liveStartedUtc = DateTime.UtcNow;
             _lastSegmentBytes = 0;
             _lastBytesSampleUtc = _liveStartedUtc;
@@ -473,6 +539,7 @@ public sealed partial class StudioViewModel : ObservableObject
     private void EndLiveUi()
     {
         IsPaused = false;
+        HealingMessage = null;
         _clock.Stop();
         PowerManagement.PreventSleep(false);
         IsLive = false;
@@ -480,13 +547,13 @@ public sealed partial class StudioViewModel : ObservableObject
         PreviewImage = null;
     }
 
-    private void OnPipelineFailed(Guid eventId, string detail) => _ui.BeginInvoke(async () =>
+    private void OnHealing(Guid eventId, int attempt, TimeSpan delay, string reason) => _ui.BeginInvoke(() =>
     {
-        EndLiveUi();
-        // FR-LIVE-07 automatic restart arrives in M3; for now the operator presses Resume.
-        ReportError("The stream stopped unexpectedly: " + detail,
-            "Check the camera cable and that no other app is using the camera, then press Resume. Guests keep their page.");
-        await RefreshEventsAsync();
+        HealingMessage = attempt <= 1
+            ? $"The stream stopped and is restarting by itself (in {delay.TotalSeconds:0} s). Guests keep their page."
+            : $"Still reconnecting (attempt {attempt}). If the camera or capture dongle was unplugged, plug it back in — " +
+              "guests see \"We'll be right back\" until it works again.";
+        _logger.LogWarning("Self-healing attempt {Attempt}: {Reason}", attempt, reason);
     });
 
     // ---- live feedback -------------------------------------------------------------------
@@ -587,6 +654,15 @@ public sealed partial class StudioViewModel : ObservableObject
         {
             _logger.LogWarning(ex, "Could not save settings");
         }
+    }
+
+    /// <summary>FR-OPS-04: after a crash or power cut, continue the interrupted event with the same camera settings.</summary>
+    public async Task AutoResumeAsync(LiveMarker marker)
+    {
+        if (InterruptedEvent?.Id != marker.EventId) return;
+        _logger.LogWarning("Resuming event {EventId} automatically after an unexpected shutdown", marker.EventId);
+        await StartAsync(marker.EventId, marker.Profile);
+        if (IsLive) StatusMessage = "EventStudio closed unexpectedly — the stream was resumed automatically.";
     }
 
     /// <summary>FR-SETUP step 3: record 10 s from the selected camera/microphone and play it back.</summary>

@@ -7,21 +7,116 @@
         xmlns:v="clr-namespace:EventStudio.App.Views"
         mc:Ignorable="d"
         d:DataContext="{d:DesignInstance Type=vm:ShellViewModel}"
-        Title="EventStudio" Width="1280" Height="800" MinWidth="960" MinHeight="600"
-        WindowStartupLocation="CenterScreen" FontSize="14">
-  <TabControl SelectedIndex="{Binding SelectedTab}" Padding="0" BorderThickness="0">
-    <TabItem Header="  Events  " FontSize="15">
-      <v:EventsView DataContext="{Binding Events}" />
-    </TabItem>
-    <TabItem Header="  Studio  " FontSize="15">
-      <v:StudioView DataContext="{Binding Studio}" />
-    </TabItem>
-    <TabItem Header="  Settings  " FontSize="15">
-      <DockPanel>
-        <Button DockPanel.Dock="Top" HorizontalAlignment="Right" Margin="0,8,20,0" Padding="12,4"
-                Content="Run setup again…" Command="{Binding RunSetupAgainCommand}" />
+        Title="EventStudio" Width="1360" Height="840" MinWidth="1000" MinHeight="620"
+        WindowStartupLocation="CenterScreen" FontSize="14" FontFamily="{StaticResource UiFont}"
+        Background="{StaticResource Bg0}" Foreground="{StaticResource Text}">
+  <Window.Resources>
+    <v:IndexEqualsConverter x:Key="IsTab" />
+    <v:NullToVisibilityConverter x:Key="WhenWide" Invert="True" />
+  </Window.Resources>
+  <Grid>
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition>
+        <ColumnDefinition.Style>
+          <Style TargetType="ColumnDefinition">
+            <Setter Property="Width" Value="232" />
+            <Style.Triggers>
+              <DataTrigger Binding="{Binding IsCompact}" Value="True"><Setter Property="Width" Value="76" /></DataTrigger>
+            </Style.Triggers>
+          </Style>
+        </ColumnDefinition.Style>
+      </ColumnDefinition>
+      <ColumnDefinition Width="*" />
+    </Grid.ColumnDefinitions>
+
+    <!-- ===== Sidebar ===== -->
+    <Border Background="{StaticResource SidebarGradient}" BorderBrush="{StaticResource Stroke}" BorderThickness="0,0,1,0">
+      <DockPanel Margin="12,18,12,16">
+        <!-- Brand -->
+        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="6,0,0,26">
+          <Border Width="42" Height="42" CornerRadius="12" Background="{StaticResource BrandGradient}">
+            <Border.Effect><DropShadowEffect Color="#8B5CF6" BlurRadius="20" ShadowDepth="0" Opacity="0.7" /></Border.Effect>
+            <TextBlock Text="&#xE714;" FontFamily="{StaticResource IconFont}" FontSize="20" Foreground="White"
+                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+          </Border>
+          <StackPanel Margin="12,0,0,0" VerticalAlignment="Center" Visibility="{Binding IsCompact, Converter={StaticResource WhenWide}}">
+            <TextBlock Text="EventStudio" FontFamily="{StaticResource DisplayFont}" FontSize="19" FontWeight="Bold"
+                       Foreground="{StaticResource BrandGradient}" />
+            <TextBlock Text="{Binding Settings.BusinessName}" FontSize="11" Foreground="{StaticResource Text3}" TextTrimming="CharacterEllipsis" MaxWidth="140" />
+          </StackPanel>
+        </StackPanel>
+
+        <!-- Live status card -->
+        <!-- compact: just a pulsing dot while live -->
+        <Border DockPanel.Dock="Bottom" Width="34" Height="34" CornerRadius="17" Background="{StaticResource LiveGradient}" HorizontalAlignment="Center"
+                ToolTip="{Binding Studio.LiveTimer}">
+          <Border.Style>
+            <Style TargetType="Border">
+              <Setter Property="Visibility" Value="Collapsed" />
+              <Style.Triggers>
+                <MultiDataTrigger>
+                  <MultiDataTrigger.Conditions>
+                    <Condition Binding="{Binding IsCompact}" Value="True" />
+                    <Condition Binding="{Binding Studio.IsLive}" Value="True" />
+                  </MultiDataTrigger.Conditions>
+                  <Setter Property="Visibility" Value="Visible" />
+                </MultiDataTrigger>
+              </Style.Triggers>
+            </Style>
+          </Border.Style>
+          <Ellipse Style="{StaticResource PulseDot}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+        </Border>
+        <Border DockPanel.Dock="Bottom" CornerRadius="14" Padding="14,12" Background="#14FFFFFF" BorderBrush="{StaticResource Stroke}" BorderThickness="1"
+                Visibility="{Binding IsCompact, Converter={StaticResource WhenWide}}">
+          <StackPanel>
+            <Grid HorizontalAlignment="Left" Visibility="{Binding Studio.IsLive, Converter={StaticResource BoolToVis}}">
+              <!-- static glow layer behind; the pulsing dot is not inside the effect -->
+              <Rectangle Margin="-14,-10" Fill="{StaticResource LiveGlow}" IsHitTestVisible="False" />
+              <Border Style="{StaticResource Pill}" Background="{StaticResource LiveGradient}">
+              <StackPanel Orientation="Horizontal">
+                <Ellipse Style="{StaticResource PulseDot}" Margin="0,0,8,0" VerticalAlignment="Center" />
+                <TextBlock Text="LIVE" FontWeight="Bold" Foreground="White" Margin="0,0,8,0" />
+                <TextBlock Text="{Binding Studio.LiveTimer}" Foreground="White" FontFamily="Consolas" />
+              </StackPanel>
+              </Border>
+            </Grid>
+            <TextBlock Text="● Ready" Foreground="{StaticResource Text3}" FontWeight="SemiBold"
+                       Visibility="{Binding Studio.CanEditSettings, Converter={StaticResource BoolToVis}}" />
+            <TextBlock Text="{Binding Studio.Moderation.ViewerText}" Foreground="{StaticResource Text2}" FontSize="12" Margin="0,8,0,0"
+                       Visibility="{Binding Studio.IsLive, Converter={StaticResource BoolToVis}}" />
+          </StackPanel>
+        </Border>
+
+        <!-- Navigation -->
+        <StackPanel>
+          <TextBlock Text="MENU" Style="{StaticResource SectionHeader}" Margin="10,0,0,8" Visibility="{Binding IsCompact, Converter={StaticResource WhenWide}}" />
+          <RadioButton Style="{StaticResource NavItem}" Tag="&#xE787;" GroupName="nav" ToolTip="Events"
+                       IsChecked="{Binding SelectedTab, Converter={StaticResource IsTab}, ConverterParameter=0}">
+            <TextBlock Text="Events" Visibility="{Binding DataContext.IsCompact, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource WhenWide}}" />
+          </RadioButton>
+          <RadioButton Style="{StaticResource NavItem}" Tag="&#xE714;" GroupName="nav" ToolTip="Studio"
+                       IsChecked="{Binding SelectedTab, Converter={StaticResource IsTab}, ConverterParameter=1}">
+            <TextBlock Text="Studio" Visibility="{Binding DataContext.IsCompact, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource WhenWide}}" />
+          </RadioButton>
+          <RadioButton Style="{StaticResource NavItem}" Tag="&#xE713;" GroupName="nav" ToolTip="Settings"
+                       IsChecked="{Binding SelectedTab, Converter={StaticResource IsTab}, ConverterParameter=2}">
+            <TextBlock Text="Settings" Visibility="{Binding DataContext.IsCompact, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource WhenWide}}" />
+          </RadioButton>
+        </StackPanel>
+      </DockPanel>
+    </Border>
+
+    <!-- ===== Pages (fade + rise in when shown; state kept) ===== -->
+    <Grid Grid.Column="1">
+      <Border Background="{StaticResource HeaderGlow}" Height="260" VerticalAlignment="Top" IsHitTestVisible="False" />
+      <v:EventsView DataContext="{Binding Events}" Style="{StaticResource Page}"
+                    Visibility="{Binding DataContext.SelectedTab, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource IsTab}, ConverterParameter=0}" />
+      <v:StudioView DataContext="{Binding Studio}" Style="{StaticResource Page}"
+                    Visibility="{Binding DataContext.SelectedTab, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource IsTab}, ConverterParameter=1}" />
+      <DockPanel Style="{StaticResource Page}"
+                 Visibility="{Binding SelectedTab, Converter={StaticResource IsTab}, ConverterParameter=2}">
         <v:SettingsView DataContext="{Binding Settings}" />
       </DockPanel>
-    </TabItem>
-  </TabControl>
+    </Grid>
+  </Grid>
 </Window>

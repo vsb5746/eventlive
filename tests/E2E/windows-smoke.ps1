@@ -77,6 +77,18 @@ if (-not (Test-Path $selftestFile)) {
     Start-Sleep -Seconds 3
     Save-Screenshot (Join-Path $OutDir "app-$Source-live.png")
 
+    # CPU while live: whole machine + main processes (is the UI competing with the encoder?)
+    $cores = [Environment]::ProcessorCount
+    $before = @{}; Get-Process EventStudio, ffmpeg, msedge -ErrorAction SilentlyContinue | ForEach-Object { $before[$_.Id] = $_.TotalProcessorTime.TotalSeconds }
+    $total = (Get-Counter '\Processor(_Total)\% Processor Time' -SampleInterval 5 -MaxSamples 1).CounterSamples[0].CookedValue
+    $cpu = [ordered]@{ machinePercent = [math]::Round($total, 1); cores = $cores }
+    Get-Process EventStudio, ffmpeg, msedge -ErrorAction SilentlyContinue | Group-Object ProcessName | ForEach-Object {
+        $secs = ($_.Group | ForEach-Object { if ($before.ContainsKey($_.Id)) { $_.TotalProcessorTime.TotalSeconds - $before[$_.Id] } else { 0 } } | Measure-Object -Sum).Sum
+        $cpu[$_.Name] = [math]::Round(100 * $secs / 5 / $cores, 1)   # % of the whole machine over ~5 s
+    }
+    $summary.cpuWhileLive = $cpu
+    Write-Host "CPU while live: $($cpu | ConvertTo-Json -Compress)"
+
     # Real browser: live playback, then automatic switch to replay.
     $playerOut = Join-Path $OutDir "player-$Source"
     New-Item -ItemType Directory -Force -Path $playerOut | Out-Null
@@ -90,6 +102,10 @@ if (-not (Test-Path $selftestFile)) {
     for ($i = 0; $i -lt 60 -and -not (Test-Path $ended); $i++) { Start-Sleep -Milliseconds 500 }
     Start-Sleep -Seconds 2
     Save-Screenshot (Join-Path $OutDir "app-$Source-events.png")
+    $settingsShown = Join-Path $data "selftest-settings.json"
+    for ($i = 0; $i -lt 30 -and -not (Test-Path $settingsShown); $i++) { Start-Sleep -Milliseconds 500 }
+    Start-Sleep -Seconds 2
+    Save-Screenshot (Join-Path $OutDir "app-$Source-settings.png")
 
     # M2 exports (FR-EVT-09, FR-MOD-05): report with viewers + chat, chat transcript with the guest's message.
     $exports = Join-Path $data "events\$($st.eventId.Replace('-', ''))\exports"

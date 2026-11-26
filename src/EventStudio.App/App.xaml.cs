@@ -30,6 +30,7 @@ namespace EventStudio.App;
 public partial class App : Application
 {
     private IHost? _host;
+    private AppPaths? _paths;
 
     protected override async void OnStartup(StartupEventArgs e)
     {
@@ -51,7 +52,26 @@ public partial class App : Application
         Log.Information("EventStudio {Version} starting. Data folder: {DataRoot}",
             typeof(App).Assembly.GetName().Version, paths.DataRoot);
 
+        // No graphics acceleration (RenderCapability tier < 2, e.g. basic display driver or a VM): WPF draws on the
+        // CPU, which competes with video encoding. Cap all UI animations at 20 fps there (measured on a 2-core VM).
+        if ((System.Windows.Media.RenderCapability.Tier >> 16) < 2)
+        {
+            System.Windows.Media.Animation.Timeline.DesiredFrameRateProperty.OverrideMetadata(
+                typeof(System.Windows.Media.Animation.Timeline), new FrameworkPropertyMetadata { DefaultValue = 20 });
+            Log.Information("Software rendering detected: UI animations capped at 20 fps");
+        }
+
         DispatcherUnhandledException += OnUnhandledException;
+        AppDomain.CurrentDomain.UnhandledException += (_, args) => OnFatal(args.ExceptionObject as Exception);
+        TaskScheduler.UnobservedTaskException += (_, args) =>
+        {
+            Log.Error(args.Exception, "Unobserved task exception");
+            args.SetObserved();
+        };
+        _paths = paths;
+
+        // FR-OPS-03: a restore chosen in Settings is applied now, before anything opens the database.
+        if (BackupService.ApplyPendingRestore(paths)) Log.Information("Backup restored from staging");
 
         var store = new SettingsStore(paths.SettingsFile);
         var settings = store.Load();
@@ -80,6 +100,7 @@ public partial class App : Application
             sp.GetRequiredService<EventService>(), TimeProvider.System) { WordFilter = () => settings.ChatWordFilter });
         builder.Services.AddSingleton<EventStudio.Web.Engagement.ViewerTracker>();
         builder.Services.AddSingleton<WebHostController>();
+        builder.Services.AddSingleton<DiagnosticsBundle>();
         builder.Services.AddSingleton<ModerationViewModel>();
         builder.Services.AddSingleton<LinkService>();
         builder.Services.AddSingleton<SettingsViewModel>();
@@ -106,6 +127,7 @@ public partial class App : Application
             return;
         }
         await _host.StartAsync();
+        _ = RunRetentionLoopAsync(_host.Services.GetRequiredService<RetentionService>());
 
         var window = _host.Services.GetRequiredService<MainWindow>();
         MainWindow = window;
@@ -117,6 +139,15 @@ public partial class App : Application
         if (web.LastError is { } webError)
         {
             shell.Studio.ReportError(webError, "Close the other program, or change the ports in Settings → Advanced, then restart EventStudio.");
+        }
+
+        // SEC-10: FFmpeg must match the hash recorded when it was packaged.
+        var integrity = FfmpegIntegrity.Verify(_host.Services.GetRequiredService<FfmpegLocator>().FindFfmpeg());
+        Log.Information("FFmpeg integrity: {Result}", integrity);
+        if (integrity == IntegrityResult.Mismatch)
+        {
+            shell.Studio.ReportError("The video component (ffmpeg.exe) has been changed since EventStudio was installed.",
+                "Reinstall EventStudio. If antivirus software reported something, tell your support person.");
         }
 
         await shell.InitializeAsync();
@@ -131,6 +162,10 @@ public partial class App : Application
             Log.Information("Self-test requested: {Arg} (end after {EndAfter}s)", selfTest, endAfter);
             await shell.RunSelfTestAsync(selfTest.EndsWith("=camera", StringComparison.OrdinalIgnoreCase), endAfter);
         }
+        else if (LiveSessionService.ReadMarker(paths) is { ClosedByOperator: false } marker && shell.Studio.InterruptedEvent?.Id == marker.EventId)
+        {
+            await shell.Studio.AutoResumeAsync(marker); // FR-OPS-04: crash / power cut while live
+        }
         else if (!settings.SetupCompleted || e.Args.Any(a => a.StartsWith("--setup-step=", StringComparison.OrdinalIgnoreCase)))
         {
             // FR-SETUP: first launch. "--setup-step=N" opens step N (1-based) — used for E2E screenshots.
@@ -140,8 +175,61 @@ public partial class App : Application
         }
     }
 
-    private static void OnUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
+    /// <summary>Daily housekeeping (FR-REC-04, PRIV-01/03): at startup, then every 24 hours.</summary>
+    private static async Task RunRetentionLoopAsync(RetentionService retention)
     {
+        while (true)
+        {
+            try
+            {
+                var r = await retention.RunAsync();
+                Log.Information("Retention: {Replays} replays expired, {Ips} IP hashes cleared, {Files} old files removed",
+                    r.ReplaysExpired, r.ViewerIpsCleared, r.OldFilesDeleted);
+            }
+            catch (Exception ex)
+            {
+                Log.Warning(ex, "Retention job failed");
+            }
+            await Task.Delay(TimeSpan.FromHours(24));
+        }
+    }
+
+    /// <summary>FR-OPS-04: crash report file + offer to restart (a live event resumes automatically on restart).</summary>
+    private void OnFatal(Exception? ex)
+    {
+        var report = WriteCrashReport(ex);
+        Log.Fatal(ex, "Fatal error; crash report {Report}", report);
+        Log.CloseAndFlush();
+        var answer = MessageBox.Show(
+            "EventStudio hit a serious error and has to close.\n\nWhat to do: press Yes to restart it now. " +
+            "If you were live, the stream continues automatically after the restart.\n\nA crash report was saved to:\n" + report,
+            "EventStudio", MessageBoxButton.YesNo, MessageBoxImage.Error);
+        if (answer == MessageBoxResult.Yes && Environment.ProcessPath is { } exe)
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe) { UseShellExecute = true });
+        }
+    }
+
+    private string WriteCrashReport(Exception? ex)
+    {
+        try
+        {
+            var dir = _paths?.LogsDir ?? Path.GetTempPath();
+            Directory.CreateDirectory(dir);
+            var file = Path.Combine(dir, $"crash-{DateTime.Now:yyyyMMdd-HHmmss}.txt");
+            File.WriteAllText(file, $"EventStudio {typeof(App).Assembly.GetName().Version}\n{DateTime.Now:O}\n" +
+                                    $"{Environment.OSVersion} / .NET {Environment.Version}\n\n{ex}");
+            return file;
+        }
+        catch (IOException)
+        {
+            return "(could not write crash report)";
+        }
+    }
+
+    private void OnUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
+    {
+        WriteCrashReport(e.Exception);
         Log.Fatal(e.Exception, "Unhandled UI exception");
         MessageBox.Show(
             $"Something went wrong: {e.Exception.Message}\n\nWhat to do: the details are saved in the logs folder. " +
@@ -157,7 +245,7 @@ public partial class App : Application
             if (_host is not null)
             {
                 // Stop FFmpeg cleanly but leave the event Live: on next start the operator can resume (FR-OPS-04).
-                await _host.Services.GetRequiredService<LivePipelineRunner>().StopAsync(endPlaylist: false);
+                await _host.Services.GetRequiredService<LiveSessionService>().SuspendForShutdownAsync();
                 await _host.Services.GetRequiredService<WebHostController>().StopAsync();
                 await _host.StopAsync(TimeSpan.FromSeconds(5));
                 _host.Dispose();

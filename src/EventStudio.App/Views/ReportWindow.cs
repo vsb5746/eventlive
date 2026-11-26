@@ -16,6 +16,8 @@ public sealed class ReportWindow : Window
         SizeToContent = SizeToContent.Height;
         ResizeMode = ResizeMode.NoResize;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        Background = (System.Windows.Media.Brush)Application.Current.FindResource("Bg1");
+        Foreground = (System.Windows.Media.Brush)Application.Current.FindResource("Text");
         FontSize = 14;
 
         static string D(TimeSpan t) => $"{(int)t.TotalHours}h {t.Minutes:00}m";
@@ -35,7 +37,7 @@ public sealed class ReportWindow : Window
         for (var i = 0; i < rows.Length; i++)
         {
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            var k = new TextBlock { Text = rows[i].Item1, Foreground = System.Windows.Media.Brushes.DimGray, Margin = new Thickness(0, 3, 0, 3) };
+            var k = new TextBlock { Text = rows[i].Item1, Foreground = (System.Windows.Media.Brush)Application.Current.FindResource("Text3"), Margin = new Thickness(0, 3, 0, 3) };
             var v = new TextBlock { Text = rows[i].Item2, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 3) };
             Grid.SetRow(k, i);
             Grid.SetRow(v, i);
@@ -45,7 +47,7 @@ public sealed class ReportWindow : Window
         }
 
         var status = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0) };
-        var exportBtn = new Button { Content = "Export report and chat…", Padding = new Thickness(14, 6, 14, 6), Margin = new Thickness(0, 0, 8, 0), FontWeight = FontWeights.SemiBold };
+        var exportBtn = new Button { Content = "Export report and chat…", Style = (Style)Application.Current.FindResource("PrimaryButton"), Margin = new Thickness(0, 0, 10, 0) };
         exportBtn.Click += async (_, _) =>
         {
             exportBtn.IsEnabled = false;
@@ -54,7 +56,7 @@ public sealed class ReportWindow : Window
             Process.Start(new ProcessStartInfo(dir) { UseShellExecute = true });
             exportBtn.IsEnabled = true;
         };
-        var close = new Button { Content = "Close", Padding = new Thickness(14, 6, 14, 6), IsCancel = true };
+        var close = new Button { Content = "Close", IsCancel = true, Style = (Style)Application.Current.FindResource("GhostButton"), Margin = new Thickness(0) };
 
         Content = new StackPanel
         {

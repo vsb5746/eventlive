@@ -77,3 +77,23 @@ public class StreamParsingTests
         HlsPlaylist.TotalSegmentBytes(dir).Should().Be(150);
     }
 }
+
+public class FfmpegIntegrityTests
+{
+    [Fact]
+    public void Verifies_pinned_hash()
+    {
+        var dir = Directory.CreateTempSubdirectory("es-int").FullName;
+        var exe = Path.Combine(dir, "ffmpeg.exe");
+        File.WriteAllText(exe, "pretend binary");
+        FfmpegIntegrity.Verify(exe).Should().Be(IntegrityResult.NoPinnedHash);
+
+        var hash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(exe)));
+        File.WriteAllLines(Path.Combine(dir, "SHA256"), ["archive 0000", $"ffmpeg.exe {hash}"]);
+        FfmpegIntegrity.Verify(exe).Should().Be(IntegrityResult.Verified);
+
+        File.AppendAllText(exe, "tampered");
+        FfmpegIntegrity.Verify(exe).Should().Be(IntegrityResult.Mismatch);
+        FfmpegIntegrity.Verify(Path.Combine(dir, "nope.exe")).Should().Be(IntegrityResult.Missing);
+    }
+}

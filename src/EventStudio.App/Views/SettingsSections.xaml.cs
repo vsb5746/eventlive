@@ -24,7 +24,7 @@ public partial class SettingsSections : UserControl
         foreach (var (name, element) in new (string, FrameworkElement)[]
                  {
                      ("Business", BusinessSection), ("Branding", BrandingSection), ("Internet", InternetSection), ("Upload", UploadSection),
-                     ("Storage", StorageSection), ("Advanced", AdvancedSection),
+                     ("Storage", StorageSection), ("Backup", BackupSection), ("Advanced", AdvancedSection),
                  })
         {
             element.Visibility = OnlySection is null || OnlySection == name ? Visibility.Visible : Visibility.Collapsed;

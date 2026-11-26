@@ -34,7 +34,7 @@
         <span><b id="cd-d">0</b> days</span><span><b id="cd-h">0</b> hrs</span><span><b id="cd-m">0</b> min</span><span><b id="cd-s">0</b> sec</span>
       </div>
       <p id="starting-soon" class="soon" hidden>Starting any moment now – this page will switch to the video automatically.</p>
-      <p><a id="ics" class="btn secondary" href="#" download>📅 Add to calendar</a></p>
+      <p class="actions"><a id="ics" class="btn secondary" href="#" download>📅 Add to calendar</a></p>
     </section>
 
     <!-- FR-WEB-08 event full -->
@@ -53,14 +53,16 @@
         <div id="reconnecting" class="badge" hidden>Reconnecting…</div>
       </div>
       <div class="player-bar">
-        <span id="live-badge" class="live" hidden>● LIVE</span>
+        <span id="live-badge" class="live" hidden><span class="dot"></span>LIVE</span>
         <span id="replay-badge" class="replay" hidden>Replay</span>
         <span id="viewers" class="viewers" hidden></span>
         <span class="spacer"></span>
+        <span class="player-actions">
         <button type="button" class="react" data-kind="heart" aria-label="Send a heart">❤️</button>
         <button type="button" class="react" data-kind="party" aria-label="Send a party popper">🎉</button>
         <button type="button" class="react" data-kind="clap" aria-label="Send applause">👏</button>
         <button id="go-live" type="button" class="btn small" hidden>Go to live</button>
+        </span>
       </div>
       <p class="notice">This event is being streamed and recorded. Chat messages are visible to all viewers.</p>
     </section>

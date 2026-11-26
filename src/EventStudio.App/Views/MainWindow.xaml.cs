@@ -27,6 +27,8 @@ public partial class MainWindow : Window
             WindowState = WindowState.Maximized;
         }
 
+        SizeChanged += (_, e) => _vm.IsCompact = e.NewSize.Width < 1280;
+
         // Plug/unplug produces a burst of messages; refresh once things settle (FR-SRC-01).
         _deviceDebounce = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) };
         _deviceDebounce.Tick += (_, _) =>

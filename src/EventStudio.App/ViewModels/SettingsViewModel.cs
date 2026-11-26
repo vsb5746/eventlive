@@ -14,6 +14,7 @@ using EventStudio.Core.Networking;
 using EventStudio.Core.Planning;
 using EventStudio.Core.Settings;
 using EventStudio.Data;
+using EventStudio.Media;
 using EventStudio.Network;
 using EventStudio.Network.Acme;
 using Microsoft.Extensions.Logging;
@@ -41,11 +42,17 @@ public sealed partial class SettingsViewModel : ObservableObject
     private readonly ILogger<SettingsViewModel> _logger;
     private readonly Dispatcher _ui = Dispatcher.CurrentDispatcher;
     private string? _phoneCode;
+    private readonly BackupService _backup;
+    private readonly DiagnosticsBundle _diagnostics;
+    private readonly LiveSessionService _live;
 
     public SettingsViewModel(AppSettings settings, SettingsStore store, AppPaths paths, WebHostController web,
         CertificateService certificates, NetworkCheckService network, ReachabilityProbe probe, LinkService links,
-        ILogger<SettingsViewModel> logger)
+        BackupService backup, DiagnosticsBundle diagnostics, LiveSessionService live, ILogger<SettingsViewModel> logger)
     {
+        _backup = backup;
+        _diagnostics = diagnostics;
+        _live = live;
         _settings = settings;
         _store = store;
         _paths = paths;
@@ -129,6 +136,91 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         try { await _web.RestartAsync(); }
         catch (InvalidOperationException) { Message = "The logo appears on guest pages after the current live stream ends."; }
+    }
+
+    // ---- backup, restore, diagnostics (FR-OPS-02/03) ----
+    [ObservableProperty] public partial bool BackupRecordings { get; set; }
+    [ObservableProperty] public partial string BackupText { get; set; } = "";
+
+    [RelayCommand]
+    private async Task BackupAsync()
+    {
+        var dlg = new Microsoft.Win32.SaveFileDialog
+        {
+            FileName = $"EventStudio-backup-{DateTime.Now:yyyy-MM-dd}.zip",
+            Filter = "Backup|*.zip",
+        };
+        if (dlg.ShowDialog() != true) return;
+        IsBusy = true;
+        BackupText = "Creating backup…";
+        try
+        {
+            var version = typeof(SettingsViewModel).Assembly.GetName().Version?.ToString() ?? "?";
+            await Task.Run(() => _backup.CreateAsync(dlg.FileName, BackupRecordings, version));
+            BackupText = $"✅ Backup saved: {dlg.FileName} ({new FileInfo(dlg.FileName).Length / 1e6:0} MB). Keep it on a USB drive or another computer.";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            ErrorMessage = "The backup could not be written: " + ex.Message;
+            BackupText = "";
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private void Restore()
+    {
+        if (_live.IsStreaming || _live.LiveEventId is not null)
+        {
+            ErrorMessage = "End the live stream before restoring a backup.";
+            return;
+        }
+        var dlg = new Microsoft.Win32.OpenFileDialog { Filter = "EventStudio backup|*.zip" };
+        if (dlg.ShowDialog() != true) return;
+        try
+        {
+            var m = _backup.StageRestore(dlg.FileName);
+            var ok = MessageBox.Show(
+                $"Restore the backup from {m.CreatedUtc.ToLocalTime():d MMM yyyy h:mm tt}?\n\nEventStudio will close; open it again to finish. " +
+                "Your current data is kept in a \"before-restore\" folder, just in case.",
+                "Restore backup", MessageBoxButton.OKCancel, MessageBoxImage.Question);
+            if (ok == MessageBoxResult.OK) Application.Current.Shutdown();
+        }
+        catch (InvalidDataException ex)
+        {
+            ErrorMessage = ex.Message;
+        }
+    }
+
+    [RelayCommand]
+    private async Task DiagnosticsAsync()
+    {
+        var dlg = new Microsoft.Win32.SaveFileDialog
+        {
+            FileName = $"EventStudio-diagnostics-{DateTime.Now:yyyyMMdd-HHmm}.zip",
+            Filter = "Zip|*.zip",
+        };
+        if (dlg.ShowDialog() != true) return;
+        IsBusy = true;
+        try
+        {
+            await _diagnostics.CreateAsync(dlg.FileName);
+            BackupText = "✅ Diagnostics saved: " + dlg.FileName + " — send this file to your support person. It contains no passwords, keys or guest details.";
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private void OpenLogs()
+    {
+        Directory.CreateDirectory(_paths.LogsDir);
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(_paths.LogsDir) { UseShellExecute = true });
     }
 
     // ---- certificate ----

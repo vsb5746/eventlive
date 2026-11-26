@@ -84,5 +84,8 @@ public sealed class LivePipelineRunner(FfmpegLocator locator, AppPaths paths, IL
         _process = null;
     }
 
+    /// <summary>Kills a stalled FFmpeg (no graceful stop); the Exited event reports it as unexpected.</summary>
+    public void Kill() => _process?.Kill();
+
     public async ValueTask DisposeAsync() => await StopAsync().ConfigureAwait(false);
 }
