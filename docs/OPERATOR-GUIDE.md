@@ -1,6 +1,24 @@
 # Operator guide
 
-> Full guide is written in M1–M3. Until M1b (internet access), guest links work on the **same Wi-Fi** only.
+> Full guide is written in M1–M3. Until internet access is set up (below), guest links work on the **same Wi-Fi** only.
+
+## Let guests watch from anywhere (one-time setup)
+
+You need: a domain name you control, ports 80 and 443 forwarded to this PC, and a public (not shared/CGNAT) internet
+address from your NBN provider. The setup wizard walks through this; you can redo it from **Settings → Run setup again**.
+
+1. **Domain:** at your domain provider, create an **A record** (e.g. `live.pureheartevents.com.au`) pointing to your
+   internet address (shown under Settings → Run network checks → "Internet address").
+2. **Settings → Internet access:** enter the domain (and an email for certificate notices) → **Save settings**.
+3. **1. Run network checks** — EventStudio asks the router to forward ports 80 and 443. If the router doesn't allow
+   that, follow the "Set up port forwarding by hand" steps. If you see **CGNAT**, call your provider and ask for a
+   public IPv4 address.
+4. **2. Allow through firewall** — Windows asks for permission; choose **Yes**.
+5. **3. Get certificate now** — the first time, tick "Use Let's Encrypt test certificates", get one, check the phone
+   test works, then untick it and get the real certificate. Certificates renew by themselves.
+6. **4. Phone test** — turn Wi-Fi **off** on your phone, scan the code. ✅ means guests anywhere can watch.
+
+From then on, every event link starts with `https://your-domain/…`.
 
 ## Create an event and send the invite
 

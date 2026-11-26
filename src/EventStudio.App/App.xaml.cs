@@ -1,4 +1,5 @@
 using System.IO;
+using System.Net.Http;
 using System.Windows;
 using System.Windows.Threading;
 using EventStudio.App.Services;
@@ -7,14 +8,17 @@ using EventStudio.App.Views;
 using EventStudio.Core;
 using EventStudio.Core.Events;
 using EventStudio.Core.Media;
+using EventStudio.Core.Networking;
+using EventStudio.Core.Security;
 using EventStudio.Core.Settings;
 using EventStudio.Data;
 using EventStudio.Media;
 using EventStudio.Media.Devices;
 using EventStudio.Media.Encoders;
 using EventStudio.Media.Process;
-using EventStudio.Web;
-using Microsoft.AspNetCore.Builder;
+using EventStudio.Network;
+using EventStudio.Network.Acme;
+using EventStudio.Network.Upnp;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -26,7 +30,6 @@ namespace EventStudio.App;
 public partial class App : Application
 {
     private IHost? _host;
-    private WebApplication? _web;
 
     protected override async void OnStartup(StartupEventArgs e)
     {
@@ -65,7 +68,18 @@ public partial class App : Application
         builder.Services.AddSingleton<IEncoderProbe, EncoderProbe>();
         builder.Services.AddSingleton<LivePipelineRunner>();
         builder.Services.AddSingleton<LiveSessionService>();
+        builder.Services.AddSingleton<AcmeChallengeStore>();
+        builder.Services.AddSingleton<ReachabilityProbe>();
+        builder.Services.AddSingleton(sp => new CertificateService(paths, sp.GetRequiredService<ISecretStore>(),
+            sp.GetRequiredService<AcmeChallengeStore>(), new HttpClient { Timeout = TimeSpan.FromSeconds(60) },
+            TimeProvider.System, sp.GetRequiredService<ILogger<CertificateService>>()));
+        builder.Services.AddSingleton(sp => new NetworkCheckService(
+            new UpnpClient(new HttpClient { Timeout = TimeSpan.FromSeconds(5) }, sp.GetRequiredService<ILogger<UpnpClient>>()),
+            sp.GetRequiredService<ILogger<NetworkCheckService>>()));
+        builder.Services.AddSingleton<WebHostController>();
         builder.Services.AddSingleton<LinkService>();
+        builder.Services.AddSingleton<SettingsViewModel>();
+        builder.Services.AddTransient<SetupWizardViewModel>();
         builder.Services.AddSingleton<StudioViewModel>();
         builder.Services.AddSingleton<EventsViewModel>();
         builder.Services.AddSingleton<ShellViewModel>();
@@ -94,25 +108,11 @@ public partial class App : Application
         window.Show();
 
         var shell = _host.Services.GetRequiredService<ShellViewModel>();
-        try
+        var web = _host.Services.GetRequiredService<WebHostController>();
+        await web.StartAsync();
+        if (web.LastError is { } webError)
         {
-            _web = GuestWebHost.Build(
-                new WebServerOptions { HttpPort = settings.HttpPort, BusinessName = settings.BusinessName },
-                b =>
-                {
-                    b.Services.AddSerilog();
-                    b.Services.AddSingleton(_host.Services.GetRequiredService<EventService>());
-                    b.Services.AddSingleton(paths);
-                });
-            await _web.StartAsync();
-            _host.Services.GetRequiredService<LiveSessionService>().Notifier = _web.Services.GetRequiredService<IGuestNotifier>();
-            Log.Information("Web server listening on port {Port}", settings.HttpPort);
-        }
-        catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException or InvalidOperationException)
-        {
-            Log.Error(ex, "Web server failed to start");
-            shell.Studio.ReportError($"The web server could not start on port {settings.HttpPort}.",
-                "Another program may be using that port. Close it, or change HttpPort in settings.json, then restart EventStudio.");
+            shell.Studio.ReportError(webError, "Close the other program, or change the ports in Settings → Advanced, then restart EventStudio.");
         }
 
         await shell.InitializeAsync();
@@ -126,6 +126,13 @@ public partial class App : Application
                 && int.TryParse(a.Split('=')[1], out var n) ? n : (int?)null).FirstOrDefault(x => x is not null);
             Log.Information("Self-test requested: {Arg} (end after {EndAfter}s)", selfTest, endAfter);
             await shell.RunSelfTestAsync(selfTest.EndsWith("=camera", StringComparison.OrdinalIgnoreCase), endAfter);
+        }
+        else if (!settings.SetupCompleted || e.Args.Any(a => a.StartsWith("--setup-step=", StringComparison.OrdinalIgnoreCase)))
+        {
+            // FR-SETUP: first launch. "--setup-step=N" opens step N (1-based) — used for E2E screenshots.
+            var step = e.Args.Select(a => a.StartsWith("--setup-step=", StringComparison.OrdinalIgnoreCase)
+                && int.TryParse(a.Split('=')[1], out var n) ? n - 1 : (int?)null).FirstOrDefault(x => x is not null) ?? 0;
+            await shell.RunSetupWizardAsync(window, step);
         }
     }
 
@@ -147,13 +154,9 @@ public partial class App : Application
             {
                 // Stop FFmpeg cleanly but leave the event Live: on next start the operator can resume (FR-OPS-04).
                 await _host.Services.GetRequiredService<LivePipelineRunner>().StopAsync(endPlaylist: false);
+                await _host.Services.GetRequiredService<WebHostController>().StopAsync();
                 await _host.StopAsync(TimeSpan.FromSeconds(5));
                 _host.Dispose();
-            }
-            if (_web is not null)
-            {
-                await _web.StopAsync();
-                await _web.DisposeAsync();
             }
         }
         catch (Exception ex)

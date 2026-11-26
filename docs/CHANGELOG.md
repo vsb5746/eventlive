@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.3.0 — 2026-11-26 — M1b: internet access
+
+- HTTPS: in-house ACME (Let's Encrypt) client with HTTP-01, automatic renewal 30 days before expiry, certificate
+  stored encrypted, hot-swapped into Kestrel without restart; renewal failures shown in the Studio (FR-NET-09, SEC-09).
+- Web server listens on 443 (TLS 1.2+, HSTS) and 80 (ACME challenges + redirect) when a domain is set; the LAN port
+  stays for guests on the same Wi-Fi (FR-NET-01, SEC-02).
+- Network checks: router discovery + automatic port forwarding via UPnP, CGNAT detection with plain advice, domain DNS
+  check, manual port-forwarding steps (FR-NET-03/04/08).
+- Phone reachability test with QR code — no third-party checker (FR-NET-05).
+- "Allow through firewall" button (UAC) for the portable build (FR-NET-02).
+- Settings tab: business name (default "Pure Heart Events"), domain, certificate email, test certificates, upload speed
+  → viewer cap per preset (FR-NET-06/07), storage, ports.
+- First-run setup wizard: welcome, camera + 10-second test recording, encoder, internet, upload, storage, finish with a
+  test event (FR-SETUP).
+
 ## 0.2.0 — 2026-11-26 — M1a: events, private links, guest page, replay
 
 - Windows end-to-end workflow on a GitHub Windows runner (real Windows FFmpeg, virtual DirectShow camera, the WPF app in

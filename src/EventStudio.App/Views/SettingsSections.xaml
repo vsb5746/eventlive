@@ -1,0 +1,118 @@
+<!-- Settings content shared by the Settings tab and the setup wizard. DataContext: SettingsViewModel. -->
+<UserControl x:Class="EventStudio.App.Views.SettingsSections"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:vm="clr-namespace:EventStudio.App.ViewModels"
+             xmlns:v="clr-namespace:EventStudio.App.Views"
+             mc:Ignorable="d" d:DataContext="{d:DesignInstance Type=vm:SettingsViewModel}">
+  <UserControl.Resources>
+    <v:NullToVisibilityConverter x:Key="HasValue" />
+    <Style x:Key="H" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="17" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Margin" Value="0,18,0,6" />
+    </Style>
+    <Style x:Key="Note" TargetType="TextBlock">
+      <Setter Property="Foreground" Value="#555" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+    <Style x:Key="Btn" TargetType="Button">
+      <Setter Property="Padding" Value="12,6" />
+      <Setter Property="Margin" Value="0,0,8,6" />
+    </Style>
+  </UserControl.Resources>
+  <StackPanel>
+    <StackPanel x:Name="BusinessSection">
+      <TextBlock Style="{StaticResource H}" Text="Your business" />
+      <TextBlock Text="Business name (shown as &quot;Streamed by …&quot; on guest pages and in invites)" />
+      <TextBox Text="{Binding BusinessName, UpdateSourceTrigger=PropertyChanged}" Width="360" HorizontalAlignment="Left" Margin="0,4,0,0" />
+    </StackPanel>
+
+    <StackPanel x:Name="InternetSection">
+      <TextBlock Style="{StaticResource H}" Text="Internet access (guests outside your Wi-Fi)" />
+      <TextBlock Style="{StaticResource Note}" Text="Guests reach this PC through your own domain name with a free HTTPS certificate from Let's Encrypt. Your router must forward ports 80 and 443 to this PC, and your internet provider must give you a public IP address (not shared / CGNAT)." />
+      <Grid Margin="0,8,0,0">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="360" /><ColumnDefinition Width="16" /><ColumnDefinition Width="280" /></Grid.ColumnDefinitions>
+        <StackPanel>
+          <TextBlock Text="Domain" />
+          <TextBox Text="{Binding Domain, UpdateSourceTrigger=PropertyChanged}" Margin="0,4,0,0" ToolTip="e.g. live.pureheartevents.com.au" />
+          <TextBlock Style="{StaticResource Note}" Text="e.g. live.pureheartevents.com.au — add an A record at your domain provider pointing to your internet address." />
+        </StackPanel>
+        <StackPanel Grid.Column="2">
+          <TextBlock Text="Email for certificate notices (optional)" />
+          <TextBox Text="{Binding AcmeEmail, UpdateSourceTrigger=PropertyChanged}" Margin="0,4,0,0" />
+        </StackPanel>
+      </Grid>
+      <CheckBox Content="Use Let's Encrypt test certificates while setting up (browsers will warn)" IsChecked="{Binding AcmeStaging}" Margin="0,8,0,0" />
+      <TextBlock Text="{Binding CertificateText}" TextWrapping="Wrap" Margin="0,8,0,4" />
+      <TextBlock Text="{Binding LinkBaseText}" Style="{StaticResource Note}" Margin="0,0,0,6" />
+      <WrapPanel>
+        <Button Style="{StaticResource Btn}" Content="1. Run network checks" Command="{Binding RunChecksCommand}" />
+        <Button Style="{StaticResource Btn}" Content="2. Allow through firewall" Command="{Binding AllowFirewallCommand}" />
+        <Button Style="{StaticResource Btn}" Content="3. Get certificate now" Command="{Binding GetCertificateCommand}" />
+        <Button Style="{StaticResource Btn}" Content="4. Phone test" Command="{Binding StartPhoneTestCommand}" />
+      </WrapPanel>
+      <TextBlock Text="{Binding FirewallText}" Margin="0,2,0,6" />
+      <ItemsControl ItemsSource="{Binding Checks}">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate>
+            <StackPanel Margin="0,4">
+              <TextBlock TextWrapping="Wrap">
+                <Run Text="{Binding Icon, Mode=OneWay}" /> <Run Text="{Binding Title, Mode=OneWay}" FontWeight="SemiBold" /><Run Text=": " /><Run Text="{Binding Detail, Mode=OneWay}" />
+              </TextBlock>
+              <TextBlock Text="{Binding WhatToDo, StringFormat=What to do: {0}}" Foreground="#A15C00" TextWrapping="Wrap" Margin="22,0,0,0"
+                         Visibility="{Binding WhatToDo, Converter={StaticResource HasValue}}" />
+            </StackPanel>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+      <Expander Header="Set up port forwarding by hand" Margin="0,6,0,0" Visibility="{Binding ManualInstructions, Converter={StaticResource HasValue}}" IsExpanded="True">
+        <TextBox Text="{Binding ManualInstructions, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" BorderThickness="0" Background="Transparent" Margin="0,6,0,0" />
+      </Expander>
+      <Border BorderBrush="#DDD" BorderThickness="1" Padding="10" Margin="0,10,0,0" Visibility="{Binding PhoneTestUrl, Converter={StaticResource HasValue}}">
+        <DockPanel>
+          <Image DockPanel.Dock="Left" Source="{Binding PhoneTestQr}" Width="150" Height="150" Margin="0,0,12,0" RenderOptions.BitmapScalingMode="NearestNeighbor" />
+          <StackPanel>
+            <TextBlock Text="Phone test" FontWeight="SemiBold" />
+            <TextBlock Style="{StaticResource Note}" Text="On your phone, turn Wi-Fi OFF (use mobile data), then scan the code or open:" />
+            <TextBox Text="{Binding PhoneTestUrl, Mode=OneWay}" IsReadOnly="True" Margin="0,4" />
+            <TextBlock Text="{Binding PhoneTestResult}" TextWrapping="Wrap" FontWeight="SemiBold" />
+          </StackPanel>
+        </DockPanel>
+      </Border>
+    </StackPanel>
+
+    <StackPanel x:Name="UploadSection">
+      <TextBlock Style="{StaticResource H}" Text="Upload speed and viewers" />
+      <StackPanel Orientation="Horizontal">
+        <TextBlock Text="Upload speed (Mbps): " VerticalAlignment="Center" />
+        <TextBox Text="{Binding UploadMbps, UpdateSourceTrigger=PropertyChanged}" Width="80" />
+      </StackPanel>
+      <TextBlock Style="{StaticResource Note}" Text="From your NBN plan (e.g. 100/20 means 20 Mbps upload) or a speed test. Each guest needs their own copy of the video, so upload speed decides how many can watch." Margin="0,4,0,6" />
+      <ItemsControl ItemsSource="{Binding Capacity}">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate>
+            <TextBlock><Run Text="{Binding Preset, Mode=OneWay}" FontWeight="SemiBold" /><Run Text="  ·  " /><Run Text="{Binding PerViewer, Mode=OneWay}" /><Run Text=" per viewer  ·  up to " /><Run Text="{Binding Viewers, Mode=OneWay}" FontWeight="SemiBold" /><Run Text=" viewers" /></TextBlock>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+      <TextBlock Text="{Binding RecommendedPreset}" TextWrapping="Wrap" Margin="0,6,0,0" />
+    </StackPanel>
+
+    <StackPanel x:Name="StorageSection">
+      <TextBlock Style="{StaticResource H}" Text="Storage" />
+      <TextBlock Text="{Binding StorageText}" TextWrapping="Wrap" />
+    </StackPanel>
+
+    <Expander x:Name="AdvancedSection" Header="Advanced: ports" Margin="0,18,0,0">
+      <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+        <TextBlock Text="Wi-Fi port " VerticalAlignment="Center" /><TextBox Text="{Binding HttpPort}" Width="60" Margin="0,0,16,0" />
+        <TextBlock Text="HTTP port " VerticalAlignment="Center" /><TextBox Text="{Binding PublicHttpPort}" Width="60" Margin="0,0,16,0" />
+        <TextBlock Text="HTTPS port " VerticalAlignment="Center" /><TextBox Text="{Binding PublicHttpsPort}" Width="60" />
+      </StackPanel>
+    </Expander>
+  </StackPanel>
+</UserControl>

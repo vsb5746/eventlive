@@ -1,5 +1,8 @@
+using System.Security.Authentication;
 using System.Threading.RateLimiting;
 using EventStudio.Core.Events;
+using EventStudio.Core.Networking;
+using EventStudio.Core.Security;
 using EventStudio.Web.Guest;
 using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.Extensions.FileProviders;
@@ -24,6 +27,15 @@ public static class GuestWebHost
         {
             k.AddServerHeader = false;
             k.ListenAnyIP(options.HttpPort);
+            if (options.InternetMode)
+            {
+                k.ListenAnyIP(options.PublicHttpPort);
+                k.ListenAnyIP(options.PublicHttpsPort, lo => lo.UseHttps(h =>
+                {
+                    h.SslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13; // SEC-02
+                    h.ServerCertificateSelector = (_, _) => options.Certificate();
+                }));
+            }
             k.Limits.MaxRequestBodySize = 16 * 1024; // guests only post tiny JSON (SEC-06)
         });
         builder.Services.AddResponseCompression(o =>
@@ -51,10 +63,13 @@ public static class GuestWebHost
         builder.Services.AddSingleton<GuestAccessService>();
         builder.Services.AddSingleton<PinAttemptLimiter>();
         builder.Services.AddSingleton<IGuestNotifier, SignalRGuestNotifier>();
+        builder.Services.AddSingleton<AcmeChallengeStore>();
+        builder.Services.AddSingleton<ReachabilityProbe>();
         configure?.Invoke(builder);
 
         var app = builder.Build();
         app.UseSecurityHeaders();
+        if (options.InternetMode) app.UsePublicHttpRules(options);
         app.UseRateLimiter();
         app.UseResponseCompression();
 
@@ -75,6 +90,7 @@ public static class GuestWebHost
         }
 
         app.MapGet("/healthz", () => Results.Text("ok"));
+        app.MapInfrastructureEndpoints();
         app.MapGuestEndpoints(options);
         app.MapHub<GuestHub>("/hubs/guest");
         return app;
