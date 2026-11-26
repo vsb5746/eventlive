@@ -183,9 +183,13 @@ public static class PipelineBuilder
     private static void AddSilence(List<string> args) =>
         args.AddRange(["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000"]);
 
-    private static void AddVideoEncoder(List<string> args, EncoderKind encoder, int kbps, int fps, bool live)
+    private static void AddVideoEncoder(List<string> args, EncoderKind encoder, int kbps, int fps, bool live) =>
+        args.AddRange(VideoEncoderArgs(encoder, kbps, fps, live));
+
+    /// <summary>Encoder-specific video arguments (FR-LIVE-04). Public so tests can check them against a real FFmpeg.</summary>
+    public static IReadOnlyList<string> VideoEncoderArgs(EncoderKind encoder, int kbps, int fps, bool live)
     {
-        args.AddRange(["-c:v", encoder.FfmpegName()]);
+        var args = new List<string> { "-c:v", encoder.FfmpegName() };
         switch (encoder)
         {
             case EncoderKind.Nvenc:
@@ -206,6 +210,7 @@ public static class PipelineBuilder
         // Keyframe every 2 s regardless of encoder so HLS segments cut cleanly.
         args.AddRange(["-g", I(fps * 2), "-force_key_frames", "expr:gte(t,n_forced*2)"]);
         args.AddRange(["-fps_mode", "cfr", "-r", I(fps)]);
+        return args;
     }
 
     private static void AddHls(List<string> args, StreamProfile profile, LiveOutputs outputs)

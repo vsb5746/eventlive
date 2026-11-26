@@ -153,6 +153,18 @@ public sealed partial class MainViewModel : ObservableObject
         await DetectEncoderAsync();
     }
 
+    /// <summary>Self-test: go live without operator input (test pattern unless a camera is requested and present).</summary>
+    public async Task StartSelfTestAsync(bool useCamera)
+    {
+        var kind = useCamera && VideoDevices.Count > 0 ? SourceKind.DirectShow : SourceKind.TestPattern;
+        SelectedSourceKind = SourceKinds.First(s => s.Kind == kind);
+        if (kind == SourceKind.DirectShow)
+        {
+            SelectedResolution = ResolutionOption.P720;
+        }
+        await GoLiveCommand.ExecuteAsync(null);
+    }
+
     public void ReportError(string message, string whatToDo)
     {
         ErrorMessage = message;

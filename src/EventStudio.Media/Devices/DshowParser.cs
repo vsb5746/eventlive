@@ -10,7 +10,8 @@ namespace EventStudio.Media.Devices;
 /// </summary>
 public static partial class DshowParser
 {
-    [GeneratedRegex("""^\[dshow @ [^\]]+\]\s?(?<rest>.*)$""")]
+    // FFmpeg ≤ 7 prefixes lines with "[dshow @ 0x…]", FFmpeg ≥ 8 with "[in#0 @ 0x…]".
+    [GeneratedRegex("""^\[(?:dshow|in#\d+) @ [^\]]+\]\s?(?<rest>.*)$""")]
     private static partial Regex Prefix();
 
     [GeneratedRegex("""^\s*"(?<name>.+)"\s*(\((?<types>[a-z ,]+)\))?\s*$""")]

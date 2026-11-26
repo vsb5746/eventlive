@@ -53,6 +53,34 @@ public class DshowParserTests
         devices[1].AlternativeName.Should().StartWith("@device_cm_");
     }
 
+    // Captured on the GitHub Windows runner with FFmpeg n9.0 + screen-capture-recorder.
+    private const string Ffmpeg9Listing = """
+        [in#0 @ 000002714fef1a80] "screen-capture-recorder" (video)
+        [in#0 @ 000002714fef1a80]   Alternative name "@device_sw_{860BB310-5D01-11D0-BD3B-00A0C911CE86}\{4EA69364-2C8A-4AE6-A561-56E4B5044439}"
+        [in#0 @ 000002714fef1a80] "virtual-audio-capturer" (none)
+        [in#0 @ 000002714fef1a80]   Alternative name "@device_sw_{33D9A762-90C8-11D0-BD43-00A0C911CE86}\{8E146464-DB61-4309-AFA1-3578E927E935}"
+        Error opening input file dummy.
+        """;
+
+    private const string Ffmpeg9Options = """
+        [in#0 @ 0000021b85031100] DirectShow video device options (from video devices)
+        [in#0 @ 0000021b85031100]  Pin "Capture" (alternative pin name "1")
+        [in#0 @ 0000021b85031100]   pixel_format=bgr0  min s=1x1 fps=0.02 max s=1024x768 fps=30
+        [in#0 @ 0000021b85031100]   pixel_format=yuv420p  min s=1x1 fps=0.02 max s=1024x768 fps=30
+        """;
+
+    [Fact]
+    public void Parses_ffmpeg_9_prefix()
+    {
+        var devices = DshowParser.ParseDevices(Ffmpeg9Listing);
+        devices.Should().ContainSingle().Which.Name.Should().Be("screen-capture-recorder");
+        devices[0].AlternativeName.Should().StartWith("@device_sw_");
+
+        var caps = DshowParser.ParseVideoOptions(Ffmpeg9Options);
+        caps.Should().HaveCount(2);
+        caps[1].Should().Be(new VideoCapability("yuv420p", null, 1024, 768, 0.02, 30));
+    }
+
     [Fact]
     public void Ambiguous_names_use_the_alternative_name()
     {

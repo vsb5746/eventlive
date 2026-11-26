@@ -81,6 +81,15 @@ public partial class App : Application
         }
 
         await vm.InitializeAsync();
+
+        // Automation: "--self-test" (test pattern) or "--self-test=camera" (first camera) goes live on its own.
+        // Used by the Windows E2E workflow and handy for checking a new PC without a camera.
+        var selfTest = e.Args.FirstOrDefault(a => a.StartsWith("--self-test", StringComparison.OrdinalIgnoreCase));
+        if (selfTest is not null)
+        {
+            Log.Information("Self-test requested: {Arg}", selfTest);
+            await vm.StartSelfTestAsync(useCamera: selfTest.EndsWith("=camera", StringComparison.OrdinalIgnoreCase));
+        }
     }
 
     private static void OnUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
