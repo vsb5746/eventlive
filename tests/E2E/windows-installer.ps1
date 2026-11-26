@@ -36,6 +36,7 @@ function InstalledVersion() {
 }
 
 # 1. Fresh install
+Write-Host "[installer-test] 1/5 installing v1  $(Get-Date -Format HH:mm:ss)"
 $r.installExit = Install $SetupV1 (Join-Path $OutDir "install-v1.log")
 $r.v1Version = InstalledVersion
 $r.exeInstalled = Test-Path (Join-Path $app "EventStudio.exe")
@@ -47,7 +48,8 @@ $r.usersCanModify = $r.dataAcl -match "BUILTIN\\Users:.*\(M\)"
 $r.startMenu = Test-Path (Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\EventStudio.lnk")
 foreach ($k in "exeInstalled", "ffmpegInstalled", "dataDirCreated", "firewallRule", "usersCanModify", "startMenu") { if (-not $r[$k]) { $failures += "install: $k is false" } }
 
-# 2. Run the installed app (self-test) so there is real data to keep
+# 2. Run the installed app
+Write-Host "[installer-test] 2/5 running installed self-test  $(Get-Date -Format HH:mm:ss)" (self-test) so there is real data to keep
 $p = Start-Process -FilePath (Join-Path $app "EventStudio.exe") -ArgumentList "--self-test", "--self-test-end-after=20" -PassThru
 for ($i = 0; $i -lt 120 -and -not (Test-Path (Join-Path $data "selftest-ended.json")); $i++) { Start-Sleep -Milliseconds 500 }
 $r.selfTestEnded = Test-Path (Join-Path $data "selftest-ended.json")
@@ -58,7 +60,8 @@ $r.dbAfterRun = Test-Path (Join-Path $data "eventstudio.db")
 if (-not $r.selfTestEnded) { $failures += "installed app self-test did not finish" }
 $dbSize = (Get-Item (Join-Path $data "eventstudio.db")).Length
 
-# 3. Upgrade in place, data kept
+# 3. Upgrade in place
+Write-Host "[installer-test] 3/5 upgrading  $(Get-Date -Format HH:mm:ss)", data kept
 $r.upgradeExit = Install $SetupV2 (Join-Path $OutDir "install-v2.log")
 $r.v2Version = InstalledVersion
 if ($r.v2Version -eq $r.v1Version) { $failures += "upgrade: version did not change ($($r.v2Version))" }
@@ -67,7 +70,8 @@ if (-not $r.dbKeptOnUpgrade) { $failures += "upgrade lost the database" }
 $r.uninstallEntries = @(Get-ChildItem "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall" | Get-ItemProperty | Where-Object { $_.DisplayName -eq "EventStudio" }).Count
 if ($r.uninstallEntries -ne 1) { $failures += "expected one installed copy after upgrade, found $($r.uninstallEntries)" }
 
-# 4. Uninstall, keep data (default)
+# 4. Uninstall, keep data
+Write-Host "[installer-test] 4/5 uninstall (keep data)  $(Get-Date -Format HH:mm:ss)" (default)
 $r.uninstallKeepExit = Uninstall ""
 $r.appRemoved = -not (Test-Path (Join-Path $app "EventStudio.exe"))
 $r.dataKept = Test-Path (Join-Path $data "eventstudio.db")
@@ -75,6 +79,7 @@ $r.firewallRemoved = -not (FirewallRule)
 foreach ($k in "appRemoved", "dataKept", "firewallRemoved") { if (-not $r[$k]) { $failures += "uninstall(keep): $k is false" } }
 
 # 5. Reinstall, uninstall deleting data
+Write-Host "[installer-test] 5/5 reinstall + uninstall (delete data)  $(Get-Date -Format HH:mm:ss)"
 Install $SetupV2 (Join-Path $OutDir "install-v2b.log") | Out-Null
 $r.dataStillThereAfterReinstall = Test-Path (Join-Path $data "eventstudio.db")
 $r.uninstallDeleteExit = Uninstall "/DELETEDATA=1"

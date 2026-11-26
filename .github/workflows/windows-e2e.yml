@@ -13,7 +13,7 @@ permissions:
 jobs:
   e2e:
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     env:
       DOTNET_NOLOGO: true
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1
@@ -112,6 +112,7 @@ jobs:
 
       - name: Installer test - install, upgrade, uninstall (AT-M3 #5)
         if: always()
+        timeout-minutes: 8
         shell: pwsh
         run: |
           $v1 = Get-ChildItem installer\Output -Filter "EventStudio-Setup-*.exe" | Where-Object { $_.Name -match '^EventStudio-Setup-\d' } | Select-Object -First 1
@@ -120,6 +121,7 @@ jobs:
 
       - name: Setup wizard screenshots
         if: always()
+        timeout-minutes: 6
         shell: pwsh
         run: tests/E2E/windows-wizard.ps1 -AppDir "$PWD/publish" -OutDir "$PWD/e2e-out"
 
