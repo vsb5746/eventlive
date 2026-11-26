@@ -71,9 +71,7 @@
           <StackPanel>
             <Grid HorizontalAlignment="Left" Visibility="{Binding Studio.IsLive, Converter={StaticResource BoolToVis}}">
               <!-- static glow layer behind; the pulsing dot is not inside the effect -->
-              <Border Style="{StaticResource Pill}" Background="#FF3B5C">
-                <Border.Effect><DropShadowEffect Color="#FF3B5C" BlurRadius="18" ShadowDepth="0" Opacity="0.8" /></Border.Effect>
-              </Border>
+              <Rectangle Margin="-14,-10" Fill="{StaticResource LiveGlow}" IsHitTestVisible="False" />
               <Border Style="{StaticResource Pill}" Background="{StaticResource LiveGradient}">
               <StackPanel Orientation="Horizontal">
                 <Ellipse Style="{StaticResource PulseDot}" Margin="0,0,8,0" VerticalAlignment="Center" />

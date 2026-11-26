@@ -17,7 +17,14 @@ $r = [ordered]@{}
 Remove-Item Env:\EVENTSTUDIO_DATA -ErrorAction SilentlyContinue
 
 function Install($setup, $log) {
-    $p = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOG=`"$log`"" -Wait -PassThru
+    $p = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOG=`"$log`"" -PassThru
+    if (-not $p.WaitForExit(180000)) {
+        Write-Host "[installer-test] setup did not finish in 3 minutes. Log tail:"
+        Get-Content $log -Tail 40 -ErrorAction SilentlyContinue | Write-Host
+        Get-Process | Where-Object { $_.ProcessName -match 'setup|EventStudio|ffmpeg|netsh|is-' } | Format-Table Id, ProcessName, StartTime | Out-String | Write-Host
+        Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+        throw "setup hung"
+    }
     return $p.ExitCode
 }
 function Uninstall([string]$extra) {

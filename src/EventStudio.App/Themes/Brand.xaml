@@ -405,7 +405,7 @@
     <Style.Triggers>
       <EventTrigger RoutedEvent="Loaded">
         <BeginStoryboard>
-          <Storyboard RepeatBehavior="Forever" AutoReverse="True">
+          <Storyboard RepeatBehavior="Forever" AutoReverse="True" Timeline.DesiredFrameRate="15">
             <DoubleAnimation Storyboard.TargetProperty="Opacity" From="1" To="0.35" Duration="0:0:0.8" />
             <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)" From="1" To="0.7" Duration="0:0:0.8" />
             <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)" From="1" To="0.7" Duration="0:0:0.8" />
@@ -442,6 +442,18 @@
       </Setter.Value>
     </Setter>
   </Style>
+
+  <!-- Cheap "glows": radial gradients instead of blur effects (redrawn for free next to live content). -->
+  <RadialGradientBrush x:Key="LiveGlow">
+    <GradientStop Color="#99FF3B5C" Offset="0" />
+    <GradientStop Color="#33FF3B5C" Offset="0.6" />
+    <GradientStop Color="#00FF3B5C" Offset="1" />
+  </RadialGradientBrush>
+  <RadialGradientBrush x:Key="IdleGlow">
+    <GradientStop Color="#448B5CF6" Offset="0" />
+    <GradientStop Color="#118B5CF6" Offset="0.7" />
+    <GradientStop Color="#008B5CF6" Offset="1" />
+  </RadialGradientBrush>
 
   <!-- Generic gradient badge (e.g. LIVE timer) -->
   <Style x:Key="Pill" TargetType="Border">

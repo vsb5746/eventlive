@@ -52,6 +52,15 @@ public partial class App : Application
         Log.Information("EventStudio {Version} starting. Data folder: {DataRoot}",
             typeof(App).Assembly.GetName().Version, paths.DataRoot);
 
+        // No graphics acceleration (RenderCapability tier < 2, e.g. basic display driver or a VM): WPF draws on the
+        // CPU, which competes with video encoding. Cap all UI animations at 20 fps there (measured on a 2-core VM).
+        if ((System.Windows.Media.RenderCapability.Tier >> 16) < 2)
+        {
+            System.Windows.Media.Animation.Timeline.DesiredFrameRateProperty.OverrideMetadata(
+                typeof(System.Windows.Media.Animation.Timeline), new FrameworkPropertyMetadata { DefaultValue = 20 });
+            Log.Information("Software rendering detected: UI animations capped at 20 fps");
+        }
+
         DispatcherUnhandledException += OnUnhandledException;
         AppDomain.CurrentDomain.UnhandledException += (_, args) => OnFatal(args.ExceptionObject as Exception);
         TaskScheduler.UnobservedTaskException += (_, args) =>

@@ -163,19 +163,17 @@
             <ColumnDefinition Width="*" />
             <ColumnDefinition Width="Auto" />
           </Grid.ColumnDefinitions>
-          <!-- Glow layer (static, behind) + preview frame (no effect on the element that holds the video) -->
-          <Border CornerRadius="18" Background="#05060F" Margin="2">
-            <Border.Style>
-              <Style TargetType="Border">
-                <Setter Property="Effect"><Setter.Value><DropShadowEffect Color="#8B5CF6" BlurRadius="30" ShadowDepth="0" Opacity="0.25" /></Setter.Value></Setter>
+          <!-- Glow behind the preview: radial gradient, no blur effect (the video updates 10×/s on top of it) -->
+          <Rectangle Margin="-24" RadiusX="40" RadiusY="40" IsHitTestVisible="False">
+            <Rectangle.Style>
+              <Style TargetType="Rectangle">
+                <Setter Property="Fill" Value="{StaticResource IdleGlow}" />
                 <Style.Triggers>
-                  <DataTrigger Binding="{Binding IsLive}" Value="True">
-                    <Setter Property="Effect"><Setter.Value><DropShadowEffect Color="#FF3B5C" BlurRadius="40" ShadowDepth="0" Opacity="0.55" /></Setter.Value></Setter>
-                  </DataTrigger>
+                  <DataTrigger Binding="{Binding IsLive}" Value="True"><Setter Property="Fill" Value="{StaticResource LiveGlow}" /></DataTrigger>
                 </Style.Triggers>
               </Style>
-            </Border.Style>
-          </Border>
+            </Rectangle.Style>
+          </Rectangle>
           <Border x:Name="Stage" CornerRadius="18" BorderThickness="2" Padding="2" Background="#05060F">
             <Border.Style>
               <Style TargetType="Border">
