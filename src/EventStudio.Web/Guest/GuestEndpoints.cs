@@ -19,7 +19,9 @@ public sealed record GuestEventInfo(
     string? HostMessage = null,
     bool HasCover = false,
     string? MediaUrl = null,
-    string? BusinessName = null);
+    string? BusinessName = null,
+    bool HasLogo = false,
+    bool ShowViewerCount = false);
 
 public sealed record PinRequest(string? Pin);
 
@@ -48,14 +50,15 @@ internal static partial class GuestEndpoints
                     var existing = access.Cookie.Unprotect(ctx.Request.Cookies[AccessCookie.Name(g.Event.Id)], g.Event.Id);
                     var pinOk = !g.Access.HasPin || (existing is not null && existing.AccessId == g.Access.Id && existing.PinOk);
                     access.Cookie.Write(ctx, g.Event.Id, g.Access.Id, pinOk);
+                    EnsureViewerCookie(ctx, g.Event.Id);
                     return Results.Redirect($"/e/{g.Event.Slug}");
                 }
             }
 
             var r = await access.CheckBySlugAsync(ctx, key, ct);
-            return r.Decision == AccessDecision.None
-                ? NotFoundPage()
-                : Results.File(Path.Combine(options.WebRoot, "guest", "event.html"), "text/html; charset=utf-8");
+            if (r.Decision == AccessDecision.None || r.Event is null) return NotFoundPage();
+            EnsureViewerCookie(ctx, r.Event.Id);
+            return Results.File(Path.Combine(options.WebRoot, "guest", "event.html"), "text/html; charset=utf-8");
         });
 
         app.MapGet("/e/{slug}/info", async (string slug, HttpContext ctx, GuestAccessService access, TimeProvider time, CancellationToken ct) =>
@@ -73,7 +76,7 @@ internal static partial class GuestEndpoints
                 GuestAccessService.GuestState(e, now), false, e.Title, e.AccentColor, e.Type.ToString(), e.StartsAtUtc, e.TimeZoneId,
                 e.DurationMin, e.HostMessage, e.CoverPath is not null,
                 GuestAccessService.MediaAllowed(e, now) ? $"/media/{e.Id:N}/live/index.m3u8" : null,
-                options.BusinessName));
+                options.BusinessName, options.LogoPath is { } logo && File.Exists(logo), e.ShowViewerCount));
         });
 
         app.MapGet("/e/{slug}/cover", async (string slug, HttpContext ctx, GuestAccessService access, AppPaths paths, CancellationToken ct) =>
@@ -128,8 +131,37 @@ internal static partial class GuestEndpoints
             return Results.File(path, isPlaylist ? "application/vnd.apple.mpegurl" : "video/mp2t", enableRangeProcessing: !isPlaylist);
         });
 
+        // FR-WEB-02 "Add to calendar" (.ics, RFC 5545).
+        app.MapGet("/e/{slug}/event.ics", async (string slug, HttpContext ctx, GuestAccessService access, CancellationToken ct) =>
+        {
+            var r = await access.CheckBySlugAsync(ctx, slug, ct);
+            if (r.Decision != AccessDecision.Granted || r.Event is not { } e) return Results.NotFound();
+            var url = $"{ctx.Request.Scheme}://{ctx.Request.Host}/e/{e.Slug}";
+            var ics = Calendar.Build(e, url, options.BusinessName, DateTime.UtcNow);
+            return Results.File(System.Text.Encoding.UTF8.GetBytes(ics), "text/calendar; charset=utf-8", e.Slug + ".ics");
+        });
+
+        app.MapGet("/brand/logo", () =>
+        {
+            if (options.LogoPath is not { } logo || !File.Exists(logo)) return Results.NotFound();
+            var type = Path.GetExtension(logo).ToLowerInvariant() switch { ".png" => "image/png", ".webp" => "image/webp", _ => "image/jpeg" };
+            return Results.File(logo, type);
+        });
+
         app.MapGet("/privacy", () => Results.File(Path.Combine(options.WebRoot, "guest", "privacy.html"), "text/html; charset=utf-8"));
         app.MapGet("/", NotFoundPage);
+    }
+
+    /// <summary>Random per-browser viewer id for chat/mute/viewer count (FR-WEB-05/06, FR-MOD-02). Not a secret.</summary>
+    private static void EnsureViewerCookie(HttpContext ctx, Guid eventId)
+    {
+        var name = GuestHub.ViewerCookie(eventId);
+        if (ctx.Request.Cookies.ContainsKey(name)) return;
+        ctx.Response.Cookies.Append(name, Tokens.Base64Url(System.Security.Cryptography.RandomNumberGenerator.GetBytes(12)), new CookieOptions
+        {
+            HttpOnly = true, Secure = ctx.Request.IsHttps, SameSite = SameSiteMode.Lax, Path = "/",
+            Expires = DateTimeOffset.UtcNow.AddDays(90), IsEssential = true,
+        });
     }
 
     /// <summary>Wraps a result with a different status code (404 page with HTML body).</summary>

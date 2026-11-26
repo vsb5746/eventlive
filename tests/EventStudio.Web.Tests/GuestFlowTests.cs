@@ -81,7 +81,8 @@ public sealed class GuestFlowTests : IAsyncLifetime
         var r = await c.GetAsync(_link);
         r.StatusCode.Should().Be(HttpStatusCode.Redirect);
         r.Headers.Location!.ToString().Should().Be("/e/nana-s-90th");
-        var cookie = r.Headers.GetValues("Set-Cookie").Single();
+        var cookie = r.Headers.GetValues("Set-Cookie").Single(c => c.StartsWith("es_", StringComparison.Ordinal));
+        r.Headers.GetValues("Set-Cookie").Should().Contain(c => c.StartsWith($"esv_{_event.Id:N}=", StringComparison.Ordinal), "viewer id for chat (FR-WEB-05)");
         cookie.Should().StartWith($"es_{_event.Id:N}=").And.Contain("httponly").And.Contain("samesite=lax");
 
         var page = await c.GetAsync("/e/nana-s-90th");
@@ -245,7 +246,7 @@ public sealed class GuestFlowTests : IAsyncLifetime
         hub.On<GuestStateMessage>("State", m => { states.Add(m.State); got.TrySetResult(); });
         await hub.StartAsync();
 
-        var joined = await hub.InvokeAsync<GuestStateMessage>("Join", "nana-s-90th");
+        var joined = await hub.InvokeAsync<JoinResult>("Join", "nana-s-90th", "Ana");
         joined.State.Should().Be("before");
 
         var notifier = _app.Services.GetRequiredService<IGuestNotifier>();
@@ -267,7 +268,7 @@ public sealed class GuestFlowTests : IAsyncLifetime
             })
             .Build();
         await hub.StartAsync();
-        await FluentActions.Invoking(() => hub.InvokeAsync<GuestStateMessage>("Join", "nana-s-90th"))
+        await FluentActions.Invoking(() => hub.InvokeAsync<JoinResult>("Join", "nana-s-90th", null))
             .Should().ThrowAsync<Microsoft.AspNetCore.SignalR.HubException>();
     }
 

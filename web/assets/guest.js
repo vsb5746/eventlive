@@ -1,26 +1,31 @@
-// EventStudio guest page (FR-WEB-01…07). No external requests; strict CSP (no inline script/style).
+// EventStudio guest page (FR-WEB-01…11). No external requests; strict CSP (no inline script/style).
+// All user-provided text is inserted with textContent (SEC-07).
 (function () {
   'use strict';
   var slug = decodeURIComponent(location.pathname.split('/')[2] || '');
   var base = '/e/' + encodeURIComponent(slug);
   var $ = function (id) { return document.getElementById(id); };
-  var views = ['view-pin', 'view-before', 'view-player', 'view-ended', 'view-gone'];
-  var info = null;
-  var hls = null;
-  var countdownTimer = null;
-  var connection = null;
+  var views = ['view-pin', 'view-before', 'view-full', 'view-player', 'view-ended', 'view-gone'];
+  var EMOJI = { heart: '❤️', party: '🎉', clap: '👏' };
+  var NAME_KEY = 'es_name';
+  var info = null, hls = null, countdownTimer = null, connection = null, fullRetry = null;
+  var chatSettings = { enabled: false, slowModeSec: 0 }, showViewerCount = false, isFull = false;
 
   function show(id) { views.forEach(function (v) { $(v).hidden = v !== id; }); }
+  function storedName() { try { return localStorage.getItem(NAME_KEY) || ''; } catch (e) { return ''; } }
+  function storeName(n) { try { localStorage.setItem(NAME_KEY, n); } catch (e) { /* private mode */ } }
 
   function applyBranding(i) {
     if (/^#[0-9a-fA-F]{6}$/.test(i.accent || '')) document.documentElement.style.setProperty('--accent', i.accent);
     document.title = i.title;
     $('title').textContent = i.title;
     if (i.businessName) $('business').textContent = 'Streamed by ' + i.businessName;
+    if (i.hasLogo && $('logo').hidden) { $('logo').src = '/brand/logo'; $('logo').hidden = false; }
     if (i.hasCover && $('cover').hidden) { $('cover').src = base + '/cover'; $('cover').hidden = false; }
     var msg = $('host-message');
     msg.textContent = i.hostMessage || '';
     msg.hidden = !i.hostMessage;
+    $('ics').href = base + '/event.ics';
   }
 
   function loadInfo() {
@@ -34,6 +39,8 @@
     info = i;
     applyBranding(i);
     clearInterval(countdownTimer);
+    showViewerCount = !!i.showViewerCount;
+    if (isFull && i.state !== 'pin' && i.state !== 'gone') { show('view-full'); stopPlayer(); updateChatVisibility(); return; }
     switch (i.state) {
       case 'pin': show('view-pin'); $('pin-input').focus(); break;
       case 'before': show('view-before'); startCountdown(i); stopPlayer(); break;
@@ -45,6 +52,9 @@
     $('live-badge').hidden = !(i.state === 'live' || i.state === 'paused');
     $('replay-badge').hidden = i.state !== 'replay';
     $('go-live').hidden = i.state !== 'live';
+    document.querySelectorAll('.react').forEach(function (b) { b.hidden = !(i.state === 'live' || i.state === 'paused'); });
+    setViewers(lastCount);
+    updateChatVisibility();
   }
 
   // ---- countdown (guests see their own local time, NFR-11) ----
@@ -54,8 +64,7 @@
       weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit'
     });
     function tick() {
-      var ms = Math.max(0, start - Date.now());
-      var s = Math.floor(ms / 1000);
+      var ms = Math.max(0, start - Date.now()), s = Math.floor(ms / 1000);
       $('cd-d').textContent = Math.floor(s / 86400);
       $('cd-h').textContent = Math.floor(s / 3600) % 24;
       $('cd-m').textContent = Math.floor(s / 60) % 60;
@@ -79,18 +88,16 @@
   }
 
   function startPlayer(i) {
-    if (!i.mediaUrl) return;
-    var isReplay = i.state === 'replay';
-    // Live → replay: keep playing what the guest is watching; the playlist simply gains #EXT-X-ENDLIST.
-    if (currentSrc === i.mediaUrl) return;
+    if (!i.mediaUrl || currentSrc === i.mediaUrl) return; // live → replay keeps playing; the playlist gains ENDLIST
     stopPlayer();
     currentSrc = i.mediaUrl;
+    var isReplay = i.state === 'replay';
     if (useHlsJs) {
       hls = new window.Hls({ liveSyncDurationCount: 3, enableWorker: true, startPosition: isReplay ? 0 : -1 });
-      window.esHls = hls; // diagnostics for the E2E test
+      window.esHls = hls;
       hls.loadSource(i.mediaUrl);
       hls.attachMedia(video);
-      hls.on(window.Hls.Events.MANIFEST_PARSED, function () { play(); });
+      hls.on(window.Hls.Events.MANIFEST_PARSED, play);
       hls.on(window.Hls.Events.FRAG_LOADED, function () { $('reconnecting').hidden = true; });
       hls.on(window.Hls.Events.ERROR, function (_e, data) {
         if (!data.fatal) return;
@@ -116,11 +123,7 @@
     $('unmute').hidden = !video.muted;
   }
 
-  $('unmute').addEventListener('click', function () {
-    video.muted = false;
-    video.play();
-    $('unmute').hidden = true;
-  });
+  $('unmute').addEventListener('click', function () { video.muted = false; video.play(); $('unmute').hidden = true; });
   video.addEventListener('volumechange', function () { $('unmute').hidden = !video.muted; });
   $('go-live').addEventListener('click', function () {
     if (hls && hls.liveSyncPosition) video.currentTime = hls.liveSyncPosition;
@@ -149,22 +152,159 @@
     });
   });
 
-  // ---- real-time state (SignalR) ----
+  // ---- chat (FR-WEB-05) ----
+  var list = $('messages');
+
+  function chatOpen() { return info && (info.state === 'before' || info.state === 'live' || info.state === 'paused'); }
+
+  function updateChatVisibility() {
+    var visible = !!info && !isFull && connection && ['before', 'live', 'paused', 'replay', 'ended'].indexOf(info.state) >= 0
+      && (chatSettings.enabled || list.children.length > 0);
+    $('chat').hidden = !visible;
+    $('stage').classList.toggle('with-chat', !!visible && !$('view-player').hidden);
+    var canPost = visible && chatOpen() && chatSettings.enabled && !muted;
+    var hasName = !!storedName();
+    $('name-form').hidden = !canPost || hasName;
+    $('chat-form').hidden = !canPost || !hasName;
+    $('chat-as').hidden = !canPost || !hasName;
+    $('chat-name').textContent = storedName();
+    var note = $('chat-note');
+    note.hidden = true;
+    if (visible && !chatSettings.enabled && chatOpen()) { note.textContent = 'Chat is turned off by the host.'; note.hidden = false; }
+    else if (visible && !chatOpen()) { note.textContent = 'Chat is closed.'; note.hidden = false; }
+    else if (visible && muted) { note.textContent = 'You can watch, but can’t post messages.'; note.hidden = false; }
+    else if (canPost && chatSettings.slowModeSec > 2) { note.textContent = 'Slow mode: one message every ' + chatSettings.slowModeSec + ' s.'; note.hidden = false; }
+  }
+  var muted = false;
+
+  function addMessage(m) {
+    if (list.querySelector('[data-id="' + m.id + '"]')) return;
+    var nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 60;
+    var li = document.createElement('li');
+    li.dataset.id = m.id;
+    if (m.isHost) li.className = 'host';
+    var who = document.createElement('span');
+    who.className = 'who';
+    who.textContent = m.author;
+    li.appendChild(who);
+    li.appendChild(document.createTextNode(m.text));
+    list.appendChild(li);
+    while (list.children.length > 200) list.removeChild(list.firstChild);
+    if (nearBottom) list.scrollTop = list.scrollHeight;
+  }
+
+  function setPinned(m) {
+    var p = $('pinned');
+    p.hidden = !m;
+    p.textContent = m ? m.author + ': ' + m.text : '';
+  }
+
+  function showChatError(text) {
+    var e = $('chat-error');
+    e.textContent = text || '';
+    e.hidden = !text;
+  }
+
+  $('name-form').addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    var name = $('name-input').value.trim();
+    if (!name || !connection) return;
+    connection.invoke('SetName', name).then(function (r) {
+      if (!r.ok) { showChatError(r.error); return; }
+      storeName(name);
+      showChatError('');
+      updateChatVisibility();
+      $('chat-input').focus();
+    });
+  });
+
+  $('chat-form').addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    var input = $('chat-input'), text = input.value.trim();
+    if (!text || !connection) return;
+    connection.invoke('SendChat', text).then(function (r) {
+      if (r.ok) { input.value = ''; showChatError(''); } else { showChatError(r.error); }
+    }).catch(function () { showChatError('Could not send — check your connection.'); });
+  });
+
+  $('rename').addEventListener('click', function () {
+    $('name-input').value = storedName();
+    storeName('');
+    updateChatVisibility();
+    $('name-input').focus();
+  });
+
+  // ---- reactions (FR-WEB-05) ----
+  function floatEmoji(kind) {
+    var e = EMOJI[kind];
+    if (!e) return;
+    var f = document.createElement('span');
+    f.className = 'floater';
+    f.textContent = e;
+    f.style.left = (10 + Math.random() * 80) + '%';
+    $('floaters').appendChild(f);
+    setTimeout(function () { f.remove(); }, 2700);
+  }
+  document.querySelectorAll('.react').forEach(function (b) {
+    b.addEventListener('click', function () {
+      if (connection) connection.invoke('SendReaction', b.dataset.kind).catch(function () {});
+    });
+  });
+
+  // ---- viewer count (FR-WEB-06) ----
+  var lastCount = 0;
+  function setViewers(n) {
+    lastCount = n || 0;
+    var el = $('viewers');
+    el.hidden = !showViewerCount || !(info && (info.state === 'live' || info.state === 'paused'));
+    el.textContent = '👀 ' + lastCount + ' watching';
+  }
+
+  // ---- real-time (SignalR, §12.2) ----
   function refresh() { return loadInfo().then(render); }
+
+  function applyJoin(j) {
+    isFull = !!j.full;
+    clearTimeout(fullRetry);
+    if (isFull) {
+      fullRetry = setTimeout(function () { join().then(refresh); }, 30000); // FR-WEB-08
+      return;
+    }
+    chatSettings = j.chat || chatSettings;
+    showViewerCount = !!j.showViewerCount;
+    muted = !!j.muted;
+    list.textContent = '';
+    (j.messages || []).forEach(addMessage);
+    list.scrollTop = list.scrollHeight;
+    setPinned(j.pinned);
+    setViewers(j.viewerCount);
+  }
 
   function connect() {
     if (connection || !window.signalR || !info || info.state === 'pin' || info.state === 'gone') return;
-    connection = new window.signalR.HubConnectionBuilder()
+    var c = new window.signalR.HubConnectionBuilder()
       .withUrl('/hubs/guest')
       .withAutomaticReconnect([0, 2000, 5000, 10000, 20000, 30000])
       .build();
-    connection.on('State', function () { refresh(); });
-    connection.onreconnected(function () { join().then(refresh); });
-    connection.onclose(function () { connection = null; setTimeout(connect, 5000); });
-    connection.start().then(join).catch(function () { connection = null; setTimeout(connect, 5000); });
+    c.on('State', function () { refresh(); });
+    c.on('Chat', addMessage);
+    c.on('ChatDeleted', function (id) {
+      var li = list.querySelector('[data-id="' + id + '"]');
+      if (li) li.remove();
+    });
+    c.on('Pinned', setPinned);
+    c.on('Reaction', floatEmoji);
+    c.on('ViewerCount', setViewers);
+    c.on('ChatSettings', function (s) { chatSettings = s; updateChatVisibility(); });
+    c.onreconnected(function () { join().then(refresh); });
+    c.onclose(function () { connection = null; updateChatVisibility(); setTimeout(connect, 5000); });
+    connection = c;
+    c.start().then(join).then(refresh).catch(function () { connection = null; setTimeout(connect, 5000); });
   }
 
-  function join() { return connection.invoke('Join', slug); }
+  function join() {
+    return connection.invoke('Join', slug, storedName() || null).then(applyJoin);
+  }
 
   // Safety net if websockets are blocked: re-check state every 30 s.
   setInterval(function () { if (!connection || connection.state !== 'Connected') refresh(); }, 30000);

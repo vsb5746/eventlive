@@ -24,4 +24,7 @@ public sealed class WebServerOptions
 
     /// <summary>"Streamed by …" footer (FR-WEB-11).</summary>
     public string? BusinessName { get; set; }
+
+    /// <summary>Business logo for the page footer (FR-WEB-11); PNG/JPG file or null.</summary>
+    public string? LogoPath { get; set; }
 }

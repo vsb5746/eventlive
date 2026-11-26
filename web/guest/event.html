@@ -34,8 +34,16 @@
         <span><b id="cd-d">0</b> days</span><span><b id="cd-h">0</b> hrs</span><span><b id="cd-m">0</b> min</span><span><b id="cd-s">0</b> sec</span>
       </div>
       <p id="starting-soon" class="soon" hidden>Starting any moment now – this page will switch to the video automatically.</p>
+      <p><a id="ics" class="btn secondary" href="#" download>📅 Add to calendar</a></p>
     </section>
 
+    <!-- FR-WEB-08 event full -->
+    <section id="view-full" class="card" hidden>
+      <h2>This stream is at capacity</h2>
+      <p>Too many people are watching right now. Please try again shortly — this page tries again by itself every 30 seconds.</p>
+    </section>
+
+    <div id="stage" class="stage">
     <!-- Live / paused / replay: player -->
     <section id="view-player" hidden>
       <div class="player">
@@ -47,10 +55,34 @@
       <div class="player-bar">
         <span id="live-badge" class="live" hidden>● LIVE</span>
         <span id="replay-badge" class="replay" hidden>Replay</span>
+        <span id="viewers" class="viewers" hidden></span>
+        <span class="spacer"></span>
+        <button type="button" class="react" data-kind="heart" aria-label="Send a heart">❤️</button>
+        <button type="button" class="react" data-kind="party" aria-label="Send a party popper">🎉</button>
+        <button type="button" class="react" data-kind="clap" aria-label="Send applause">👏</button>
         <button id="go-live" type="button" class="btn small" hidden>Go to live</button>
       </div>
       <p class="notice">This event is being streamed and recorded. Chat messages are visible to all viewers.</p>
     </section>
+
+    <!-- FR-WEB-05 chat -->
+    <section id="chat" class="chat" hidden aria-label="Chat">
+      <div id="pinned" class="pinned" hidden></div>
+      <ol id="messages" class="messages" aria-live="polite"></ol>
+      <p id="chat-note" class="chat-note" hidden></p>
+      <form id="name-form" class="chat-form" hidden autocomplete="on">
+        <input id="name-input" maxlength="40" placeholder="Your name (shown in chat)" aria-label="Your name" autocomplete="nickname" required>
+        <button type="submit" class="btn small">OK</button>
+      </form>
+      <form id="chat-form" class="chat-form" hidden autocomplete="off">
+        <input id="chat-input" maxlength="300" placeholder="Say something nice…" aria-label="Chat message" required>
+        <button type="submit" class="btn small">Send</button>
+      </form>
+      <p id="chat-error" class="error small-text" role="alert" hidden></p>
+      <p id="chat-as" class="chat-as" hidden>Chatting as <b id="chat-name"></b> · <button type="button" id="rename" class="linkish">change</button></p>
+    </section>
+    </div>
+    <div id="floaters" class="floaters" aria-hidden="true"></div>
 
     <section id="view-ended" class="card" hidden>
       <h2>Thanks for watching</h2>
@@ -65,6 +97,7 @@
     <section id="host-message" class="card message" hidden></section>
   </main>
   <footer>
+    <img id="logo" alt="" hidden>
     <span id="business"></span>
     <a href="/privacy">Privacy</a>
   </footer>
