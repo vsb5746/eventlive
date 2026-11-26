@@ -140,9 +140,9 @@ jobs:
           git push -f -q "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}" e2e-evidence
           Pop-Location
 
-      - name: Installer test - install, upgrade, uninstall (AT-M3 #5)
+      - name: Installer test - install, upgrade, uninstall, per-user as standard user (AT-M3 #5, D-041)
         if: always()
-        timeout-minutes: 8
+        timeout-minutes: 12
         shell: pwsh
         # Runs last: twice the hosted runner has "lost communication" during this step (no log survives),
         # so the screenshots and metrics above are already published if that happens again.

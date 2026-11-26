@@ -37,7 +37,8 @@ public partial class App : Application
         base.OnStartup(e);
 
         // EVENTSTUDIO_DATA lets developers/tests use a scratch data folder instead of %ProgramData%.
-        var paths = new AppPaths(Environment.GetEnvironmentVariable("EVENTSTUDIO_DATA"));
+        var dataOverride = Environment.GetEnvironmentVariable("EVENTSTUDIO_DATA");
+        var paths = new AppPaths(string.IsNullOrWhiteSpace(dataOverride) ? AppPaths.ResolveDefaultDataRoot() : dataOverride);
         Directory.CreateDirectory(paths.LogsDir);
         Directory.CreateDirectory(paths.EventsDir);
 

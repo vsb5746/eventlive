@@ -14,6 +14,33 @@ public sealed class AppPaths
     public static string DefaultDataRoot =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "EventStudio");
 
+    /// <summary>
+    /// D-041: the shared %ProgramData% folder when this user can write there (normal case, including per-user installs,
+    /// since Windows lets users create folders in %ProgramData%); otherwise %LocalAppData%\EventStudio.
+    /// </summary>
+    public static string ResolveDefaultDataRoot(Func<string, bool>? canWrite = null)
+    {
+        canWrite ??= CanWrite;
+        if (canWrite(DefaultDataRoot)) return DefaultDataRoot;
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "EventStudio");
+    }
+
+    private static bool CanWrite(string dir)
+    {
+        try
+        {
+            Directory.CreateDirectory(dir);
+            var probe = Path.Combine(dir, $".write-test-{Guid.NewGuid():N}");
+            File.WriteAllText(probe, "");
+            File.Delete(probe);
+            return true;
+        }
+        catch (Exception e) when (e is UnauthorizedAccessException or IOException)
+        {
+            return false;
+        }
+    }
+
     public string DataRoot { get; }
     public string DatabaseFile => Path.Combine(DataRoot, "eventstudio.db");
     public string SettingsFile => Path.Combine(DataRoot, "settings.json");

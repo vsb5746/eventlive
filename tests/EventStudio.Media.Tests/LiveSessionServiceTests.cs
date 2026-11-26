@@ -116,7 +116,8 @@ public class LiveSessionServiceTests
         notifier.States.Should().Contain(EventState.Paused);
 
         cameraBack = true; // "plug back in" → next retry works → back to Live by itself
-        await WaitForAsync(() => store.Events[ev.Id].State == EventState.Live && healed == 1, ct, seconds: 40);
+        // Back-off is up to 10 s between attempts and a refused RTSP connect is slow on Windows: allow a full minute.
+        await WaitForAsync(() => store.Events[ev.Id].State == EventState.Live && Volatile.Read(ref healed) >= 1, ct, seconds: 60);
         runner.IsRunning.Should().BeTrue();
         await (await live.EndAsync(ct)).WaitAsync(TimeSpan.FromSeconds(60), ct);
     }

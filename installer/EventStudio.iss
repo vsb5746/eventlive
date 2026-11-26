@@ -31,6 +31,11 @@ ArchitecturesInstallIn64BitMode=x64compatible
 ; Windows 10 22H2 or later (NFR-06)
 MinVersion=10.0.19045
 PrivilegesRequired=admin
+; D-041: "Install for me only" needs no administrator rights (installs to %LocalAppData%\Programs, no firewall rule;
+; guests on other devices then need the rule added once from Settings or by an administrator).
+; Silent per-user install: /CURRENTUSER
+PrivilegesRequiredOverridesAllowed=dialog commandline
+UsedUserAreasWarning=no
 WizardStyle=modern
 Compression=lzma2/max
 SolidCompression=yes
@@ -49,7 +54,7 @@ Name: "autostart"; Description: "Start EventStudio when Windows starts"; GroupDe
 
 [Dirs]
 ; Data folder: normal (non-admin) users must be able to write events, logs and recordings (NFR-06).
-Name: "{commonappdata}\EventStudio"; Permissions: users-modify
+Name: "{commonappdata}\EventStudio"; Permissions: users-modify; Check: IsAdminInstallMode
 
 [Files]
 Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -58,16 +63,16 @@ Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 ; One Start-menu entry (no sub-folder, current Windows convention). Uninstall via Settings → Apps.
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
-Name: "{commonstartup}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: autostart
+Name: "{autostartup}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: autostart
 
 [Run]
 ; FR-NET-02: inbound firewall rule for the guest ports (LAN 8080, HTTP 80, HTTPS 443).
-Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""{#FirewallRule}"""; Flags: runhidden; StatusMsg: "Configuring Windows Firewall..."
-Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""{#FirewallRule}"" dir=in action=allow protocol=TCP localport=80,443,8080 program=""{app}\{#AppExe}"" profile=any"; Flags: runhidden
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""{#FirewallRule}"""; Flags: runhidden; StatusMsg: "Configuring Windows Firewall..."; Check: IsAdminInstallMode
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""{#FirewallRule}"" dir=in action=allow protocol=TCP localport=80,443,8080 program=""{app}\{#AppExe}"" profile=any"; Flags: runhidden; Check: IsAdminInstallMode
 Filename: "{app}\{#AppExe}"; Description: "Start EventStudio now"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
-Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""{#FirewallRule}"""; Flags: runhidden; RunOnceId: "RemoveFirewallRule"
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""{#FirewallRule}"""; Flags: runhidden; RunOnceId: "RemoveFirewallRule"; Check: IsAdminInstallMode
 
 [Code]
 var
