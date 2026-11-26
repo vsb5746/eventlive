@@ -61,6 +61,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         AcmeEmail = settings.AcmeEmail ?? "";
         AcmeStaging = settings.AcmeStaging;
         UploadMbps = settings.UploadMbps > 0 ? settings.UploadMbps.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) : "";
+        WordFilter = string.Join(Environment.NewLine, settings.ChatWordFilter);
+        UpdateLogo();
         HttpPort = settings.HttpPort;
         PublicHttpPort = settings.PublicHttpPort;
         PublicHttpsPort = settings.PublicHttpsPort;
@@ -84,6 +86,50 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] public partial string? Message { get; set; }
     [ObservableProperty] public partial string? ErrorMessage { get; set; }
     [ObservableProperty] public partial string LinkBaseText { get; set; } = "";
+
+    // ---- branding & chat (FR-WEB-11, FR-MOD-03) ----
+    [ObservableProperty] public partial string WordFilter { get; set; } = "";
+    [ObservableProperty] public partial ImageSource? LogoImage { get; set; }
+
+    private string LogoDir => Path.Combine(_paths.DataRoot, "assets");
+
+    private void UpdateLogo()
+    {
+        var file = _settings.LogoFile is { } f ? Path.Combine(LogoDir, f) : null;
+        LogoImage = file is not null && File.Exists(file) ? ToImage(File.ReadAllBytes(file)) : null;
+    }
+
+    [RelayCommand]
+    private async Task ChooseLogoAsync()
+    {
+        var dlg = new Microsoft.Win32.OpenFileDialog { Filter = "Images|*.png;*.jpg;*.jpeg;*.webp" };
+        if (dlg.ShowDialog() != true) return;
+        if (new FileInfo(dlg.FileName).Length > 1024 * 1024) { ErrorMessage = "Please choose a logo smaller than 1 MB."; return; }
+        Directory.CreateDirectory(LogoDir);
+        foreach (var old in Directory.EnumerateFiles(LogoDir, "logo.*")) File.Delete(old);
+        var ext = Path.GetExtension(dlg.FileName).ToLowerInvariant() == ".jpeg" ? ".jpg" : Path.GetExtension(dlg.FileName).ToLowerInvariant();
+        File.Copy(dlg.FileName, Path.Combine(LogoDir, "logo" + ext));
+        _settings.LogoFile = "logo" + ext;
+        _store.Save(_settings);
+        UpdateLogo();
+        await RestartWebQuietlyAsync();
+        Message = "Logo saved — it shows at the bottom of guest pages.";
+    }
+
+    [RelayCommand]
+    private async Task RemoveLogoAsync()
+    {
+        _settings.LogoFile = null;
+        _store.Save(_settings);
+        UpdateLogo();
+        await RestartWebQuietlyAsync();
+    }
+
+    private async Task RestartWebQuietlyAsync()
+    {
+        try { await _web.RestartAsync(); }
+        catch (InvalidOperationException) { Message = "The logo appears on guest pages after the current live stream ends."; }
+    }
 
     // ---- certificate ----
     [ObservableProperty] public partial string CertificateText { get; set; } = "";
@@ -141,6 +187,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         _settings.AcmeEmail = string.IsNullOrWhiteSpace(AcmeEmail) ? null : AcmeEmail.Trim();
         _settings.AcmeStaging = AcmeStaging;
         _settings.UploadMbps = upload;
+        _settings.ChatWordFilter = WordFilter.Split(['\r', '\n', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         _settings.HttpPort = HttpPort;
         _settings.PublicHttpPort = PublicHttpPort;
         _settings.PublicHttpsPort = PublicHttpsPort;

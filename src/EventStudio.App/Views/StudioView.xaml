@@ -44,9 +44,11 @@
 
     <Grid Margin="16">
       <Grid.ColumnDefinitions>
-        <ColumnDefinition Width="330" />
-        <ColumnDefinition Width="16" />
+        <ColumnDefinition Width="300" />
+        <ColumnDefinition Width="12" />
         <ColumnDefinition Width="*" />
+        <ColumnDefinition Width="12" />
+        <ColumnDefinition Width="300" />
       </Grid.ColumnDefinitions>
 
       <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto">
@@ -151,10 +153,15 @@
 
         <TextBlock Grid.Row="1" Text="{Binding StatsText}" Margin="0,8,0,0" Foreground="#333" />
 
-        <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="0,12,0,0">
-          <Button Style="{StaticResource BigButton}" Background="{StaticResource GoGreen}" Content="● Go Live" Command="{Binding GoLiveCommand}" />
-          <Button Style="{StaticResource BigButton}" Background="{StaticResource LiveRed}" Content="■ End Event" Command="{Binding EndCommand}" />
-        </StackPanel>
+        <!-- WrapPanel: on small laptop screens the three buttons wrap instead of being cut off. -->
+        <WrapPanel Grid.Row="2" Margin="0,12,0,0">
+          <Button Style="{StaticResource BigButton}" Background="{StaticResource GoGreen}" Content="● Go Live" Command="{Binding GoLiveCommand}"
+                  MinWidth="120" Padding="16,10" Margin="0,0,8,8" />
+          <Button Style="{StaticResource BigButton}" Background="#E8A33D" Content="{Binding PauseLabel}" Command="{Binding TogglePauseCommand}"
+                  MinWidth="120" Padding="16,10" Margin="0,0,8,8" FontSize="16" />
+          <Button Style="{StaticResource BigButton}" Background="{StaticResource LiveRed}" Content="■ End Event" Command="{Binding EndCommand}"
+                  MinWidth="120" Padding="16,10" Margin="0,0,8,8" />
+        </WrapPanel>
 
         <Border Grid.Row="3" Background="{StaticResource Panel}" Padding="12" Margin="0,12,0,0" CornerRadius="4">
           <StackPanel>
@@ -172,6 +179,70 @@
           <TextBlock Text="{Binding DataFolder, StringFormat=Data folder: {0}}" Foreground="#666" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
         </DockPanel>
       </Grid>
+
+      <!-- ===== Chat & moderation (FR-MOD-01…05) ===== -->
+      <DockPanel Grid.Column="4" DataContext="{Binding Moderation}">
+        <TextBlock DockPanel.Dock="Top" Text="{Binding ViewerText}" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,6" />
+        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,6">
+          <CheckBox Content="Chat on" IsChecked="{Binding ChatEnabled}" VerticalAlignment="Center" Margin="0,0,10,0" />
+          <TextBlock Text="Slow mode " VerticalAlignment="Center" />
+          <ComboBox ItemsSource="{Binding SlowModes}" SelectedValuePath="Key" DisplayMemberPath="Value" SelectedValue="{Binding SlowModeSec}" Width="100" />
+        </StackPanel>
+        <StackPanel DockPanel.Dock="Bottom">
+          <TextBlock Text="{Binding Error}" Foreground="#8A1C1C" TextWrapping="Wrap" Visibility="{Binding Error, Converter={StaticResource HasValue}}" />
+          <DockPanel Margin="0,6,0,0">
+            <Button DockPanel.Dock="Right" Content="Post as host" Command="{Binding PostHostCommand}" Padding="8,4" Margin="6,0,0,0" />
+            <TextBox Text="{Binding HostText, UpdateSourceTrigger=PropertyChanged}" MaxLength="300" ToolTip="Message highlighted as the host" />
+          </DockPanel>
+          <Button Content="Export chat (TXT + CSV)" Command="{Binding ExportCommand}" Padding="8,4" Margin="0,6,0,0" HorizontalAlignment="Left" />
+        </StackPanel>
+        <ListBox ItemsSource="{Binding Messages}" HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                 v:ListBoxBehaviors.AutoScroll="True">
+          <ListBox.ItemTemplate>
+            <DataTemplate>
+              <Border Padding="4" CornerRadius="4">
+                <Border.Style>
+                  <Style TargetType="Border">
+                    <Style.Triggers>
+                      <DataTrigger Binding="{Binding IsHost}" Value="True"><Setter Property="Background" Value="#FCE8EF" /></DataTrigger>
+                      <DataTrigger Binding="{Binding IsPinned}" Value="True"><Setter Property="Background" Value="#FFF4E5" /></DataTrigger>
+                    </Style.Triggers>
+                  </Style>
+                </Border.Style>
+                <StackPanel>
+                  <TextBlock TextWrapping="Wrap">
+                    <Run Text="{Binding Time, Mode=OneWay}" Foreground="#888" FontSize="11" />
+                    <Run Text="{Binding Author, Mode=OneWay}" FontWeight="SemiBold" />
+                    <Run Text="{Binding Text, Mode=OneWay}" />
+                  </TextBlock>
+                  <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
+                    <Button Content="Delete" FontSize="11" Padding="6,1" Margin="0,0,4,0"
+                            Command="{Binding DataContext.DeleteCommand, RelativeSource={RelativeSource AncestorType=ListBox}}" CommandParameter="{Binding}" />
+                    <Button FontSize="11" Padding="6,1" Margin="0,0,4,0"
+                            Command="{Binding DataContext.PinCommand, RelativeSource={RelativeSource AncestorType=ListBox}}" CommandParameter="{Binding}">
+                      <Button.Style>
+                        <Style TargetType="Button">
+                          <Setter Property="Content" Value="Pin" />
+                          <Style.Triggers><DataTrigger Binding="{Binding IsPinned}" Value="True"><Setter Property="Content" Value="Unpin" /></DataTrigger></Style.Triggers>
+                        </Style>
+                      </Button.Style>
+                    </Button>
+                    <Button FontSize="11" Padding="6,1" Visibility="{Binding CanMute, Converter={StaticResource BoolToVis}}"
+                            Command="{Binding DataContext.MuteCommand, RelativeSource={RelativeSource AncestorType=ListBox}}" CommandParameter="{Binding}">
+                      <Button.Style>
+                        <Style TargetType="Button">
+                          <Setter Property="Content" Value="Mute" />
+                          <Style.Triggers><DataTrigger Binding="{Binding IsMuted}" Value="True"><Setter Property="Content" Value="Unmute" /></DataTrigger></Style.Triggers>
+                        </Style>
+                      </Button.Style>
+                    </Button>
+                  </StackPanel>
+                </StackPanel>
+              </Border>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </DockPanel>
     </Grid>
   </DockPanel>
 </UserControl>

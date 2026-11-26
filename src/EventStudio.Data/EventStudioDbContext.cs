@@ -11,6 +11,8 @@ public sealed class EventStudioDbContext(DbContextOptions<EventStudioDbContext> 
     public DbSet<Incident> Incidents => Set<Incident>();
     public DbSet<Recording> Recordings => Set<Recording>();
     public DbSet<AuditEntry> AuditLog => Set<AuditEntry>();
+    public DbSet<Viewer> Viewers => Set<Viewer>();
+    public DbSet<ChatMessage> ChatMessages => Set<ChatMessage>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -59,6 +61,26 @@ public sealed class EventStudioDbContext(DbContextOptions<EventStudioDbContext> 
             e.HasIndex(x => x.Path).IsUnique();
             e.Property(x => x.Location).HasConversion<string>().HasMaxLength(20);
             e.HasOne<LiveEvent>().WithMany().HasForeignKey(x => x.EventId).OnDelete(DeleteBehavior.Cascade);
+        });
+        b.Entity<Viewer>(e =>
+        {
+            e.ToTable("Viewers");
+            e.HasKey(x => new { x.EventId, x.Id });
+            e.Property(x => x.Id).HasMaxLength(32);
+            e.Property(x => x.DisplayName).HasMaxLength(40);
+            e.Property(x => x.IpHash).HasMaxLength(64);
+            e.Property(x => x.UserAgentFamily).HasMaxLength(40);
+            e.HasOne<LiveEvent>().WithMany().HasForeignKey(x => x.EventId).OnDelete(DeleteBehavior.Cascade); // PRIV-03
+        });
+        b.Entity<ChatMessage>(e =>
+        {
+            e.ToTable("ChatMessages");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.EventId, x.Id });
+            e.Property(x => x.AuthorName).HasMaxLength(40);
+            e.Property(x => x.Text).HasMaxLength(300);
+            e.Property(x => x.ViewerId).HasMaxLength(32);
+            e.HasOne<LiveEvent>().WithMany().HasForeignKey(x => x.EventId).OnDelete(DeleteBehavior.Cascade); // PRIV-03
         });
         b.Entity<AuditEntry>(e =>
         {

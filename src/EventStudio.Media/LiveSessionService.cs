@@ -83,6 +83,19 @@ public sealed class LiveSessionService(
         }
     }
 
+    /// <summary>
+    /// FR-LIVE-06 Be Right Back: guests see an overlay; the stream keeps running (a slate in the video itself is v2).
+    /// </summary>
+    public async Task SetPausedAsync(bool paused, CancellationToken ct = default)
+    {
+        var eventId = LiveEventId ?? throw new InvalidOperationException("Nothing is live.");
+        var e = await store.GetAsync(eventId, ct) ?? throw new KeyNotFoundException("Event not found.");
+        var target = paused ? EventState.Paused : EventState.Live;
+        if (e.State == target) return;
+        await store.SetStateAsync(eventId, target, "Operator", ct);
+        await SafeNotify(eventId, target);
+    }
+
     private async Task NotifyWhenPlayableAsync(Guid eventId, string playlist)
     {
         for (var i = 0; i < 60 && runner.IsRunning; i++)

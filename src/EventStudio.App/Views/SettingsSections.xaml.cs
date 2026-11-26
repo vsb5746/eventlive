@@ -23,7 +23,7 @@ public partial class SettingsSections : UserControl
     {
         foreach (var (name, element) in new (string, FrameworkElement)[]
                  {
-                     ("Business", BusinessSection), ("Internet", InternetSection), ("Upload", UploadSection),
+                     ("Business", BusinessSection), ("Branding", BrandingSection), ("Internet", InternetSection), ("Upload", UploadSection),
                      ("Storage", StorageSection), ("Advanced", AdvancedSection),
                  })
         {

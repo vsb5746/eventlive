@@ -38,3 +38,39 @@ footer a { color: var(--muted); }
 @media (prefers-color-scheme: dark) {
   :root { --bg: #151312; --fg: #f3efed; --muted: #a8a19d; --card: #221f1e; color-scheme: dark; }
 }
+
+/* ---- M2: chat, reactions, viewer count ---- */
+.stage { display: grid; gap: 12px; }
+@media (min-width: 900px) {
+  main { max-width: 1280px; }
+  .stage.with-chat { grid-template-columns: minmax(0, 1fr) 340px; align-items: start; }
+  .stage.with-chat .chat { height: min(70vh, 620px); }
+}
+.spacer { flex: 1; }
+.viewers { color: var(--muted); font-size: .9rem; }
+.react { min-width: 44px; min-height: 44px; border: 0; border-radius: 50%; background: var(--card); font-size: 1.3rem; cursor: pointer;
+  box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+.react:active { transform: scale(.92); }
+.btn.secondary { background: transparent; color: var(--accent); border: 2px solid var(--accent); display: inline-block; text-decoration: none; }
+.chat { background: var(--card); border-radius: 12px; box-shadow: 0 1px 4px rgba(0,0,0,.08); display: flex; flex-direction: column;
+  min-height: 320px; max-height: 70vh; overflow: hidden; }
+.pinned { padding: 10px 12px; background: color-mix(in srgb, var(--accent) 14%, var(--card)); border-bottom: 1px solid rgba(0,0,0,.06); font-size: .95rem; }
+.pinned::before { content: "📌 "; }
+.messages { list-style: none; margin: 0; padding: 8px 12px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 6px; }
+.messages li { line-height: 1.35; overflow-wrap: anywhere; white-space: pre-wrap; }
+.messages .who { font-weight: 700; margin-right: 6px; }
+.messages li.host { background: color-mix(in srgb, var(--accent) 12%, transparent); border-radius: 8px; padding: 4px 8px; }
+.messages li.host .who::after { content: " · Host"; color: var(--accent); font-weight: 600; font-size: .8rem; }
+.chat-form { display: flex; gap: 8px; padding: 8px 12px; border-top: 1px solid rgba(0,0,0,.06); }
+.chat-form input { flex: 1; min-height: 44px; font-size: 1rem; padding: 0 12px; border: 1px solid #ccc; border-radius: 22px; background: var(--bg); color: var(--fg); }
+.chat-note, .chat-as, .small-text { margin: 0; padding: 4px 12px 8px; font-size: .85rem; color: var(--muted); }
+.linkish { background: none; border: 0; color: var(--accent); text-decoration: underline; cursor: pointer; font: inherit; padding: 0; min-height: 0; }
+footer img { max-height: 32px; max-width: 120px; object-fit: contain; }
+.floaters { position: fixed; inset: 0; pointer-events: none; overflow: hidden; z-index: 10; }
+.floater { position: absolute; bottom: -40px; font-size: 2rem; animation: floatUp 2.6s ease-out forwards; }
+@keyframes floatUp {
+  0% { transform: translateY(0) scale(.8); opacity: 0; }
+  10% { opacity: 1; }
+  100% { transform: translateY(-75vh) scale(1.2); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .floater { animation-duration: .01s; } }

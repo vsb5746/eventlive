@@ -3,6 +3,7 @@ using System.Threading.RateLimiting;
 using EventStudio.Core.Events;
 using EventStudio.Core.Networking;
 using EventStudio.Core.Security;
+using EventStudio.Web.Engagement;
 using EventStudio.Web.Guest;
 using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.Extensions.FileProviders;
@@ -62,12 +63,22 @@ public static class GuestWebHost
         builder.Services.AddSingleton(TimeProvider.System);
         builder.Services.AddSingleton<GuestAccessService>();
         builder.Services.AddSingleton<PinAttemptLimiter>();
-        builder.Services.AddSingleton<IGuestNotifier, SignalRGuestNotifier>();
+        builder.Services.AddSingleton<SignalRGuestNotifier>();
+        builder.Services.AddSingleton<IGuestNotifier>(sp => sp.GetRequiredService<SignalRGuestNotifier>());
+        builder.Services.AddSingleton<IGuestBroadcaster>(sp => sp.GetRequiredService<SignalRGuestNotifier>());
+        builder.Services.AddSingleton(sp => new EventStudio.Data.EngagementStore(
+            sp.GetRequiredService<EventStudio.Data.EventService>().DbFactory, sp.GetRequiredService<TimeProvider>()));
+        builder.Services.AddSingleton<ChatService>();
+        builder.Services.AddSingleton<ViewerTracker>();
         builder.Services.AddSingleton<AcmeChallengeStore>();
         builder.Services.AddSingleton<ReachabilityProbe>();
         configure?.Invoke(builder);
 
         var app = builder.Build();
+        // Chat/viewer services may be shared with the desktop app: point them at this server's SignalR hub.
+        var broadcaster = app.Services.GetRequiredService<IGuestBroadcaster>();
+        app.Services.GetRequiredService<ChatService>().Broadcaster = broadcaster;
+        app.Services.GetRequiredService<ViewerTracker>().Broadcaster = broadcaster;
         app.UseSecurityHeaders();
         if (options.InternetMode) app.UsePublicHttpRules(options);
         app.UseRateLimiter();

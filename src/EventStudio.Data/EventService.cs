@@ -32,6 +32,9 @@ public sealed class EventService(
     /// <summary>Raised after any change to an event (UI refresh).</summary>
     public event Action<Guid>? EventChanged;
 
+    /// <summary>The database this service uses (lets companion stores share it).</summary>
+    public IDbContextFactory<EventStudioDbContext> DbFactory => dbFactory;
+
     private byte[] LinkKey => secrets.GetOrCreateKey(LinkKeyName);
 
     /// <summary>Key the web layer uses to sign guest access cookies.</summary>

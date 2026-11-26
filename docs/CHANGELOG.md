@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.4.0 — 2026-11-26 — M2: engagement
+
+- Guest chat: name once (remembered), 300-character messages, emoji, links shown as text, last 200 on join, host messages
+  highlighted, pinned message, slow mode, chat on/off, closed after the event (FR-WEB-05).
+- Reactions ❤️ 🎉 👏 floating across everyone's screen (rate-limited).
+- Viewer count for guests (per-event toggle) and in the Studio; viewer limit per event with an "at capacity" page that
+  retries every 30 s and lets guests in when someone leaves (FR-WEB-06/08, FR-NET-06).
+- Studio chat & moderation panel: delete for everyone, mute a guest, pin, post as host, chat on/off, slow mode,
+  export chat (FR-MOD-01…05); word filter in Settings (FR-MOD-03).
+- "Be right back" pause button (FR-LIVE-06).
+- Add to calendar (.ics) on the countdown page; business logo in the guest page footer (FR-WEB-02/11).
+- Post-event report: peak and total viewers, watch time, chat count, live duration, interruptions; export CSV +
+  printable HTML + chat TXT/CSV (FR-EVT-09).
+- Database upgrade adds Viewers and ChatMessages (backed up automatically before upgrading).
+
 ## 0.3.0 — 2026-11-26 — M1b: internet access
 
 - HTTPS: in-house ACME (Let's Encrypt) client with HTTP-01, automatic renewal 30 days before expiry, certificate

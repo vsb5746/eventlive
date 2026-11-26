@@ -34,6 +34,23 @@ From then on, every event link starts with `https://your-domain/…`.
    finalised in the background — **Events** tab → the event → **Open recordings folder**.
 4. If EventStudio was closed or crashed while live, it opens on **Studio** with **▶ Resume stream** — guests keep their page and reconnect.
 
+## During the event: chat, pause, viewers
+
+- The **Studio** shows how many guests are watching and the chat on the right.
+  - **Delete** removes a message for everyone; **Mute** stops that guest posting (they can still watch); **Pin** keeps a
+    message at the top of everyone's chat.
+  - **Post as host** — your message is highlighted for guests.
+  - **Chat on** / **Slow mode** take effect immediately.
+- **⏸ Be right back** shows guests a "We'll be right back" screen (the camera keeps recording). Press **▶ Back live** to remove it.
+- Set a **viewer limit** on the event if your upload speed is limited (the editor suggests one). Extra guests see
+  "at capacity" and get in automatically when someone leaves.
+- Words to hide in chat and your **logo** for the guest page footer are in **Settings → Branding and chat**.
+
+## After the event
+
+Events → the event → **Report and exports…** shows viewers, watch time, chat and interruptions. **Export** saves
+`report.csv`, `report.html` (open → Print → "Microsoft Print to PDF" for a PDF), `chat.txt` and `chat.csv` for the client.
+
 ## Self-test without a camera
 
 Run `EventStudio.exe --self-test` (add `--self-test-end-after=60` to end automatically). It creates a "Self-test" event,

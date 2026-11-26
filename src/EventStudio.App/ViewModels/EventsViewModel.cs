@@ -21,6 +21,8 @@ namespace EventStudio.App.ViewModels;
 /// <summary>Home / Events list + Event editor (§13 #1–2, FR-EVT-01…08).</summary>
 public sealed partial class EventsViewModel(
     EventService events,
+    EngagementStore engagement,
+    EventStudio.Web.Engagement.ViewerTracker viewers,
     LinkService links,
     AppSettings settings,
     AppPaths paths,
@@ -35,6 +37,13 @@ public sealed partial class EventsViewModel(
         new(ReplayExpiry.Days90, "90 days"), new(ReplayExpiry.Never, "forever"),
     ];
     public IReadOnlyList<string> TimeZones { get; } = EventEditor.CommonTimeZones;
+    public IReadOnlyList<KeyValuePair<int, string>> SlowModes { get; } =
+        [new(0, "Off"), new(5, "5 s"), new(10, "10 s"), new(30, "30 s"), new(60, "1 min")];
+
+    /// <summary>FR-NET-06: suggested cap from the upload speed in Settings (Normal preset).</summary>
+    public string CapSuggestion => settings.UploadMbps > 0
+        ? $"Your upload ({settings.UploadMbps:0.#} Mbps) allows about {Core.Planning.CapacityPlanner.MaxViewers(settings.UploadMbps, Core.Media.QualityPresets.Normal)} viewers at Normal quality."
+        : "Enter your upload speed in Settings to see a suggested limit.";
 
     [ObservableProperty] public partial EventFilter Filter { get; set; } = EventFilter.Upcoming;
     [ObservableProperty] public partial string Search { get; set; } = "";
@@ -277,6 +286,25 @@ public sealed partial class EventsViewModel(
         var dir = paths.EventMasterDir(id);
         Directory.CreateDirectory(dir);
         Process.Start(new ProcessStartInfo(dir) { UseShellExecute = true });
+    }
+
+    /// <summary>FR-EVT-09 post-event report (view + CSV / printable HTML) and FR-MOD-05 chat export.</summary>
+    [RelayCommand]
+    private async Task ReportAsync()
+    {
+        if (Editor?.Id is not { } id || await events.GetAsync(id) is not { } e) return;
+        await viewers.FlushWatchTimeAsync(id);
+        var report = await engagement.BuildReportAsync(id);
+        if (report is null) return;
+        new ReportWindow(report, e, async () =>
+        {
+            var dir = paths.EventExportsDir(AppPaths.Folder(id));
+            Directory.CreateDirectory(dir);
+            await File.WriteAllTextAsync(Path.Combine(dir, "report.csv"), ReportExporter.Csv(report, e), new System.Text.UTF8Encoding(true));
+            await File.WriteAllTextAsync(Path.Combine(dir, "report.html"), ReportExporter.Html(report, e, settings.BusinessName));
+            await ModerationViewModel.ExportChatAsync(engagement, paths, e);
+            return dir;
+        }) { Owner = Application.Current.MainWindow }.ShowDialog();
     }
 
     [RelayCommand]

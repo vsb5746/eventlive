@@ -91,6 +91,21 @@ if (-not (Test-Path $selftestFile)) {
     Start-Sleep -Seconds 2
     Save-Screenshot (Join-Path $OutDir "app-$Source-events.png")
 
+    # M2 exports (FR-EVT-09, FR-MOD-05): report with viewers + chat, chat transcript with the guest's message.
+    $exports = Join-Path $data "events\$($st.eventId.Replace('-', ''))\exports"
+    for ($i = 0; $i -lt 30 -and -not (Test-Path (Join-Path $exports "report.csv")); $i++) { Start-Sleep -Milliseconds 500 }
+    if (Test-Path (Join-Path $exports "report.csv")) {
+        $report = Get-Content (Join-Path $exports "report.csv") -Raw
+        $summary.reportCsv = $report
+        if ($report -notmatch '"Peak viewers","[1-9]') { $failures += "report shows no peak viewers" }
+        if ($report -notmatch '"Chat messages","([2-9]|\d\d)') { $failures += "report shows fewer than 2 chat messages" }
+        $chatTxt = Get-Content (Join-Path $exports "chat.txt") -Raw -ErrorAction SilentlyContinue
+        if ($chatTxt -notmatch 'Hello from the E2E test') { $failures += "chat export is missing the guest message" }
+        Copy-Item (Join-Path $exports "*") $OutDir -ErrorAction SilentlyContinue
+    } else {
+        $failures += "no report.csv exported"
+    }
+
     # Master finalised (FR-REC-02): no leftovers, playable, index (moov) at the start.
     $masterDir = Join-Path $data "events\$($st.eventId.Replace('-', ''))\master"
     for ($i = 0; $i -lt 60 -and (Get-ChildItem $masterDir -Filter "*.finalising.mp4" -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 500 }

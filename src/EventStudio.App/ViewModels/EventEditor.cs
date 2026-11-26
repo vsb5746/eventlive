@@ -34,6 +34,10 @@ public sealed partial class EventEditor : ObservableObject
     [ObservableProperty] public partial bool ReplayEnabled { get; set; } = true;
     [ObservableProperty] public partial ReplayExpiry ReplayExpiry { get; set; } = ReplayExpiry.Days30;
     [ObservableProperty] public partial string? Notes { get; set; }
+    /// <summary>FR-NET-06 viewer cap; empty = no limit.</summary>
+    [ObservableProperty] public partial string ViewerCap { get; set; } = "";
+    [ObservableProperty] public partial bool ChatEnabled { get; set; } = true;
+    [ObservableProperty] public partial int SlowModeSec { get; set; }
 
     public static EventEditor ForNew() => new();
 
@@ -61,6 +65,9 @@ public sealed partial class EventEditor : ObservableObject
             ReplayEnabled = e.ReplayEnabled,
             ReplayExpiry = e.ReplayExpiry,
             Notes = e.Notes,
+            ViewerCap = e.ViewerCap?.ToString(CultureInfo.InvariantCulture) ?? "",
+            ChatEnabled = e.ChatEnabled,
+            SlowModeSec = e.SlowModeSec,
         };
     }
 
@@ -71,6 +78,13 @@ public sealed partial class EventEditor : ObservableObject
         if (!TimeSpan.TryParseExact(Time.Trim(), ["h\\:mm", "hh\\:mm"], CultureInfo.InvariantCulture, out var t) || t.TotalHours >= 24)
             throw new ArgumentException("Please enter the start time like 18:30 (24-hour clock).");
         var local = Date.Value.Date + t;
+        int? cap = null;
+        if (!string.IsNullOrWhiteSpace(ViewerCap))
+        {
+            if (!int.TryParse(ViewerCap.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var c) || c < 1)
+                throw new ArgumentException("Viewer limit must be a whole number (or empty for no limit).");
+            cap = c;
+        }
         return new LiveEvent
         {
             Id = Id ?? Guid.Empty,
@@ -91,6 +105,9 @@ public sealed partial class EventEditor : ObservableObject
             ReplayEnabled = ReplayEnabled,
             ReplayExpiry = ReplayExpiry,
             Notes = Blank(Notes),
+            ViewerCap = cap,
+            ChatEnabled = ChatEnabled,
+            SlowModeSec = SlowModeSec,
         };
     }
 

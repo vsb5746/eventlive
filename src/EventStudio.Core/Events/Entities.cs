@@ -75,6 +75,8 @@ public sealed class StreamSession
     public string Encoder { get; set; } = "";
     public string Device { get; set; } = "";
     public int Incidents { get; set; }
+    /// <summary>Highest number of guests watching at once during this session (FR-EVT-09).</summary>
+    public int PeakViewers { get; set; }
 }
 
 public enum IncidentType { FfmpegCrash, DeviceLost, SrtDrop, DiskLow, Other }

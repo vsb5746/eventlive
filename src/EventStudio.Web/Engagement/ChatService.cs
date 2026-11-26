@@ -1,0 +1,161 @@
+using System.Collections.Concurrent;
+using System.Text.RegularExpressions;
+using EventStudio.Core.Events;
+using EventStudio.Data;
+
+namespace EventStudio.Web.Engagement;
+
+public sealed record ChatResult(bool Ok, string? Error = null, ChatDto? Message = null);
+
+/// <summary>
+/// Guest chat and operator moderation (FR-WEB-05, FR-MOD-01…05, SEC-06/07). Shared by the guest hub and the
+/// desktop moderation panel (same process), so both see every change immediately.
+/// </summary>
+public sealed class ChatService
+{
+    public const int MaxLength = 300;          // FR-WEB-05
+    public const int MaxNameLength = 40;
+    public static readonly TimeSpan MinInterval = TimeSpan.FromSeconds(2); // SEC-06 default: 1 msg / 2 s
+
+    private readonly EngagementStore _store;
+    private readonly EventService _events;
+    private readonly TimeProvider _time;
+    private readonly ConcurrentDictionary<(Guid, string), DateTimeOffset> _lastPost = new();
+
+    public ChatService(EngagementStore store, EventService events, TimeProvider time)
+    {
+        _store = store;
+        _events = events;
+        _time = time;
+        // Chat on/off and slow mode are event fields: push changes to open pages (FR-MOD-02).
+        _events.EventChanged += id => _ = PushSettingsAsync(id);
+    }
+
+    public IGuestBroadcaster Broadcaster { get; set; } = NullBroadcaster.Instance;
+
+    /// <summary>FR-MOD-03 editable word list (from Settings).</summary>
+    public Func<IReadOnlyList<string>> WordFilter { get; set; } = () => [];
+
+    /// <summary>For the desktop panel: every stored/deleted/pinned change.</summary>
+    public event Action<ChatMessage>? MessagePosted;
+    public event Action<Guid, long>? MessageDeleted;
+    public event Action<Guid, ChatMessage?>? PinnedChanged;
+
+    public async Task<ChatResult> PostGuestAsync(Guid eventId, string viewerId, string? displayName, string? text, CancellationToken ct = default)
+    {
+        var e = await _events.GetAsync(eventId, ct);
+        if (e is null || e.State is EventState.Deleted) return new(false, "This event is no longer available.");
+        if (!e.ChatEnabled) return new(false, "Chat is turned off by the host.");
+        if (e.State is EventState.Ended or EventState.Archived) return new(false, "Chat is closed — the event has ended.");
+
+        var name = CleanName(displayName);
+        if (name is null) return new(false, "Please enter your name first.");
+        var body = CleanText(text);
+        if (body is null) return new(false, "Type a message first.");
+        if (body.Length > MaxLength) return new(false, $"Messages can be up to {MaxLength} characters.");
+
+        var viewer = await _store.GetViewerAsync(eventId, viewerId, ct);
+        if (viewer?.Muted == true) return new(false, "You can't post messages in this chat.");
+
+        // Slow mode: the stricter of the SEC-06 default and the event's setting.
+        var interval = TimeSpan.FromSeconds(Math.Max(MinInterval.TotalSeconds, e.SlowModeSec));
+        var now = _time.GetUtcNow();
+        var key = (eventId, viewerId);
+        if (_lastPost.TryGetValue(key, out var last) && now - last < interval)
+        {
+            var wait = (int)Math.Ceiling((interval - (now - last)).TotalSeconds);
+            return new(false, $"Slow mode — you can send another message in {wait} s.");
+        }
+        _lastPost[key] = now;
+
+        var stored = await _store.AddMessageAsync(new ChatMessage
+        {
+            EventId = eventId, ViewerId = viewerId, AuthorName = name, Text = Mask(body, WordFilter()),
+        }, ct);
+        await PublishAsync(stored);
+        return new(true, Message: ChatDto.From(stored));
+    }
+
+    /// <summary>FR-MOD-04: post as "Host" (highlighted for guests).</summary>
+    public async Task<ChatResult> PostHostAsync(Guid eventId, string hostName, string? text, CancellationToken ct = default)
+    {
+        var body = CleanText(text);
+        if (body is null) return new(false, "Type a message first.");
+        if (body.Length > MaxLength) return new(false, $"Messages can be up to {MaxLength} characters.");
+        var stored = await _store.AddMessageAsync(new ChatMessage
+        {
+            EventId = eventId, AuthorName = CleanName(hostName) ?? "Host", Text = body, IsHost = true,
+        }, ct);
+        await PublishAsync(stored);
+        return new(true, Message: ChatDto.From(stored));
+    }
+
+    /// <summary>FR-MOD-02: removed for everyone (AT-M2 #2: within 1 s).</summary>
+    public async Task DeleteAsync(Guid eventId, long messageId, CancellationToken ct = default)
+    {
+        var m = await _store.DeleteMessageAsync(messageId, ct);
+        if (m is null || m.EventId != eventId) return;
+        await Broadcaster.ChatDeletedAsync(eventId, messageId);
+        MessageDeleted?.Invoke(eventId, messageId);
+        if (m.IsPinned) await PinAsync(eventId, null, ct);
+    }
+
+    public async Task PinAsync(Guid eventId, long? messageId, CancellationToken ct = default)
+    {
+        var pinned = await _store.PinAsync(eventId, messageId, ct);
+        await Broadcaster.PinnedAsync(eventId, pinned is null ? null : ChatDto.From(pinned));
+        PinnedChanged?.Invoke(eventId, pinned);
+    }
+
+    /// <summary>FR-MOD-02: mute a guest by session (they keep watching).</summary>
+    public Task MuteAsync(Guid eventId, string viewerId, bool muted, CancellationToken ct = default) =>
+        _store.SetMutedAsync(eventId, viewerId, muted, ct);
+
+    public Task<IReadOnlyList<ChatMessage>> RecentAsync(Guid eventId, CancellationToken ct = default) => _store.RecentAsync(eventId, ct: ct);
+    public Task<ChatMessage?> PinnedAsync(Guid eventId, CancellationToken ct = default) => _store.GetPinnedAsync(eventId, ct);
+
+    private async Task PublishAsync(ChatMessage m)
+    {
+        await Broadcaster.ChatAsync(m.EventId, ChatDto.From(m));
+        MessagePosted?.Invoke(m);
+    }
+
+    private async Task PushSettingsAsync(Guid eventId)
+    {
+        try
+        {
+            var e = await _events.GetAsync(eventId);
+            if (e is not null) await Broadcaster.ChatSettingsAsync(eventId, new ChatSettingsDto(e.ChatEnabled, e.SlowModeSec));
+        }
+        catch (Exception) { /* best effort; pages also re-read settings on reconnect */ }
+    }
+
+    // ---- text rules ----
+    public static string? CleanName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return null;
+        var n = Regex.Replace(name.Trim(), @"\s+", " ");
+        n = new string(n.Where(c => !char.IsControl(c)).ToArray());
+        if (n.Length > MaxNameLength) n = n[..MaxNameLength];
+        return n.Length == 0 ? null : n;
+    }
+
+    public static string? CleanText(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        var t = new string(text.Trim().Where(c => !char.IsControl(c) || c == '\n').ToArray());
+        t = Regex.Replace(t, @"\n{3,}", "\n\n");
+        return t.Length == 0 ? null : t;
+    }
+
+    /// <summary>FR-MOD-03: whole-word, case-insensitive; each letter becomes '*'.</summary>
+    public static string Mask(string text, IReadOnlyList<string> words)
+    {
+        foreach (var w in words.Select(x => x.Trim()).Where(x => x.Length > 0))
+        {
+            text = Regex.Replace(text, @"(?<![\p{L}\p{N}])" + Regex.Escape(w) + @"(?![\p{L}\p{N}])",
+                m => new string('*', m.Length), RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+        }
+        return text;
+    }
+}

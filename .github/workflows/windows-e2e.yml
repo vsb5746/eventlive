@@ -68,6 +68,13 @@ jobs:
       - name: Publish app
         run: dotnet publish src/EventStudio.App -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -o publish
 
+      - name: Upload portable app (download this to test on a Windows PC/VM)
+        uses: actions/upload-artifact@v4
+        with:
+          name: EventStudio-portable-win-x64
+          path: publish
+          retention-days: 30
+
       - name: Install Playwright (uses installed Edge)
         working-directory: tests/E2E
         run: npm install --no-audit --no-fund

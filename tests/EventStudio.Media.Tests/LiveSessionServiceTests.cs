@@ -175,3 +175,44 @@ public class LiveSessionServiceTests
             Task.FromResult<IReadOnlyList<Recording>>(Recordings.Where(r => r.EventId == id).ToList());
     }
 }
+
+public class PauseTests
+{
+    [Fact]
+    public async Task Pause_and_resume_change_state_and_notify_guests()
+    {
+        var locator = new FfmpegLocator();
+        Assert.SkipWhen(locator.FindFfmpeg() is null, "FFmpeg not installed");
+        var ct = TestContext.Current.CancellationToken;
+        var paths = new AppPaths(Directory.CreateTempSubdirectory("es-pause").FullName);
+        var store = new LiveSessionServiceTests.FakeStore();
+        var ev = store.Add(new LiveEvent { Title = "P", State = EventState.Scheduled });
+        var notified = new List<EventState>();
+        await using var runner = new LivePipelineRunner(locator, paths, NullLoggerFactory.Instance);
+        var live = new LiveSessionService(store, runner, locator, paths, NullLogger<LiveSessionService>.Instance)
+        {
+            Notifier = new Recorder(notified),
+        };
+        await live.GoLiveAsync(ev.Id, new StreamProfile { Source = SourceSpec.TestPattern(), CaptureWidth = 320, CaptureHeight = 240, Preset = QualityPreset.Weak, EmitPreview = false, RecordMaster = false }, ct);
+
+        await live.SetPausedAsync(true, ct);
+        store.Events[ev.Id].State.Should().Be(EventState.Paused);
+        runner.IsRunning.Should().BeTrue("the stream continues while paused");
+        await live.SetPausedAsync(false, ct);
+        store.Events[ev.Id].State.Should().Be(EventState.Live);
+        notified.Should().ContainInOrder(EventState.Paused, EventState.Live);
+
+        await live.SetPausedAsync(true, ct);
+        await (await live.EndAsync(ct)).WaitAsync(TimeSpan.FromSeconds(30), ct);
+        store.Events[ev.Id].State.Should().Be(EventState.Ended, "End works from Paused");
+    }
+
+    private sealed class Recorder(List<EventState> list) : IGuestNotifier
+    {
+        public Task EventStateChangedAsync(Guid eventId, EventState state, CancellationToken ct = default)
+        {
+            lock (list) list.Add(state);
+            return Task.CompletedTask;
+        }
+    }
+}

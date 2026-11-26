@@ -51,8 +51,9 @@ public sealed partial class StudioViewModel : ObservableObject
     public StudioViewModel(
         IDeviceService devices, IEncoderProbe encoderProbe, LivePipelineRunner runner, LiveSessionService live,
         EventService events, LinkService links, AppSettings settings, SettingsStore store, AppPaths paths,
-        ILogger<StudioViewModel> logger)
+        ModerationViewModel moderation, ILogger<StudioViewModel> logger)
     {
+        Moderation = moderation;
         _devices = devices;
         _encoderProbe = encoderProbe;
         _runner = runner;
@@ -85,6 +86,9 @@ public sealed partial class StudioViewModel : ObservableObject
 
         _clock = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background, (_, _) => OnClockTick(), _ui);
     }
+
+    /// <summary>Chat &amp; moderation panel for the selected/live event (FR-MOD-01).</summary>
+    public ModerationViewModel Moderation { get; }
 
     // ---- option lists ---------------------------------------------------------------------
     public IReadOnlyList<SourceKindOption> SourceKinds { get; } =
@@ -129,12 +133,19 @@ public sealed partial class StudioViewModel : ObservableObject
     // ---- status -----------------------------------------------------------------------------
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanEditSettings))]
-    [NotifyCanExecuteChangedFor(nameof(GoLiveCommand), nameof(EndCommand), nameof(RefreshDevicesCommand), nameof(ResumeCommand), nameof(TestRecordingCommand))]
+    [NotifyCanExecuteChangedFor(nameof(GoLiveCommand), nameof(EndCommand), nameof(RefreshDevicesCommand), nameof(ResumeCommand), nameof(TestRecordingCommand), nameof(TogglePauseCommand))]
     public partial bool IsLive { get; set; }
+
+    /// <summary>FR-LIVE-06 "We'll be right back" is showing to guests.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PauseLabel))]
+    public partial bool IsPaused { get; set; }
+
+    public string PauseLabel => IsPaused ? "▶ Back live" : "⏸ Be right back";
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanEditSettings))]
-    [NotifyCanExecuteChangedFor(nameof(GoLiveCommand), nameof(EndCommand), nameof(RefreshDevicesCommand), nameof(ResumeCommand), nameof(TestRecordingCommand))]
+    [NotifyCanExecuteChangedFor(nameof(GoLiveCommand), nameof(EndCommand), nameof(RefreshDevicesCommand), nameof(ResumeCommand), nameof(TestRecordingCommand), nameof(TogglePauseCommand))]
     public partial bool IsBusy { get; set; }
 
     /// <summary>An event is Live/Paused but nothing is streaming (crash, app restart): offer Resume or End.</summary>
@@ -182,7 +193,11 @@ public sealed partial class StudioViewModel : ObservableObject
         SelectedEvent = StudioEvents.FirstOrDefault(e => e.Id == eventId) ?? SelectedEvent;
     }
 
-    partial void OnSelectedEventChanged(LiveEvent? value) => _ = UpdateGuestUrlAsync();
+    partial void OnSelectedEventChanged(LiveEvent? value)
+    {
+        _ = UpdateGuestUrlAsync();
+        if (Moderation.EventId != value?.Id) _ = Moderation.ShowAsync(value?.Id);
+    }
 
     private async Task UpdateGuestUrlAsync()
     {
@@ -403,6 +418,24 @@ public sealed partial class StudioViewModel : ObservableObject
         };
     }
 
+    private bool CanPause() => IsLive && !IsBusy && _live.IsStreaming;
+
+    /// <summary>FR-LIVE-06: guests see "We'll be right back"; the video keeps running (e.g. while moving the camera).</summary>
+    [RelayCommand(CanExecute = nameof(CanPause))]
+    private async Task TogglePauseAsync()
+    {
+        try
+        {
+            await _live.SetPausedAsync(!IsPaused);
+            IsPaused = !IsPaused;
+            StatusMessage = IsPaused ? "Guests see \"We'll be right back\". Press Back live when ready." : "Back live.";
+        }
+        catch (InvalidOperationException ex)
+        {
+            ReportError("Could not change pause: " + ex.Message, "Try again.");
+        }
+    }
+
     [RelayCommand(CanExecute = nameof(CanEnd))]
     private async Task EndAsync() => await EndCoreAsync(confirm: true);
 
@@ -418,7 +451,9 @@ public sealed partial class StudioViewModel : ObservableObject
         StatusMessage = "Ending the event and saving the recording…";
         try
         {
+            var endedId = _live.LiveEventId;
             var finalise = await _live.EndAsync();
+            if (endedId is { } id) await Moderation.FlushWatchTimeAsync(id);
             StatusMessage = "Event ended. Guests now see the replay. Finalising the recording in the background…";
             _ = finalise;
         }
@@ -437,6 +472,7 @@ public sealed partial class StudioViewModel : ObservableObject
 
     private void EndLiveUi()
     {
+        IsPaused = false;
         _clock.Stop();
         PowerManagement.PreventSleep(false);
         IsLive = false;

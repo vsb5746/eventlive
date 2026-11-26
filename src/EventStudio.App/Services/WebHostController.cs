@@ -26,6 +26,9 @@ public sealed class WebHostController(
     CertificateService certificates,
     AcmeChallengeStore challenges,
     ReachabilityProbe probe,
+    EngagementStore engagement,
+    EventStudio.Web.Engagement.ChatService chat,
+    EventStudio.Web.Engagement.ViewerTracker viewers,
     ILogger<WebHostController> logger) : IAsyncDisposable
 {
     private WebApplication? _web;
@@ -49,6 +52,7 @@ public sealed class WebHostController(
             PublicHttpPort = settings.PublicHttpPort,
             PublicHttpsPort = settings.PublicHttpsPort,
             Certificate = () => certificates.Current,
+            LogoPath = settings.LogoFile is { } logo ? Path.Combine(paths.DataRoot, "assets", logo) : null,
         };
         try
         {
@@ -59,6 +63,9 @@ public sealed class WebHostController(
                 b.Services.AddSingleton(paths);
                 b.Services.AddSingleton(challenges);
                 b.Services.AddSingleton(probe);
+                b.Services.AddSingleton(engagement);
+                b.Services.AddSingleton(chat);     // shared with the desktop moderation panel
+                b.Services.AddSingleton(viewers);
             });
             await web.StartAsync();
             _web = web;

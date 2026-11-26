@@ -25,6 +25,7 @@ public static class DatabaseSetup
         services.AddSingleton(secrets);
         services.AddSingleton<Core.Security.ISecretStore>(secrets);
         services.AddSingleton<EventService>();
+        services.AddSingleton<EngagementStore>();
         services.AddSingleton<Core.Events.ILiveEventStore>(sp => sp.GetRequiredService<EventService>());
         return services;
     }
