@@ -451,7 +451,9 @@ public sealed partial class StudioViewModel : ObservableObject
         StatusMessage = "Ending the event and saving the recording…";
         try
         {
+            var endedId = _live.LiveEventId;
             var finalise = await _live.EndAsync();
+            if (endedId is { } id) await Moderation.FlushWatchTimeAsync(id);
             StatusMessage = "Event ended. Guests now see the replay. Finalising the recording in the background…";
             _ = finalise;
         }

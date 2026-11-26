@@ -22,6 +22,7 @@ public sealed partial class ShellViewModel : ObservableObject
     private readonly IServiceProvider _services;
     private readonly EventStudio.Web.Engagement.ChatService _chat;
     private readonly EngagementStore _engagement;
+    private readonly EventStudio.Web.Engagement.ViewerTracker _viewers;
 
     private readonly EventService _events;
     private readonly LinkService _links;
@@ -30,8 +31,10 @@ public sealed partial class ShellViewModel : ObservableObject
 
     public ShellViewModel(StudioViewModel studio, EventsViewModel events, SettingsViewModel settings, EventService eventService,
         LinkService links, CertificateService certificates, IServiceProvider services, AppPaths paths,
-        EventStudio.Web.Engagement.ChatService chat, EngagementStore engagement, ILogger<ShellViewModel> logger)
+        EventStudio.Web.Engagement.ChatService chat, EngagementStore engagement, EventStudio.Web.Engagement.ViewerTracker viewers,
+        ILogger<ShellViewModel> logger)
     {
+        _viewers = viewers;
         _chat = chat;
         _engagement = engagement;
         Studio = studio;
@@ -130,6 +133,7 @@ public sealed partial class ShellViewModel : ObservableObject
             await Task.Delay(TimeSpan.FromSeconds(secs));
             await Studio.EndCoreAsync(confirm: false);
             // FR-EVT-09 / FR-MOD-05: export the report and chat like the operator would.
+            await _viewers.FlushWatchTimeAsync(e.Id);
             var report = await _engagement.BuildReportAsync(e.Id);
             var ended = await _events.GetAsync(e.Id);
             if (report is not null && ended is not null)

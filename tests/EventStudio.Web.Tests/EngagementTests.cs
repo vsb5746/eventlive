@@ -212,6 +212,20 @@ public sealed class EngagementTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Watch_time_is_counted_for_guests_still_watching()
+    {
+        await NewGuestAsync("A");
+        await EventuallyAsync(() => Tracker.Count(_event.Id) == 1);
+        _time.Advance(TimeSpan.FromMinutes(10));
+        await Tracker.FlushWatchTimeAsync(_event.Id);
+        var store = _app.Services.GetRequiredService<EngagementStore>();
+        (await store.BuildReportAsync(_event.Id))!.TotalWatchTime.Should().BeCloseTo(TimeSpan.FromMinutes(10), TimeSpan.FromSeconds(2));
+        _time.Advance(TimeSpan.FromMinutes(5));
+        await Tracker.FlushWatchTimeAsync(_event.Id);
+        (await store.BuildReportAsync(_event.Id))!.TotalWatchTime.Should().BeCloseTo(TimeSpan.FromMinutes(15), TimeSpan.FromSeconds(2), "no double counting");
+    }
+
+    [Fact]
     public async Task Reactions_are_broadcast_and_rate_limited()
     {
         var (a, _) = await NewGuestAsync("A");

@@ -49,6 +49,21 @@ public sealed class ViewerTracker(EngagementStore store, EventService events, Ti
         await PublishCountAsync(c.EventId, Count(c.EventId));
     }
 
+    /// <summary>
+    /// Saves watch time so far for everyone still connected (watch time is otherwise saved when a guest leaves),
+    /// so a report built while guests are on the page is complete (FR-EVT-09).
+    /// </summary>
+    public async Task FlushWatchTimeAsync(Guid eventId)
+    {
+        var now = time.GetUtcNow();
+        foreach (var (id, c) in _connections.Where(kv => kv.Value.EventId == eventId).ToList())
+        {
+            if (!_connections.TryUpdate(id, c with { Since = now }, c)) continue;
+            try { await store.AddWatchTimeAsync(c.EventId, c.ViewerId, (long)(now - c.Since).TotalSeconds); }
+            catch (Exception) { /* best effort */ }
+        }
+    }
+
     private async Task PublishCountAsync(Guid eventId, int count)
     {
         CountChanged?.Invoke(eventId, count);

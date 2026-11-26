@@ -22,6 +22,7 @@ namespace EventStudio.App.ViewModels;
 public sealed partial class EventsViewModel(
     EventService events,
     EngagementStore engagement,
+    EventStudio.Web.Engagement.ViewerTracker viewers,
     LinkService links,
     AppSettings settings,
     AppPaths paths,
@@ -292,6 +293,7 @@ public sealed partial class EventsViewModel(
     private async Task ReportAsync()
     {
         if (Editor?.Id is not { } id || await events.GetAsync(id) is not { } e) return;
+        await viewers.FlushWatchTimeAsync(id);
         var report = await engagement.BuildReportAsync(id);
         if (report is null) return;
         new ReportWindow(report, e, async () =>

@@ -157,6 +157,8 @@ public sealed partial class ModerationViewModel : ObservableObject
         foreach (var i in Messages.Where(x => x.ViewerId == item.ViewerId)) i.IsMuted = mute;
     }
 
+    public Task FlushWatchTimeAsync(Guid eventId) => _viewers.FlushWatchTimeAsync(eventId);
+
     /// <summary>FR-MOD-05: TXT + CSV for the client keepsake; opens the folder.</summary>
     [RelayCommand]
     private async Task ExportAsync()
