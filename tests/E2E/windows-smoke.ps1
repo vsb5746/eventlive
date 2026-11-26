@@ -15,6 +15,7 @@ param(
     [int]$Port = 8080
 )
 $ErrorActionPreference = "Stop"
+$AppDir = (Resolve-Path $AppDir).Path
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 $data = Join-Path $env:RUNNER_TEMP "es-data-$Source"
 if (Test-Path $data) { Remove-Item -Recurse -Force $data }

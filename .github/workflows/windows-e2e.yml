@@ -15,6 +15,7 @@ jobs:
       DOTNET_NOLOGO: true
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -31,12 +32,17 @@ jobs:
         continue-on-error: true
         shell: pwsh
         run: |
-          choco install screen-capture-recorder -y --no-progress
-          if ($LASTEXITCODE -ne 0) {
-            Write-Host "screen-capture-recorder unavailable; trying OBS virtual camera"
-            choco install obs-studio -y --no-progress
-            $dll = "C:\Program Files\obs-studio\data\obs-plugins\win-dshow\obs-virtualcam-module64.dll"
-            if (Test-Path $dll) { regsvr32 /s $dll }
+          # screen-capture-recorder registers real DirectShow video + audio capture devices
+          # ("screen-capture-recorder", "virtual-audio-capturer") that work without any app running.
+          $repo = "rdp/screen-capture-recorder-to-video-windows-free"
+          $assets = gh release view -R $repo --json assets --jq '.assets[].name'
+          Write-Host "Release assets: $assets"
+          $exe = $assets | Where-Object { $_ -match '\.exe$' } | Select-Object -First 1
+          if ($exe) {
+            gh release download -R $repo --pattern $exe --dir $env:RUNNER_TEMP
+            $setup = Join-Path $env:RUNNER_TEMP $exe
+            Start-Process -FilePath $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait
+            Write-Host "Installed $exe"
           }
           exit 0
 
@@ -44,13 +50,17 @@ jobs:
         shell: pwsh
         run: |
           tools/ffmpeg/ffmpeg.exe -hide_banner -list_devices true -f dshow -i dummy 2>&1 | Out-String | Write-Host
+          foreach ($dev in "screen-capture-recorder") {
+            Write-Host "== options for $dev"
+            tools/ffmpeg/ffmpeg.exe -hide_banner -list_options true -f dshow -i "video=$dev" 2>&1 | Out-String | Write-Host
+          }
           exit 0
 
       - name: Build
         run: dotnet build EventStudio.sln -c Release
 
       - name: Unit + integration tests (with Windows FFmpeg)
-        run: dotnet test --solution EventStudio.sln -c Release --no-build --report-trx --results-directory e2e-out/trx --diagnostic-output-directory e2e-out/trx
+        run: dotnet test --solution EventStudio.sln -c Release --no-build --output detailed
 
       - name: Publish app
         run: dotnet publish src/EventStudio.App -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -o publish
@@ -61,13 +71,13 @@ jobs:
 
       - name: Smoke test – test pattern
         shell: pwsh
-        run: tests/E2E/windows-smoke.ps1 -AppDir publish -OutDir e2e-out -Source pattern
+        run: tests/E2E/windows-smoke.ps1 -AppDir "$PWD/publish" -OutDir "$PWD/e2e-out" -Source pattern
 
       - name: Smoke test – virtual camera
         if: always()
         continue-on-error: true
         shell: pwsh
-        run: tests/E2E/windows-smoke.ps1 -AppDir publish -OutDir e2e-out -Source camera
+        run: tests/E2E/windows-smoke.ps1 -AppDir "$PWD/publish" -OutDir "$PWD/e2e-out" -Source camera
 
       - uses: actions/upload-artifact@v4
         if: always()
