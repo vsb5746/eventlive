@@ -114,7 +114,7 @@ jobs:
         if: always()
         shell: pwsh
         run: |
-          $v1 = Get-ChildItem installer\Output -Filter "EventStudio-Setup-[0-9]*.exe" | Select-Object -First 1
+          $v1 = Get-ChildItem installer\Output -Filter "EventStudio-Setup-*.exe" | Where-Object { $_.Name -match '^EventStudio-Setup-\d' } | Select-Object -First 1
           $v2 = Get-Item installer\Output\EventStudio-Setup-upgrade-test.exe
           tests/E2E/windows-installer.ps1 -SetupV1 $v1.FullName -SetupV2 $v2.FullName -OutDir "$PWD/e2e-out"
 
