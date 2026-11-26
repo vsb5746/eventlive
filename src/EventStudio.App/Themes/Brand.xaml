@@ -1,0 +1,455 @@
+<!--
+  EventStudio design system (on top of WPF's built-in Fluent Dark theme).
+  Palette: deep navy studio background, brand gradient pink → violet → cyan, teal "go", coral "live".
+  Motion: 150–300 ms ease-out on hover/press/page/banners; slow "breathing" glow on primary actions; pulsing LIVE dot.
+-->
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+  <!-- ===== Colours ===== -->
+  <Color x:Key="Bg0Color">#0B0C1A</Color>
+  <Color x:Key="Bg1Color">#11132A</Color>
+  <Color x:Key="SurfaceColor">#171A35</Color>
+  <Color x:Key="Surface2Color">#1F2346</Color>
+  <Color x:Key="StrokeColor">#2B3062</Color>
+  <Color x:Key="TextColor">#F3F4FF</Color>
+  <Color x:Key="Text2Color">#B3B7E2</Color>
+  <Color x:Key="Text3Color">#7E83B8</Color>
+  <Color x:Key="PinkColor">#FF4D8D</Color>
+  <Color x:Key="VioletColor">#8B5CF6</Color>
+  <Color x:Key="CyanColor">#22D3EE</Color>
+  <Color x:Key="TealColor">#10B981</Color>
+  <Color x:Key="RedColor">#FF3B5C</Color>
+  <Color x:Key="AmberColor">#FBBF24</Color>
+
+  <SolidColorBrush x:Key="Bg0" Color="{StaticResource Bg0Color}" />
+  <SolidColorBrush x:Key="Bg1" Color="{StaticResource Bg1Color}" />
+  <SolidColorBrush x:Key="Surface" Color="{StaticResource SurfaceColor}" />
+  <SolidColorBrush x:Key="Surface2" Color="{StaticResource Surface2Color}" />
+  <SolidColorBrush x:Key="Stroke" Color="{StaticResource StrokeColor}" />
+  <SolidColorBrush x:Key="Text" Color="{StaticResource TextColor}" />
+  <SolidColorBrush x:Key="Text2" Color="{StaticResource Text2Color}" />
+  <SolidColorBrush x:Key="Text3" Color="{StaticResource Text3Color}" />
+  <SolidColorBrush x:Key="Pink" Color="{StaticResource PinkColor}" />
+  <SolidColorBrush x:Key="Violet" Color="{StaticResource VioletColor}" />
+  <SolidColorBrush x:Key="Cyan" Color="{StaticResource CyanColor}" />
+  <SolidColorBrush x:Key="Teal" Color="{StaticResource TealColor}" />
+  <SolidColorBrush x:Key="Red" Color="{StaticResource RedColor}" />
+  <SolidColorBrush x:Key="Amber" Color="{StaticResource AmberColor}" />
+
+  <LinearGradientBrush x:Key="BrandGradient" StartPoint="0,0" EndPoint="1,1">
+    <GradientStop Color="#FF4D8D" Offset="0" />
+    <GradientStop Color="#8B5CF6" Offset="0.55" />
+    <GradientStop Color="#22D3EE" Offset="1" />
+  </LinearGradientBrush>
+  <LinearGradientBrush x:Key="GoGradient" StartPoint="0,0" EndPoint="1,1">
+    <GradientStop Color="#10B981" Offset="0" />
+    <GradientStop Color="#06B6D4" Offset="1" />
+  </LinearGradientBrush>
+  <LinearGradientBrush x:Key="LiveGradient" StartPoint="0,0" EndPoint="1,1">
+    <GradientStop Color="#FF3B5C" Offset="0" />
+    <GradientStop Color="#FF7A59" Offset="1" />
+  </LinearGradientBrush>
+  <LinearGradientBrush x:Key="WarnGradient" StartPoint="0,0" EndPoint="1,1">
+    <GradientStop Color="#F59E0B" Offset="0" />
+    <GradientStop Color="#F97316" Offset="1" />
+  </LinearGradientBrush>
+  <LinearGradientBrush x:Key="SidebarGradient" StartPoint="0,0" EndPoint="0,1">
+    <GradientStop Color="#151738" Offset="0" />
+    <GradientStop Color="#0E1024" Offset="1" />
+  </LinearGradientBrush>
+  <!-- Soft glow behind the page header -->
+  <RadialGradientBrush x:Key="HeaderGlow" Center="0.15,0" GradientOrigin="0.15,0" RadiusX="0.9" RadiusY="1.6">
+    <GradientStop Color="#448B5CF6" Offset="0" />
+    <GradientStop Color="#22FF4D8D" Offset="0.45" />
+    <GradientStop Color="#000B0C1A" Offset="1" />
+  </RadialGradientBrush>
+
+  <FontFamily x:Key="UiFont">Segoe UI Variable Text, Segoe UI</FontFamily>
+  <FontFamily x:Key="DisplayFont">Segoe UI Variable Display, Segoe UI</FontFamily>
+  <FontFamily x:Key="IconFont">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
+  <CubicEase x:Key="EaseOut" EasingMode="EaseOut" />
+  <CornerRadius x:Key="CardRadius">16</CornerRadius>
+
+  <!-- ===== Text ===== -->
+  <Style x:Key="PageTitle" TargetType="TextBlock">
+    <Setter Property="FontFamily" Value="{StaticResource DisplayFont}" />
+    <Setter Property="FontSize" Value="28" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="{StaticResource Text}" />
+  </Style>
+  <Style x:Key="PageSubtitle" TargetType="TextBlock">
+    <Setter Property="FontSize" Value="14" />
+    <Setter Property="Foreground" Value="{StaticResource Text2}" />
+    <Setter Property="TextWrapping" Value="Wrap" />
+  </Style>
+  <Style x:Key="CardTitle" TargetType="TextBlock">
+    <Setter Property="FontFamily" Value="{StaticResource DisplayFont}" />
+    <Setter Property="FontSize" Value="16" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="{StaticResource Text}" />
+    <Setter Property="Margin" Value="0,0,0,10" />
+  </Style>
+  <Style x:Key="SectionHeader" TargetType="TextBlock">
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="{StaticResource Text3}" />
+    <Setter Property="Margin" Value="0,14,0,6" />
+  </Style>
+  <Style x:Key="Hint" TargetType="TextBlock">
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Foreground" Value="{StaticResource Text3}" />
+    <Setter Property="TextWrapping" Value="Wrap" />
+  </Style>
+  <Style x:Key="GradientText" TargetType="TextBlock">
+    <Setter Property="Foreground" Value="{StaticResource BrandGradient}" />
+    <Setter Property="FontWeight" Value="Bold" />
+  </Style>
+
+  <!-- ===== Cards & pages ===== -->
+  <Style x:Key="Card" TargetType="Border">
+    <Setter Property="Background" Value="{StaticResource Surface}" />
+    <Setter Property="BorderBrush" Value="{StaticResource Stroke}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{StaticResource CardRadius}" />
+    <Setter Property="Padding" Value="18" />
+    <Setter Property="Margin" Value="0,0,0,14" />
+    <Setter Property="Effect">
+      <Setter.Value>
+        <DropShadowEffect Color="Black" BlurRadius="28" ShadowDepth="6" Direction="270" Opacity="0.35" />
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <!-- Pages fade + rise in whenever they become visible -->
+  <Style x:Key="Page" TargetType="FrameworkElement">
+    <Setter Property="RenderTransform">
+      <Setter.Value><TranslateTransform /></Setter.Value>
+    </Setter>
+    <Style.Triggers>
+      <Trigger Property="IsVisible" Value="True">
+        <Trigger.EnterActions>
+          <BeginStoryboard>
+            <Storyboard>
+              <DoubleAnimation Storyboard.TargetProperty="Opacity" From="0" To="1" Duration="0:0:0.28" EasingFunction="{StaticResource EaseOut}" />
+              <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(TranslateTransform.Y)" From="18" To="0"
+                               Duration="0:0:0.32" EasingFunction="{StaticResource EaseOut}" />
+            </Storyboard>
+          </BeginStoryboard>
+        </Trigger.EnterActions>
+      </Trigger>
+    </Style.Triggers>
+  </Style>
+
+  <!-- ===== Banners (slide down + fade when shown) ===== -->
+  <Style x:Key="Banner" TargetType="Border">
+    <Setter Property="CornerRadius" Value="12" />
+    <Setter Property="Padding" Value="14,10" />
+    <Setter Property="Margin" Value="0,0,0,10" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="RenderTransform">
+      <Setter.Value><TranslateTransform /></Setter.Value>
+    </Setter>
+    <Style.Triggers>
+      <Trigger Property="IsVisible" Value="True">
+        <Trigger.EnterActions>
+          <BeginStoryboard>
+            <Storyboard>
+              <DoubleAnimation Storyboard.TargetProperty="Opacity" From="0" To="1" Duration="0:0:0.25" />
+              <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(TranslateTransform.Y)" From="-12" To="0"
+                               Duration="0:0:0.3" EasingFunction="{StaticResource EaseOut}" />
+            </Storyboard>
+          </BeginStoryboard>
+        </Trigger.EnterActions>
+      </Trigger>
+    </Style.Triggers>
+  </Style>
+  <Style x:Key="ErrorBanner" TargetType="Border" BasedOn="{StaticResource Banner}">
+    <Setter Property="Background" Value="#33FF3B5C" />
+    <Setter Property="BorderBrush" Value="#88FF3B5C" />
+  </Style>
+  <Style x:Key="WarnBanner" TargetType="Border" BasedOn="{StaticResource Banner}">
+    <Setter Property="Background" Value="#2EFBBF24" />
+    <Setter Property="BorderBrush" Value="#77FBBF24" />
+  </Style>
+  <Style x:Key="InfoBanner" TargetType="Border" BasedOn="{StaticResource Banner}">
+    <Setter Property="Background" Value="#2610B981" />
+    <Setter Property="BorderBrush" Value="#6610B981" />
+  </Style>
+
+  <!-- ===== Buttons ===== -->
+  <!-- Shared animated template: rounded, gradient fill, glow that grows on hover, press = slight shrink. -->
+  <ControlTemplate x:Key="GlowButtonTemplate" TargetType="Button">
+    <Border x:Name="Root" CornerRadius="14" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}"
+            RenderTransformOrigin="0.5,0.5" SnapsToDevicePixels="True">
+      <Border.RenderTransform><ScaleTransform /></Border.RenderTransform>
+      <Border.Effect>
+        <DropShadowEffect x:Name="Glow" Color="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}, FallbackValue=#8B5CF6}"
+                          BlurRadius="22" ShadowDepth="0" Opacity="0.45" />
+      </Border.Effect>
+      <Grid>
+        <!-- glossy top highlight -->
+        <Border CornerRadius="14" Opacity="0.18">
+          <Border.Background>
+            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+              <GradientStop Color="White" Offset="0" />
+              <GradientStop Color="Transparent" Offset="0.55" />
+            </LinearGradientBrush>
+          </Border.Background>
+        </Border>
+        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" TextElement.Foreground="White" />
+      </Grid>
+    </Border>
+    <ControlTemplate.Triggers>
+      <Trigger Property="IsMouseOver" Value="True">
+        <Trigger.EnterActions>
+          <BeginStoryboard>
+            <Storyboard>
+              <DoubleAnimation Storyboard.TargetName="Root" Storyboard.TargetProperty="(UIElement.Effect).(DropShadowEffect.Opacity)" To="0.85" Duration="0:0:0.18" />
+              <DoubleAnimation Storyboard.TargetName="Root" Storyboard.TargetProperty="(UIElement.Effect).(DropShadowEffect.BlurRadius)" To="34" Duration="0:0:0.18" />
+              <DoubleAnimation Storyboard.TargetName="Root" Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)" To="1.03" Duration="0:0:0.18" EasingFunction="{StaticResource EaseOut}" />
+              <DoubleAnimation Storyboard.TargetName="Root" Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)" To="1.03" Duration="0:0:0.18" EasingFunction="{StaticResource EaseOut}" />
+            </Storyboard>
+          </BeginStoryboard>
+        </Trigger.EnterActions>
+        <Trigger.ExitActions>
+          <BeginStoryboard>
+            <Storyboard>
+              <DoubleAnimation Storyboard.TargetName="Root" Storyboard.TargetProperty="(UIElement.Effect).(DropShadowEffect.Opacity)" To="0.45" Duration="0:0:0.25" />
+              <DoubleAnimation Storyboard.TargetName="Root" Storyboard.TargetProperty="(UIElement.Effect).(DropShadowEffect.BlurRadius)" To="22" Duration="0:0:0.25" />
+              <DoubleAnimation Storyboard.TargetName="Root" Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)" To="1" Duration="0:0:0.25" EasingFunction="{StaticResource EaseOut}" />
+              <DoubleAnimation Storyboard.TargetName="Root" Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)" To="1" Duration="0:0:0.25" EasingFunction="{StaticResource EaseOut}" />
+            </Storyboard>
+          </BeginStoryboard>
+        </Trigger.ExitActions>
+      </Trigger>
+      <Trigger Property="IsPressed" Value="True">
+        <Trigger.EnterActions>
+          <BeginStoryboard>
+            <Storyboard>
+              <DoubleAnimation Storyboard.TargetName="Root" Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)" To="0.96" Duration="0:0:0.08" />
+              <DoubleAnimation Storyboard.TargetName="Root" Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)" To="0.96" Duration="0:0:0.08" />
+            </Storyboard>
+          </BeginStoryboard>
+        </Trigger.EnterActions>
+        <Trigger.ExitActions>
+          <BeginStoryboard>
+            <Storyboard>
+              <DoubleAnimation Storyboard.TargetName="Root" Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)" To="1.03" Duration="0:0:0.12" />
+              <DoubleAnimation Storyboard.TargetName="Root" Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)" To="1.03" Duration="0:0:0.12" />
+            </Storyboard>
+          </BeginStoryboard>
+        </Trigger.ExitActions>
+      </Trigger>
+      <Trigger Property="IsEnabled" Value="False">
+        <Setter TargetName="Root" Property="Opacity" Value="0.35" />
+        <Setter TargetName="Root" Property="Effect" Value="{x:Null}" />
+      </Trigger>
+    </ControlTemplate.Triggers>
+  </ControlTemplate>
+
+  <Style x:Key="PrimaryButton" TargetType="Button">
+    <Setter Property="Template" Value="{StaticResource GlowButtonTemplate}" />
+    <Setter Property="Background" Value="{StaticResource BrandGradient}" />
+    <Setter Property="Tag" Value="#8B5CF6" />
+    <Setter Property="Foreground" Value="White" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="FontSize" Value="14" />
+    <Setter Property="Padding" Value="18,10" />
+    <Setter Property="Margin" Value="0,0,10,10" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style x:Key="GoButton" TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
+    <Setter Property="Background" Value="{StaticResource GoGradient}" />
+    <Setter Property="Tag" Value="#10B981" />
+  </Style>
+  <Style x:Key="LiveButton" TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
+    <Setter Property="Background" Value="{StaticResource LiveGradient}" />
+    <Setter Property="Tag" Value="#FF3B5C" />
+  </Style>
+  <Style x:Key="WarnButton" TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
+    <Setter Property="Background" Value="{StaticResource WarnGradient}" />
+    <Setter Property="Tag" Value="#F59E0B" />
+  </Style>
+  <!-- The three big studio buttons -->
+  <Style x:Key="BigButton" TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
+    <Setter Property="FontSize" Value="18" />
+    <Setter Property="Padding" Value="22,14" />
+    <Setter Property="MinWidth" Value="140" />
+  </Style>
+
+  <!-- Quiet secondary button: translucent, brightens on hover -->
+  <Style x:Key="GhostButton" TargetType="Button">
+    <Setter Property="Foreground" Value="{StaticResource Text}" />
+    <Setter Property="Background" Value="#14FFFFFF" />
+    <Setter Property="BorderBrush" Value="#26FFFFFF" />
+    <Setter Property="Padding" Value="12,7" />
+    <Setter Property="Margin" Value="0,0,8,8" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <Border x:Name="Root" CornerRadius="10" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                  BorderThickness="1" Padding="{TemplateBinding Padding}" RenderTransformOrigin="0.5,0.5">
+            <Border.RenderTransform><ScaleTransform /></Border.RenderTransform>
+            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter TargetName="Root" Property="Background" Value="#26FFFFFF" />
+              <Setter TargetName="Root" Property="BorderBrush" Value="#668B5CF6" />
+            </Trigger>
+            <Trigger Property="IsPressed" Value="True">
+              <Trigger.EnterActions>
+                <BeginStoryboard>
+                  <Storyboard>
+                    <DoubleAnimation Storyboard.TargetName="Root" Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)" To="0.96" Duration="0:0:0.08" />
+                    <DoubleAnimation Storyboard.TargetName="Root" Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)" To="0.96" Duration="0:0:0.08" />
+                  </Storyboard>
+                </BeginStoryboard>
+              </Trigger.EnterActions>
+              <Trigger.ExitActions>
+                <BeginStoryboard>
+                  <Storyboard>
+                    <DoubleAnimation Storyboard.TargetName="Root" Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)" To="1" Duration="0:0:0.15" />
+                    <DoubleAnimation Storyboard.TargetName="Root" Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)" To="1" Duration="0:0:0.15" />
+                  </Storyboard>
+                </BeginStoryboard>
+              </Trigger.ExitActions>
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+              <Setter TargetName="Root" Property="Opacity" Value="0.4" />
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+  <Style x:Key="SmallGhost" TargetType="Button" BasedOn="{StaticResource GhostButton}">
+    <Setter Property="Padding" Value="8,3" />
+    <Setter Property="FontSize" Value="11" />
+    <Setter Property="Margin" Value="0,0,4,0" />
+  </Style>
+
+  <!-- ===== Sidebar navigation ===== -->
+  <Style x:Key="NavItem" TargetType="RadioButton">
+    <Setter Property="Foreground" Value="{StaticResource Text2}" />
+    <Setter Property="FontSize" Value="15" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="Margin" Value="0,2" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="RadioButton">
+          <Grid x:Name="Root" Background="Transparent" Height="46">
+            <Border x:Name="Hover" CornerRadius="12" Background="#1AFFFFFF" Opacity="0" />
+            <Border x:Name="Selected" CornerRadius="12" Opacity="0">
+              <Border.Background>
+                <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                  <GradientStop Color="#55FF4D8D" Offset="0" />
+                  <GradientStop Color="#228B5CF6" Offset="1" />
+                </LinearGradientBrush>
+              </Border.Background>
+            </Border>
+            <Border x:Name="Bar" Width="4" CornerRadius="2" HorizontalAlignment="Left" Margin="0,10" Background="{StaticResource BrandGradient}"
+                    RenderTransformOrigin="0.5,0.5">
+              <Border.RenderTransform><ScaleTransform ScaleY="0" /></Border.RenderTransform>
+            </Border>
+            <StackPanel Orientation="Horizontal" Margin="18,0,0,0" VerticalAlignment="Center">
+              <TextBlock Text="{TemplateBinding Tag}" FontFamily="{StaticResource IconFont}" FontSize="18" VerticalAlignment="Center" Margin="0,0,14,0" />
+              <ContentPresenter VerticalAlignment="Center" />
+            </StackPanel>
+          </Grid>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Trigger.EnterActions>
+                <BeginStoryboard><Storyboard><DoubleAnimation Storyboard.TargetName="Hover" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.15" /></Storyboard></BeginStoryboard>
+              </Trigger.EnterActions>
+              <Trigger.ExitActions>
+                <BeginStoryboard><Storyboard><DoubleAnimation Storyboard.TargetName="Hover" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.25" /></Storyboard></BeginStoryboard>
+              </Trigger.ExitActions>
+            </Trigger>
+            <Trigger Property="IsChecked" Value="True">
+              <Setter Property="Foreground" Value="{StaticResource Text}" />
+              <Trigger.EnterActions>
+                <BeginStoryboard>
+                  <Storyboard>
+                    <DoubleAnimation Storyboard.TargetName="Selected" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.22" />
+                    <DoubleAnimation Storyboard.TargetName="Bar" Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)" To="1"
+                                     Duration="0:0:0.3" EasingFunction="{StaticResource EaseOut}" />
+                  </Storyboard>
+                </BeginStoryboard>
+              </Trigger.EnterActions>
+              <Trigger.ExitActions>
+                <BeginStoryboard>
+                  <Storyboard>
+                    <DoubleAnimation Storyboard.TargetName="Selected" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.2" />
+                    <DoubleAnimation Storyboard.TargetName="Bar" Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)" To="0" Duration="0:0:0.2" />
+                  </Storyboard>
+                </BeginStoryboard>
+              </Trigger.ExitActions>
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <!-- ===== LIVE pulse dot ===== -->
+  <Style x:Key="PulseDot" TargetType="Ellipse">
+    <Setter Property="Width" Value="10" />
+    <Setter Property="Height" Value="10" />
+    <Setter Property="Fill" Value="White" />
+    <Setter Property="RenderTransformOrigin" Value="0.5,0.5" />
+    <Setter Property="RenderTransform"><Setter.Value><ScaleTransform /></Setter.Value></Setter>
+    <Style.Triggers>
+      <EventTrigger RoutedEvent="Loaded">
+        <BeginStoryboard>
+          <Storyboard RepeatBehavior="Forever" AutoReverse="True">
+            <DoubleAnimation Storyboard.TargetProperty="Opacity" From="1" To="0.35" Duration="0:0:0.8" />
+            <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)" From="1" To="0.7" Duration="0:0:0.8" />
+            <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)" From="1" To="0.7" Duration="0:0:0.8" />
+          </Storyboard>
+        </BeginStoryboard>
+      </EventTrigger>
+    </Style.Triggers>
+  </Style>
+
+  <!-- ===== Audio meter (vertical): green → amber → red ===== -->
+  <Style x:Key="Meter" TargetType="ProgressBar">
+    <Setter Property="Orientation" Value="Vertical" />
+    <Setter Property="Width" Value="12" />
+    <Setter Property="Minimum" Value="-60" />
+    <Setter Property="Maximum" Value="0" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="ProgressBar">
+          <Grid>
+            <Grid.LayoutTransform><RotateTransform Angle="-90" /></Grid.LayoutTransform>
+            <Border x:Name="PART_Track" CornerRadius="6" Background="#22FFFFFF" />
+            <Border x:Name="PART_Indicator" CornerRadius="6" HorizontalAlignment="Left">
+              <Border.Background>
+                <LinearGradientBrush StartPoint="0,0" EndPoint="300,0" MappingMode="Absolute">
+                  <GradientStop Color="#10B981" Offset="0" />
+                  <GradientStop Color="#22D3EE" Offset="0.55" />
+                  <GradientStop Color="#FBBF24" Offset="0.8" />
+                  <GradientStop Color="#FF3B5C" Offset="1" />
+                </LinearGradientBrush>
+              </Border.Background>
+            </Border>
+          </Grid>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <!-- Generic gradient badge (e.g. LIVE timer) -->
+  <Style x:Key="Pill" TargetType="Border">
+    <Setter Property="CornerRadius" Value="999" />
+    <Setter Property="Padding" Value="12,5" />
+  </Style>
+
+  <!-- Legacy keys still used by some views -->
+  <SolidColorBrush x:Key="LiveRed" Color="#FF3B5C" />
+  <SolidColorBrush x:Key="GoGreen" Color="#10B981" />
+  <SolidColorBrush x:Key="Panel" Color="{StaticResource Surface2Color}" />
+</ResourceDictionary>

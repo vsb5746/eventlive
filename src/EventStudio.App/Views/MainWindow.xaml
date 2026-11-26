@@ -7,21 +7,78 @@
         xmlns:v="clr-namespace:EventStudio.App.Views"
         mc:Ignorable="d"
         d:DataContext="{d:DesignInstance Type=vm:ShellViewModel}"
-        Title="EventStudio" Width="1280" Height="800" MinWidth="960" MinHeight="600"
-        WindowStartupLocation="CenterScreen" FontSize="14">
-  <TabControl SelectedIndex="{Binding SelectedTab}" Padding="0" BorderThickness="0">
-    <TabItem Header="  Events  " FontSize="15">
-      <v:EventsView DataContext="{Binding Events}" />
-    </TabItem>
-    <TabItem Header="  Studio  " FontSize="15">
-      <v:StudioView DataContext="{Binding Studio}" />
-    </TabItem>
-    <TabItem Header="  Settings  " FontSize="15">
-      <DockPanel>
-        <Button DockPanel.Dock="Top" HorizontalAlignment="Right" Margin="0,8,20,0" Padding="12,4"
-                Content="Run setup again…" Command="{Binding RunSetupAgainCommand}" />
+        Title="EventStudio" Width="1360" Height="840" MinWidth="1000" MinHeight="620"
+        WindowStartupLocation="CenterScreen" FontSize="14" FontFamily="{StaticResource UiFont}"
+        Background="{StaticResource Bg0}" Foreground="{StaticResource Text}">
+  <Window.Resources>
+    <v:IndexEqualsConverter x:Key="IsTab" />
+  </Window.Resources>
+  <Grid>
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="232" />
+      <ColumnDefinition Width="*" />
+    </Grid.ColumnDefinitions>
+
+    <!-- ===== Sidebar ===== -->
+    <Border Background="{StaticResource SidebarGradient}" BorderBrush="{StaticResource Stroke}" BorderThickness="0,0,1,0">
+      <DockPanel Margin="14,18,14,16">
+        <!-- Brand -->
+        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="6,0,0,26">
+          <Border Width="42" Height="42" CornerRadius="12" Background="{StaticResource BrandGradient}">
+            <Border.Effect><DropShadowEffect Color="#8B5CF6" BlurRadius="20" ShadowDepth="0" Opacity="0.7" /></Border.Effect>
+            <TextBlock Text="&#xE714;" FontFamily="{StaticResource IconFont}" FontSize="20" Foreground="White"
+                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+          </Border>
+          <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
+            <TextBlock Text="EventStudio" FontFamily="{StaticResource DisplayFont}" FontSize="19" FontWeight="Bold"
+                       Foreground="{StaticResource BrandGradient}" />
+            <TextBlock Text="{Binding Settings.BusinessName}" FontSize="11" Foreground="{StaticResource Text3}" TextTrimming="CharacterEllipsis" MaxWidth="140" />
+          </StackPanel>
+        </StackPanel>
+
+        <!-- Live status card -->
+        <Border DockPanel.Dock="Bottom" CornerRadius="14" Padding="14,12" Background="#14FFFFFF" BorderBrush="{StaticResource Stroke}" BorderThickness="1">
+          <StackPanel>
+            <Border Style="{StaticResource Pill}" Background="{StaticResource LiveGradient}" HorizontalAlignment="Left"
+                    Visibility="{Binding Studio.IsLive, Converter={StaticResource BoolToVis}}">
+              <Border.Effect><DropShadowEffect Color="#FF3B5C" BlurRadius="18" ShadowDepth="0" Opacity="0.8" /></Border.Effect>
+              <StackPanel Orientation="Horizontal">
+                <Ellipse Style="{StaticResource PulseDot}" Margin="0,0,8,0" VerticalAlignment="Center" />
+                <TextBlock Text="LIVE" FontWeight="Bold" Foreground="White" Margin="0,0,8,0" />
+                <TextBlock Text="{Binding Studio.LiveTimer}" Foreground="White" FontFamily="Consolas" />
+              </StackPanel>
+            </Border>
+            <TextBlock Text="● Ready" Foreground="{StaticResource Text3}" FontWeight="SemiBold"
+                       Visibility="{Binding Studio.CanEditSettings, Converter={StaticResource BoolToVis}}" />
+            <TextBlock Text="{Binding Studio.Moderation.ViewerText}" Foreground="{StaticResource Text2}" FontSize="12" Margin="0,8,0,0"
+                       Visibility="{Binding Studio.IsLive, Converter={StaticResource BoolToVis}}" />
+          </StackPanel>
+        </Border>
+
+        <!-- Navigation -->
+        <StackPanel>
+          <TextBlock Text="MENU" Style="{StaticResource SectionHeader}" Margin="10,0,0,8" />
+          <RadioButton Style="{StaticResource NavItem}" Content="Events" Tag="&#xE787;" GroupName="nav"
+                       IsChecked="{Binding SelectedTab, Converter={StaticResource IsTab}, ConverterParameter=0}" />
+          <RadioButton Style="{StaticResource NavItem}" Content="Studio" Tag="&#xE714;" GroupName="nav"
+                       IsChecked="{Binding SelectedTab, Converter={StaticResource IsTab}, ConverterParameter=1}" />
+          <RadioButton Style="{StaticResource NavItem}" Content="Settings" Tag="&#xE713;" GroupName="nav"
+                       IsChecked="{Binding SelectedTab, Converter={StaticResource IsTab}, ConverterParameter=2}" />
+        </StackPanel>
+      </DockPanel>
+    </Border>
+
+    <!-- ===== Pages (fade + rise in when shown; state kept) ===== -->
+    <Grid Grid.Column="1">
+      <Border Background="{StaticResource HeaderGlow}" Height="260" VerticalAlignment="Top" IsHitTestVisible="False" />
+      <v:EventsView DataContext="{Binding Events}" Style="{StaticResource Page}"
+                    Visibility="{Binding DataContext.SelectedTab, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource IsTab}, ConverterParameter=0}" />
+      <v:StudioView DataContext="{Binding Studio}" Style="{StaticResource Page}"
+                    Visibility="{Binding DataContext.SelectedTab, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource IsTab}, ConverterParameter=1}" />
+      <DockPanel Style="{StaticResource Page}"
+                 Visibility="{Binding SelectedTab, Converter={StaticResource IsTab}, ConverterParameter=2}">
         <v:SettingsView DataContext="{Binding Settings}" />
       </DockPanel>
-    </TabItem>
-  </TabControl>
+    </Grid>
+  </Grid>
 </Window>

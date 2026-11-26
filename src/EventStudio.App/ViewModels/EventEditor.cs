@@ -130,4 +130,15 @@ public sealed record EventRow(LiveEvent Event)
         _ => Event.State.ToString(),
     };
     public bool IsLive => EventStateMachine.IsOnAir(Event.State);
+
+    /// <summary>For the card colour strip: live / upcoming / past.</summary>
+    public string Kind => Event.State switch
+    {
+        EventState.Live or EventState.Paused => "live",
+        EventState.Draft or EventState.Scheduled => "upcoming",
+        _ => "past",
+    };
+
+    public string Day => EventText.ToLocal(Event.StartsAtUtc, Event.TimeZoneId).ToString("dd", System.Globalization.CultureInfo.CurrentCulture);
+    public string Month => EventText.ToLocal(Event.StartsAtUtc, Event.TimeZoneId).ToString("MMM", System.Globalization.CultureInfo.CurrentCulture).ToUpperInvariant();
 }

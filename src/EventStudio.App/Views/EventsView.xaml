@@ -9,198 +9,332 @@
   <UserControl.Resources>
     <v:NullToVisibilityConverter x:Key="HasValue" />
     <v:NullToVisibilityConverter x:Key="NoValue" Invert="True" />
-    <Style x:Key="FieldLabel" TargetType="TextBlock">
-      <Setter Property="Margin" Value="0,8,0,2" />
-      <Setter Property="Foreground" Value="#444" />
-    </Style>
-    <Style x:Key="Small" TargetType="Button">
-      <Setter Property="Padding" Value="10,4" />
-      <Setter Property="Margin" Value="0,0,6,6" />
+    <Style x:Key="Label" TargetType="TextBlock">
+      <Setter Property="Margin" Value="0,12,0,4" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="Foreground" Value="{StaticResource Text2}" />
     </Style>
   </UserControl.Resources>
 
-  <Grid Margin="12">
-    <Grid.ColumnDefinitions>
-      <ColumnDefinition Width="300" />
-      <ColumnDefinition Width="12" />
-      <ColumnDefinition Width="*" />
-      <ColumnDefinition Width="12" />
-      <ColumnDefinition Width="300" />
-    </Grid.ColumnDefinitions>
-
-    <!-- ===== Event list (§13 #1, FR-EVT-07) ===== -->
-    <DockPanel Grid.Column="0">
-      <Button DockPanel.Dock="Top" Content="＋ New event" Command="{Binding NewCommand}" Padding="12,8" FontWeight="SemiBold" Margin="0,0,0,8" />
-      <ComboBox DockPanel.Dock="Top" ItemsSource="{Binding Filters}" SelectedItem="{Binding Filter}" Margin="0,0,0,6" />
-      <TextBox DockPanel.Dock="Top" Text="{Binding Search, UpdateSourceTrigger=PropertyChanged, Delay=300}" Margin="0,0,0,8"
-               ToolTip="Search by title, client or venue" />
-      <ListBox ItemsSource="{Binding Rows}" SelectedItem="{Binding SelectedRow}" HorizontalContentAlignment="Stretch">
-        <ListBox.ItemTemplate>
-          <DataTemplate>
-            <StackPanel Margin="2,6">
-              <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-              <TextBlock Text="{Binding When}" Foreground="#555" FontSize="12" TextTrimming="CharacterEllipsis" />
-              <TextBlock Text="{Binding StateLabel}" FontSize="12" Foreground="#1B998B" />
-            </StackPanel>
-          </DataTemplate>
-        </ListBox.ItemTemplate>
-      </ListBox>
+  <DockPanel Margin="26,22,26,14">
+    <!-- ===== Header ===== -->
+    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,16">
+      <Button DockPanel.Dock="Right" Style="{StaticResource PrimaryButton}" Command="{Binding NewCommand}" VerticalAlignment="Center" Margin="0" Padding="20,11">
+        <StackPanel Orientation="Horizontal">
+          <TextBlock Text="&#xE710;" FontFamily="{StaticResource IconFont}" Margin="0,0,10,0" VerticalAlignment="Center" />
+          <TextBlock Text="New event" />
+        </StackPanel>
+      </Button>
+      <StackPanel>
+        <TextBlock Text="Events" Style="{StaticResource PageTitle}" />
+        <TextBlock Text="Plan the celebration, share the private link, then go live." Style="{StaticResource PageSubtitle}" />
+      </StackPanel>
     </DockPanel>
 
-    <!-- ===== Editor (§13 #2, FR-EVT-01) ===== -->
-    <DockPanel Grid.Column="2">
-      <Border DockPanel.Dock="Top" Background="#FDECEA" Padding="10,6" Margin="0,0,0,6" Visibility="{Binding ErrorMessage, Converter={StaticResource HasValue}}">
-        <TextBlock Text="{Binding ErrorMessage}" Foreground="#8A1C1C" FontWeight="SemiBold" TextWrapping="Wrap" />
+    <StackPanel DockPanel.Dock="Top">
+      <Border Style="{StaticResource ErrorBanner}" Visibility="{Binding ErrorMessage, Converter={StaticResource HasValue}}">
+        <TextBlock Text="{Binding ErrorMessage}" Foreground="#FFB3C1" FontWeight="SemiBold" TextWrapping="Wrap" />
       </Border>
-      <Border DockPanel.Dock="Top" Background="#E8F5F3" Padding="10,6" Margin="0,0,0,6" Visibility="{Binding Message, Converter={StaticResource HasValue}}">
-        <TextBlock Text="{Binding Message}" TextWrapping="Wrap" />
+      <Border Style="{StaticResource InfoBanner}" Visibility="{Binding Message, Converter={StaticResource HasValue}}">
+        <StackPanel Orientation="Horizontal">
+          <TextBlock Text="&#xE73E;" FontFamily="{StaticResource IconFont}" Foreground="{StaticResource Teal}" Margin="0,0,10,0" VerticalAlignment="Center" />
+          <TextBlock Text="{Binding Message}" TextWrapping="Wrap" Foreground="#C9F7E4" />
+        </StackPanel>
       </Border>
-      <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,8,0,0" Visibility="{Binding Editor, Converter={StaticResource HasValue}}">
-        <Button Content="Save" Command="{Binding SaveCommand}" Padding="22,8" FontWeight="SemiBold" Margin="0,0,8,0" />
-        <Button Content="Duplicate" Command="{Binding DuplicateCommand}" Padding="12,8" Margin="0,0,8,0" Visibility="{Binding HasSelection, Converter={StaticResource BoolToVis}}" />
-        <Button Content="Delete…" Command="{Binding DeleteCommand}" Padding="12,8" Visibility="{Binding HasSelection, Converter={StaticResource BoolToVis}}" />
-      </StackPanel>
-      <TextBlock DockPanel.Dock="Top" Text="Select an event on the left, or create a new one." Foreground="#777" Margin="0,40,0,0"
-                 HorizontalAlignment="Center" Visibility="{Binding Editor, Converter={StaticResource NoValue}}" />
-      <ScrollViewer VerticalScrollBarVisibility="Auto" Visibility="{Binding Editor, Converter={StaticResource HasValue}}">
-        <StackPanel DataContext="{Binding Editor}" Margin="0,0,8,0">
-          <TextBlock Style="{StaticResource FieldLabel}" Text="Title *" Margin="0,0,0,2" />
-          <TextBox Text="{Binding Title, UpdateSourceTrigger=PropertyChanged}" FontSize="16" />
+    </StackPanel>
 
-          <Grid Margin="0,4,0,0">
-            <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="*" /><ColumnDefinition Width="8" /><ColumnDefinition Width="90" /><ColumnDefinition Width="8" /><ColumnDefinition Width="*" />
-            </Grid.ColumnDefinitions>
-            <StackPanel>
-              <TextBlock Style="{StaticResource FieldLabel}" Text="Date *" />
-              <DatePicker SelectedDate="{Binding Date}" />
-            </StackPanel>
-            <StackPanel Grid.Column="2">
-              <TextBlock Style="{StaticResource FieldLabel}" Text="Start (24h)" />
-              <TextBox Text="{Binding Time, UpdateSourceTrigger=PropertyChanged}" ToolTip="e.g. 18:30" />
-            </StackPanel>
-            <StackPanel Grid.Column="4">
-              <TextBlock Style="{StaticResource FieldLabel}" Text="Time zone" />
-              <ComboBox ItemsSource="{Binding DataContext.TimeZones, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                        Text="{Binding TimeZoneId}" IsEditable="True" />
-            </StackPanel>
-          </Grid>
+    <Grid>
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="300" />
+        <ColumnDefinition Width="16" />
+        <ColumnDefinition Width="*" />
+        <ColumnDefinition Width="16" />
+        <ColumnDefinition Width="320" />
+      </Grid.ColumnDefinitions>
 
-          <Grid>
-            <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="*" /><ColumnDefinition Width="8" /><ColumnDefinition Width="*" /><ColumnDefinition Width="8" /><ColumnDefinition Width="*" />
-            </Grid.ColumnDefinitions>
-            <StackPanel>
-              <TextBlock Style="{StaticResource FieldLabel}" Text="Event type" />
-              <ComboBox ItemsSource="{Binding DataContext.Types, RelativeSource={RelativeSource AncestorType=UserControl}}" SelectedItem="{Binding Type}" />
-            </StackPanel>
-            <StackPanel Grid.Column="2">
-              <TextBlock Style="{StaticResource FieldLabel}" Text="Duration (minutes)" />
-              <TextBox Text="{Binding DurationMin}" />
-            </StackPanel>
-            <StackPanel Grid.Column="4">
-              <TextBlock Style="{StaticResource FieldLabel}" Text="Expected viewers" />
-              <TextBox Text="{Binding ExpectedViewers}" />
-            </StackPanel>
-          </Grid>
-
-          <TextBlock Style="{StaticResource FieldLabel}" Text="Message to guests (shown on the page)" />
-          <TextBox Text="{Binding HostMessage}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="60" />
-
-          <Grid>
-            <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="*" /><ColumnDefinition Width="8" /><ColumnDefinition Width="*" />
-            </Grid.ColumnDefinitions>
-            <StackPanel>
-              <TextBlock Style="{StaticResource FieldLabel}" Text="Accent colour" />
-              <TextBox Text="{Binding AccentColor}" ToolTip="e.g. #E0457B" />
-            </StackPanel>
-            <StackPanel Grid.Column="2">
-              <TextBlock Style="{StaticResource FieldLabel}" Text="Replay" />
-              <StackPanel Orientation="Horizontal">
-                <CheckBox Content="On, keep for" IsChecked="{Binding ReplayEnabled}" VerticalAlignment="Center" Margin="0,0,6,0" />
-                <ComboBox ItemsSource="{Binding DataContext.Expiries, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                          SelectedValuePath="Key" DisplayMemberPath="Value" SelectedValue="{Binding ReplayExpiry}" Width="100" />
-              </StackPanel>
-            </StackPanel>
-          </Grid>
-          <CheckBox Content="Show viewer count to guests" IsChecked="{Binding ShowViewerCount}" Margin="0,8,0,0" />
-          <Grid Margin="0,4,0,0">
-            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="8" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-            <StackPanel>
-              <TextBlock Style="{StaticResource FieldLabel}" Text="Viewer limit (empty = no limit)" />
-              <TextBox Text="{Binding ViewerCap, UpdateSourceTrigger=PropertyChanged}" />
-            </StackPanel>
-            <StackPanel Grid.Column="2">
-              <TextBlock Style="{StaticResource FieldLabel}" Text="Chat" />
-              <StackPanel Orientation="Horizontal">
-                <CheckBox Content="On · slow mode" IsChecked="{Binding ChatEnabled}" VerticalAlignment="Center" Margin="0,0,6,0" />
-                <ComboBox ItemsSource="{Binding DataContext.SlowModes, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                          SelectedValuePath="Key" DisplayMemberPath="Value" SelectedValue="{Binding SlowModeSec}" Width="80" />
-              </StackPanel>
-            </StackPanel>
-          </Grid>
-          <TextBlock Text="{Binding DataContext.CapSuggestion, RelativeSource={RelativeSource AncestorType=UserControl}}" Foreground="#555" FontSize="12" TextWrapping="Wrap" />
-
-          <Expander Header="Client and venue (private)" Margin="0,10,0,0">
-            <StackPanel>
-              <TextBlock Style="{StaticResource FieldLabel}" Text="Client name" />
-              <TextBox Text="{Binding ClientName}" />
-              <Grid>
-                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="8" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                <StackPanel><TextBlock Style="{StaticResource FieldLabel}" Text="Client phone" /><TextBox Text="{Binding ClientPhone}" /></StackPanel>
-                <StackPanel Grid.Column="2"><TextBlock Style="{StaticResource FieldLabel}" Text="Client email" /><TextBox Text="{Binding ClientEmail}" /></StackPanel>
+      <!-- ===== Event list ===== -->
+      <DockPanel>
+        <ComboBox DockPanel.Dock="Top" ItemsSource="{Binding Filters}" SelectedItem="{Binding Filter}" HorizontalAlignment="Stretch" Margin="0,0,0,8" />
+        <TextBox DockPanel.Dock="Top" Text="{Binding Search, UpdateSourceTrigger=PropertyChanged, Delay=300}" Margin="0,0,0,12"
+                 ToolTip="Search by title, client or venue" />
+        <ListBox ItemsSource="{Binding Rows}" SelectedItem="{Binding SelectedRow}" HorizontalContentAlignment="Stretch"
+                 Background="Transparent" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+          <ListBox.ItemContainerStyle>
+            <Style TargetType="ListBoxItem">
+              <Setter Property="Margin" Value="0,0,0,10" />
+              <Setter Property="Cursor" Value="Hand" />
+              <Setter Property="Template">
+                <Setter.Value>
+                  <ControlTemplate TargetType="ListBoxItem">
+                    <Border x:Name="Card" CornerRadius="14" Background="{StaticResource Surface}" BorderBrush="{StaticResource Stroke}" BorderThickness="1"
+                            RenderTransformOrigin="0.5,0.5">
+                      <Border.RenderTransform><TranslateTransform /></Border.RenderTransform>
+                      <ContentPresenter />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                      <Trigger Property="IsMouseOver" Value="True">
+                        <Setter TargetName="Card" Property="Background" Value="{StaticResource Surface2}" />
+                        <Trigger.EnterActions>
+                          <BeginStoryboard><Storyboard>
+                            <DoubleAnimation Storyboard.TargetName="Card" Storyboard.TargetProperty="(UIElement.RenderTransform).(TranslateTransform.X)" To="4" Duration="0:0:0.15" />
+                          </Storyboard></BeginStoryboard>
+                        </Trigger.EnterActions>
+                        <Trigger.ExitActions>
+                          <BeginStoryboard><Storyboard>
+                            <DoubleAnimation Storyboard.TargetName="Card" Storyboard.TargetProperty="(UIElement.RenderTransform).(TranslateTransform.X)" To="0" Duration="0:0:0.2" />
+                          </Storyboard></BeginStoryboard>
+                        </Trigger.ExitActions>
+                      </Trigger>
+                      <Trigger Property="IsSelected" Value="True">
+                        <Setter TargetName="Card" Property="BorderBrush" Value="{StaticResource BrandGradient}" />
+                        <Setter TargetName="Card" Property="BorderThickness" Value="2" />
+                        <Setter TargetName="Card" Property="Effect">
+                          <Setter.Value><DropShadowEffect Color="#8B5CF6" BlurRadius="22" ShadowDepth="0" Opacity="0.45" /></Setter.Value>
+                        </Setter>
+                      </Trigger>
+                    </ControlTemplate.Triggers>
+                  </ControlTemplate>
+                </Setter.Value>
+              </Setter>
+            </Style>
+          </ListBox.ItemContainerStyle>
+          <ListBox.ItemTemplate>
+            <DataTemplate>
+              <Grid Margin="12,10">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                <!-- Date tile -->
+                <Border Width="48" Height="52" CornerRadius="10" Margin="0,0,12,0">
+                  <Border.Style>
+                    <Style TargetType="Border">
+                      <Setter Property="Background" Value="{StaticResource BrandGradient}" />
+                      <Style.Triggers>
+                        <DataTrigger Binding="{Binding Kind}" Value="live"><Setter Property="Background" Value="{StaticResource LiveGradient}" /></DataTrigger>
+                        <DataTrigger Binding="{Binding Kind}" Value="past"><Setter Property="Background" Value="#2B3062" /></DataTrigger>
+                      </Style.Triggers>
+                    </Style>
+                  </Border.Style>
+                  <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="{Binding Day}" FontSize="19" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center" />
+                    <TextBlock Text="{Binding Month}" FontSize="10" FontWeight="SemiBold" Foreground="#E6FFFFFF" HorizontalAlignment="Center" />
+                  </StackPanel>
+                </Border>
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                  <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="14" Foreground="{StaticResource Text}" TextTrimming="CharacterEllipsis" />
+                  <TextBlock Text="{Binding When}" Foreground="{StaticResource Text3}" FontSize="11" TextTrimming="CharacterEllipsis" Margin="0,2,0,4" />
+                  <StackPanel Orientation="Horizontal">
+                    <Ellipse Width="7" Height="7" Margin="0,0,6,0" VerticalAlignment="Center">
+                      <Ellipse.Style>
+                        <Style TargetType="Ellipse">
+                          <Setter Property="Fill" Value="{StaticResource Violet}" />
+                          <Style.Triggers>
+                            <DataTrigger Binding="{Binding Kind}" Value="live"><Setter Property="Fill" Value="{StaticResource Red}" /></DataTrigger>
+                            <DataTrigger Binding="{Binding Kind}" Value="past"><Setter Property="Fill" Value="{StaticResource Text3}" /></DataTrigger>
+                          </Style.Triggers>
+                        </Style>
+                      </Ellipse.Style>
+                    </Ellipse>
+                    <TextBlock Text="{Binding StateLabel}" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Text2}" />
+                  </StackPanel>
+                </StackPanel>
               </Grid>
-              <TextBlock Style="{StaticResource FieldLabel}" Text="Venue name" />
-              <TextBox Text="{Binding VenueName}" />
-              <TextBlock Style="{StaticResource FieldLabel}" Text="Venue address" />
-              <TextBox Text="{Binding VenueAddress}" />
-              <TextBlock Style="{StaticResource FieldLabel}" Text="Notes (internal)" />
-              <TextBox Text="{Binding Notes}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="50" />
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </DockPanel>
+
+      <!-- ===== Editor ===== -->
+      <Border Grid.Column="2" Style="{StaticResource Card}" Margin="0" Padding="20,16">
+        <Grid>
+          <!-- Empty state -->
+          <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="{Binding Editor, Converter={StaticResource NoValue}}">
+            <TextBlock Text="&#xE787;" FontFamily="{StaticResource IconFont}" FontSize="54" Foreground="{StaticResource BrandGradient}" HorizontalAlignment="Center" />
+            <TextBlock Text="Pick an event, or create a new one" FontSize="16" FontWeight="SemiBold" Margin="0,14,0,4" HorizontalAlignment="Center" />
+            <TextBlock Text="A private link and QR code are made automatically." Style="{StaticResource Hint}" HorizontalAlignment="Center" />
+          </StackPanel>
+
+          <DockPanel Visibility="{Binding Editor, Converter={StaticResource HasValue}}">
+            <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,14,0,0">
+              <Button Style="{StaticResource PrimaryButton}" Content="Save" Command="{Binding SaveCommand}" Padding="26,10" Margin="0,0,10,0" />
+              <Button Style="{StaticResource GhostButton}" Content="Duplicate" Command="{Binding DuplicateCommand}" Margin="0,0,8,0"
+                      Visibility="{Binding HasSelection, Converter={StaticResource BoolToVis}}" />
+              <Button Style="{StaticResource GhostButton}" Content="Delete…" Command="{Binding DeleteCommand}" Margin="0"
+                      Visibility="{Binding HasSelection, Converter={StaticResource BoolToVis}}" />
             </StackPanel>
-          </Expander>
+            <ScrollViewer VerticalScrollBarVisibility="Auto">
+              <StackPanel DataContext="{Binding Editor}" Margin="0,0,10,0">
+                <TextBlock Text="EVENT DETAILS" Style="{StaticResource SectionHeader}" Margin="0,0,0,6" />
+                <TextBox Text="{Binding Title, UpdateSourceTrigger=PropertyChanged}" FontSize="18" FontWeight="SemiBold" ToolTip="Title" />
+
+                <Grid Margin="0,4,0,0">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" /><ColumnDefinition Width="10" /><ColumnDefinition Width="100" /><ColumnDefinition Width="10" /><ColumnDefinition Width="*" />
+                  </Grid.ColumnDefinitions>
+                  <StackPanel>
+                    <TextBlock Style="{StaticResource Label}" Text="Date" />
+                    <DatePicker SelectedDate="{Binding Date}" HorizontalAlignment="Stretch" />
+                  </StackPanel>
+                  <StackPanel Grid.Column="2">
+                    <TextBlock Style="{StaticResource Label}" Text="Start (24h)" />
+                    <TextBox Text="{Binding Time, UpdateSourceTrigger=PropertyChanged}" ToolTip="e.g. 18:30" />
+                  </StackPanel>
+                  <StackPanel Grid.Column="4">
+                    <TextBlock Style="{StaticResource Label}" Text="Time zone" />
+                    <ComboBox ItemsSource="{Binding DataContext.TimeZones, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                              Text="{Binding TimeZoneId}" IsEditable="True" HorizontalAlignment="Stretch" />
+                  </StackPanel>
+                </Grid>
+
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" /><ColumnDefinition Width="10" /><ColumnDefinition Width="*" /><ColumnDefinition Width="10" /><ColumnDefinition Width="*" />
+                  </Grid.ColumnDefinitions>
+                  <StackPanel>
+                    <TextBlock Style="{StaticResource Label}" Text="Event type" />
+                    <ComboBox ItemsSource="{Binding DataContext.Types, RelativeSource={RelativeSource AncestorType=UserControl}}" SelectedItem="{Binding Type}" HorizontalAlignment="Stretch" />
+                  </StackPanel>
+                  <StackPanel Grid.Column="2">
+                    <TextBlock Style="{StaticResource Label}" Text="Duration (minutes)" />
+                    <TextBox Text="{Binding DurationMin}" />
+                  </StackPanel>
+                  <StackPanel Grid.Column="4">
+                    <TextBlock Style="{StaticResource Label}" Text="Expected viewers" />
+                    <TextBox Text="{Binding ExpectedViewers}" />
+                  </StackPanel>
+                </Grid>
+
+                <TextBlock Style="{StaticResource Label}" Text="Message to guests (shown on their page)" />
+                <TextBox Text="{Binding HostMessage}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="70" />
+
+                <TextBlock Text="GUEST EXPERIENCE" Style="{StaticResource SectionHeader}" Margin="0,18,0,0" />
+                <Grid>
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="10" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                  <StackPanel>
+                    <TextBlock Style="{StaticResource Label}" Text="Accent colour" />
+                    <DockPanel>
+                      <Border DockPanel.Dock="Left" Width="30" Height="30" CornerRadius="8" Margin="0,0,8,0" BorderBrush="{StaticResource Stroke}" BorderThickness="1"
+                              Background="{Binding AccentColor, FallbackValue=Transparent}" />
+                      <TextBox Text="{Binding AccentColor, UpdateSourceTrigger=PropertyChanged}" ToolTip="e.g. #E0457B" />
+                    </DockPanel>
+                  </StackPanel>
+                  <StackPanel Grid.Column="2">
+                    <TextBlock Style="{StaticResource Label}" Text="Replay" />
+                    <StackPanel Orientation="Horizontal">
+                      <CheckBox Content="On, keep for" IsChecked="{Binding ReplayEnabled}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                      <ComboBox ItemsSource="{Binding DataContext.Expiries, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                SelectedValuePath="Key" DisplayMemberPath="Value" SelectedValue="{Binding ReplayExpiry}" Width="110" />
+                    </StackPanel>
+                  </StackPanel>
+                </Grid>
+                <Grid Margin="0,4,0,0">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="10" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                  <StackPanel>
+                    <TextBlock Style="{StaticResource Label}" Text="Viewer limit (empty = no limit)" />
+                    <TextBox Text="{Binding ViewerCap, UpdateSourceTrigger=PropertyChanged}" />
+                  </StackPanel>
+                  <StackPanel Grid.Column="2">
+                    <TextBlock Style="{StaticResource Label}" Text="Chat" />
+                    <StackPanel Orientation="Horizontal">
+                      <CheckBox Content="On · slow mode" IsChecked="{Binding ChatEnabled}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                      <ComboBox ItemsSource="{Binding DataContext.SlowModes, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                SelectedValuePath="Key" DisplayMemberPath="Value" SelectedValue="{Binding SlowModeSec}" Width="90" />
+                    </StackPanel>
+                  </StackPanel>
+                </Grid>
+                <TextBlock Text="{Binding DataContext.CapSuggestion, RelativeSource={RelativeSource AncestorType=UserControl}}" Style="{StaticResource Hint}" Margin="0,6,0,0" />
+                <CheckBox Content="Show viewer count to guests" IsChecked="{Binding ShowViewerCount}" Margin="0,10,0,0" />
+
+                <Expander Header="Client and venue (private)" Margin="0,16,0,0">
+                  <StackPanel Margin="0,4,0,0">
+                    <TextBlock Style="{StaticResource Label}" Text="Client name" />
+                    <TextBox Text="{Binding ClientName}" />
+                    <Grid>
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="10" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                      <StackPanel><TextBlock Style="{StaticResource Label}" Text="Client phone" /><TextBox Text="{Binding ClientPhone}" /></StackPanel>
+                      <StackPanel Grid.Column="2"><TextBlock Style="{StaticResource Label}" Text="Client email" /><TextBox Text="{Binding ClientEmail}" /></StackPanel>
+                    </Grid>
+                    <TextBlock Style="{StaticResource Label}" Text="Venue name" />
+                    <TextBox Text="{Binding VenueName}" />
+                    <TextBlock Style="{StaticResource Label}" Text="Venue address" />
+                    <TextBox Text="{Binding VenueAddress}" />
+                    <TextBlock Style="{StaticResource Label}" Text="Notes (internal)" />
+                    <TextBox Text="{Binding Notes}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="54" />
+                  </StackPanel>
+                </Expander>
+              </StackPanel>
+            </ScrollViewer>
+          </DockPanel>
+        </Grid>
+      </Border>
+
+      <!-- ===== Share panel ===== -->
+      <ScrollViewer Grid.Column="4" VerticalScrollBarVisibility="Auto" Visibility="{Binding HasSelection, Converter={StaticResource BoolToVis}}">
+        <StackPanel Margin="0,0,6,0">
+          <Button Style="{StaticResource GoButton}" Command="{Binding GoToStudioCommand}" HorizontalAlignment="Stretch" Padding="18,14" Margin="0,0,0,14" FontSize="16">
+            <StackPanel Orientation="Horizontal">
+              <TextBlock Text="&#xE768;" FontFamily="{StaticResource IconFont}" Margin="0,0,10,0" VerticalAlignment="Center" />
+              <TextBlock Text="Go live with this event" />
+            </StackPanel>
+          </Button>
+
+          <Border Style="{StaticResource Card}">
+            <StackPanel>
+              <TextBlock Text="Share" Style="{StaticResource CardTitle}" />
+              <TextBox Text="{Binding LinkUrl, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" FontSize="12" />
+              <TextBlock Text="{Binding LanNote}" Foreground="{StaticResource Amber}" FontSize="11" TextWrapping="Wrap" Margin="0,6,0,0" />
+              <!-- QR on a glowing white tile -->
+              <Border Background="White" CornerRadius="16" Padding="12" Margin="0,14,0,12" HorizontalAlignment="Center">
+                <Border.Effect><DropShadowEffect Color="#FF4D8D" BlurRadius="30" ShadowDepth="0" Opacity="0.45" /></Border.Effect>
+                <Image Source="{Binding QrImage}" Width="180" Height="180" RenderOptions.BitmapScalingMode="NearestNeighbor" />
+              </Border>
+              <Button Style="{StaticResource PrimaryButton}" Command="{Binding CopyInviteCommand}" HorizontalAlignment="Stretch" Margin="0,0,0,8">
+                <StackPanel Orientation="Horizontal">
+                  <TextBlock Text="&#xE8C8;" FontFamily="{StaticResource IconFont}" Margin="0,0,8,0" VerticalAlignment="Center" />
+                  <TextBlock Text="Copy invite" />
+                </StackPanel>
+              </Button>
+              <WrapPanel>
+                <Button Style="{StaticResource GhostButton}" Content="Copy link" Command="{Binding CopyLinkCommand}" />
+                <Button Style="{StaticResource GhostButton}" Content="Open page" Command="{Binding OpenGuestPageCommand}" />
+                <Button Style="{StaticResource GhostButton}" Content="Save QR…" Command="{Binding SaveQrCommand}" />
+                <Button Style="{StaticResource GhostButton}" Content="New link…" Command="{Binding RegenerateLinkCommand}" />
+              </WrapPanel>
+            </StackPanel>
+          </Border>
+
+          <Border Style="{StaticResource Card}">
+            <StackPanel>
+              <TextBlock Text="PIN (optional)" Style="{StaticResource CardTitle}" />
+              <TextBlock Text="{Binding PinStatus}" Style="{StaticResource Hint}" />
+              <DockPanel Margin="0,8,0,0">
+                <Button DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Content="Remove" Command="{Binding RemovePinCommand}" Margin="6,0,0,0" />
+                <Button DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Content="Set" Command="{Binding SetPinCommand}" Margin="6,0,0,0" />
+                <TextBox Text="{Binding PinText, UpdateSourceTrigger=PropertyChanged}" MaxLength="8" FontFamily="Consolas" FontSize="16" />
+              </DockPanel>
+            </StackPanel>
+          </Border>
+
+          <Border Style="{StaticResource Card}">
+            <StackPanel>
+              <TextBlock Text="Cover image" Style="{StaticResource CardTitle}" />
+              <Border CornerRadius="12" ClipToBounds="True" Visibility="{Binding CoverImage, Converter={StaticResource HasValue}}" Margin="0,0,0,8">
+                <Image Source="{Binding CoverImage}" MaxHeight="150" Stretch="UniformToFill" />
+              </Border>
+              <Button Style="{StaticResource GhostButton}" Content="Choose image…" Command="{Binding ChooseCoverCommand}" HorizontalAlignment="Left" />
+            </StackPanel>
+          </Border>
+
+          <Border Style="{StaticResource Card}">
+            <StackPanel>
+              <TextBlock Text="After the event" Style="{StaticResource CardTitle}" />
+              <TextBlock Text="{Binding RecordingsText}" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource Text2}" Margin="0,0,0,8" />
+              <WrapPanel>
+                <Button Style="{StaticResource GhostButton}" Content="Recordings folder" Command="{Binding OpenRecordingsCommand}" />
+                <Button Style="{StaticResource PrimaryButton}" Content="Report and exports…" Command="{Binding ReportCommand}" Padding="14,8" />
+              </WrapPanel>
+            </StackPanel>
+          </Border>
         </StackPanel>
       </ScrollViewer>
-    </DockPanel>
-
-    <!-- ===== Side panel: link, QR, invite, PIN, cover (FR-EVT-03…06) ===== -->
-    <ScrollViewer Grid.Column="4" VerticalScrollBarVisibility="Auto" Visibility="{Binding HasSelection, Converter={StaticResource BoolToVis}}">
-      <StackPanel>
-        <Button Content="● Go live with this event" Command="{Binding GoToStudioCommand}" Padding="12,10" FontWeight="SemiBold"
-                Background="{StaticResource GoGreen}" Foreground="White" Margin="0,0,0,10" />
-
-        <TextBlock Text="Private link" FontWeight="SemiBold" />
-        <TextBox Text="{Binding LinkUrl, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" Margin="0,4" />
-        <TextBlock Text="{Binding LanNote}" Foreground="#A15C00" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,4" />
-        <WrapPanel>
-          <Button Style="{StaticResource Small}" Content="Copy link" Command="{Binding CopyLinkCommand}" />
-          <Button Style="{StaticResource Small}" Content="Copy invite" Command="{Binding CopyInviteCommand}" FontWeight="SemiBold" />
-          <Button Style="{StaticResource Small}" Content="Open guest page" Command="{Binding OpenGuestPageCommand}" />
-          <Button Style="{StaticResource Small}" Content="New link…" Command="{Binding RegenerateLinkCommand}" />
-        </WrapPanel>
-
-        <Border Background="White" BorderBrush="#DDD" BorderThickness="1" Padding="8" Margin="0,6" HorizontalAlignment="Center">
-          <Image Source="{Binding QrImage}" Width="200" Height="200" RenderOptions.BitmapScalingMode="NearestNeighbor" />
-        </Border>
-        <Button Style="{StaticResource Small}" Content="Save QR code…" Command="{Binding SaveQrCommand}" HorizontalAlignment="Center" />
-
-        <TextBlock Text="PIN (optional)" FontWeight="SemiBold" Margin="0,12,0,0" />
-        <TextBlock Text="{Binding PinStatus}" Foreground="#555" FontSize="12" TextWrapping="Wrap" />
-        <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
-          <TextBox Text="{Binding PinText, UpdateSourceTrigger=PropertyChanged}" Width="90" MaxLength="8" Margin="0,0,6,0" />
-          <Button Style="{StaticResource Small}" Content="Set PIN" Command="{Binding SetPinCommand}" />
-          <Button Style="{StaticResource Small}" Content="Remove" Command="{Binding RemovePinCommand}" />
-        </StackPanel>
-
-        <TextBlock Text="Cover image" FontWeight="SemiBold" Margin="0,12,0,4" />
-        <Image Source="{Binding CoverImage}" MaxHeight="140" Stretch="Uniform" Visibility="{Binding CoverImage, Converter={StaticResource HasValue}}" />
-        <Button Style="{StaticResource Small}" Content="Choose image…" Command="{Binding ChooseCoverCommand}" HorizontalAlignment="Left" Margin="0,6,0,0" />
-
-        <TextBlock Text="Recording" FontWeight="SemiBold" Margin="0,12,0,4" />
-        <TextBlock Text="{Binding RecordingsText}" TextWrapping="Wrap" FontSize="12" />
-        <Button Style="{StaticResource Small}" Content="Open recordings folder" Command="{Binding OpenRecordingsCommand}" HorizontalAlignment="Left" Margin="0,6,0,0" />
-        <Button Style="{StaticResource Small}" Content="Report and exports…" Command="{Binding ReportCommand}" HorizontalAlignment="Left" FontWeight="SemiBold" />
-      </StackPanel>
-    </ScrollViewer>
-  </Grid>
+    </Grid>
+  </DockPanel>
 </UserControl>

@@ -20,9 +20,11 @@ public sealed class ConfirmDeleteWindow : Window
         SizeToContent = SizeToContent.Height;
         ResizeMode = ResizeMode.NoResize;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        Background = (System.Windows.Media.Brush)Application.Current.FindResource("Bg1");
+        Foreground = (System.Windows.Media.Brush)Application.Current.FindResource("Text");
 
-        var ok = new Button { Content = "Delete permanently", Padding = new Thickness(14, 6, 14, 6), IsEnabled = false, Margin = new Thickness(0, 0, 8, 0) };
-        var cancel = new Button { Content = "Cancel", Padding = new Thickness(14, 6, 14, 6), IsCancel = true };
+        var ok = new Button { Content = "Delete permanently", Style = (Style)Application.Current.FindResource("LiveButton"), IsEnabled = false, Margin = new Thickness(0, 0, 10, 0) };
+        var cancel = new Button { Content = "Cancel", IsCancel = true, Style = (Style)Application.Current.FindResource("GhostButton"), Margin = new Thickness(0) };
         _input.TextChanged += (_, _) => ok.IsEnabled = string.Equals(_input.Text.Trim(), title.Trim(), StringComparison.Ordinal);
         ok.Click += (_, _) => DialogResult = true;
 

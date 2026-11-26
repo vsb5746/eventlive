@@ -9,260 +9,321 @@
   <UserControl.Resources>
     <v:NullToVisibilityConverter x:Key="HasValue" />
     <v:NullToVisibilityConverter x:Key="NoValue" Invert="True" />
+    <Style x:Key="Chip" TargetType="Border">
+      <Setter Property="CornerRadius" Value="999" />
+      <Setter Property="Background" Value="#14FFFFFF" />
+      <Setter Property="BorderBrush" Value="{StaticResource Stroke}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="Padding" Value="12,5" />
+      <Setter Property="Margin" Value="0,0,8,0" />
+    </Style>
   </UserControl.Resources>
-  <DockPanel>
-    <!-- Error banner: plain language + "What to do" (§13 UX rules) -->
-    <Border DockPanel.Dock="Top" Background="#FDECEA" BorderBrush="{StaticResource LiveRed}" BorderThickness="0,0,0,2" Padding="16,10"
-            Visibility="{Binding ErrorMessage, Converter={StaticResource HasValue}}">
-      <StackPanel>
-        <TextBlock Text="{Binding ErrorMessage}" FontWeight="SemiBold" Foreground="#8A1C1C" TextWrapping="Wrap" />
-        <TextBlock Text="{Binding ErrorWhatToDo}" Foreground="#8A1C1C" TextWrapping="Wrap" />
+
+  <DockPanel Margin="26,22,26,14">
+    <!-- ===== Header ===== -->
+    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,14">
+      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+        <Border Style="{StaticResource Chip}">
+          <TextBlock Text="{Binding SystemText}" Foreground="{StaticResource Text2}" FontSize="12" />
+        </Border>
+        <Border Style="{StaticResource Chip}" Margin="0">
+          <TextBlock Text="{Binding EncoderStatus}" Foreground="{StaticResource Text2}" FontSize="12" MaxWidth="320" TextTrimming="CharacterEllipsis" />
+        </Border>
       </StackPanel>
-    </Border>
+      <StackPanel>
+        <TextBlock Text="Studio" Style="{StaticResource PageTitle}" />
+        <TextBlock Text="{Binding StatusMessage}" Style="{StaticResource PageSubtitle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+      </StackPanel>
+    </DockPanel>
 
-    <!-- Health warnings (FR-LIVE-05/09/10, NFR-05) -->
-    <ItemsControl DockPanel.Dock="Top" ItemsSource="{Binding HealthWarnings}">
-      <ItemsControl.ItemTemplate>
-        <DataTemplate>
-          <Border Background="#FFF4E5" BorderBrush="#E8A33D" BorderThickness="0,0,0,1" Padding="16,6">
-            <TextBlock TextWrapping="Wrap">
-              <Run Text="⚠ " /><Run Text="{Binding Message, Mode=OneWay}" FontWeight="SemiBold" /><Run Text="  " /><Run Text="{Binding WhatToDo, Mode=OneWay}" />
-            </TextBlock>
-          </Border>
-        </DataTemplate>
-      </ItemsControl.ItemTemplate>
-    </ItemsControl>
-
-    <!-- Self-healing in progress (FR-LIVE-07, FR-SRC-09) -->
-    <Border DockPanel.Dock="Top" Background="#FFF4E5" BorderBrush="#E8A33D" BorderThickness="0,0,0,2" Padding="16,10"
-            Visibility="{Binding HealingMessage, Converter={StaticResource HasValue}}">
-      <TextBlock Text="{Binding HealingMessage}" TextWrapping="Wrap" FontWeight="SemiBold" Foreground="#7A4A00" />
-    </Border>
-
-    <!-- Interrupted live event (crash / app restart): Resume or End (FR-OPS-04) -->
-    <Border DockPanel.Dock="Top" Background="#FFF4E5" BorderBrush="#E8A33D" BorderThickness="0,0,0,2" Padding="16,10"
-            Visibility="{Binding InterruptedEvent, Converter={StaticResource HasValue}}">
-      <DockPanel>
-        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-          <Button Content="▶ Resume stream" Command="{Binding ResumeCommand}" Padding="14,6" Margin="0,0,8,0" FontWeight="SemiBold" />
-          <Button Content="■ End event" Command="{Binding EndCommand}" Padding="14,6" />
+    <!-- ===== Banners ===== -->
+    <StackPanel DockPanel.Dock="Top">
+      <Border Style="{StaticResource ErrorBanner}" Visibility="{Binding ErrorMessage, Converter={StaticResource HasValue}}">
+        <StackPanel>
+          <TextBlock Text="{Binding ErrorMessage}" FontWeight="SemiBold" Foreground="#FFB3C1" TextWrapping="Wrap" />
+          <TextBlock Text="{Binding ErrorWhatToDo}" Foreground="#FFD6DE" TextWrapping="Wrap" />
         </StackPanel>
-        <TextBlock VerticalAlignment="Center" TextWrapping="Wrap">
-          <Run FontWeight="SemiBold" Text="{Binding InterruptedEvent.Title, Mode=OneWay}" />
-          <Run Text=" is still live but nothing is streaming. Guests see the page and will reconnect when you resume." />
-        </TextBlock>
-      </DockPanel>
-    </Border>
+      </Border>
+      <Border Style="{StaticResource WarnBanner}" Visibility="{Binding HealingMessage, Converter={StaticResource HasValue}}">
+        <StackPanel Orientation="Horizontal">
+          <TextBlock Text="&#xE72C;" FontFamily="{StaticResource IconFont}" Foreground="{StaticResource Amber}" FontSize="16" Margin="0,0,10,0" VerticalAlignment="Center" />
+          <TextBlock Text="{Binding HealingMessage}" TextWrapping="Wrap" FontWeight="SemiBold" Foreground="#FFE6A8" />
+        </StackPanel>
+      </Border>
+      <Border Style="{StaticResource WarnBanner}" Visibility="{Binding InterruptedEvent, Converter={StaticResource HasValue}}">
+        <DockPanel>
+          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+            <Button Style="{StaticResource GoButton}" Content="▶  Resume stream" Command="{Binding ResumeCommand}" Margin="8,0,8,0" />
+            <Button Style="{StaticResource GhostButton}" Content="■  End event" Command="{Binding EndCommand}" Margin="0" />
+          </StackPanel>
+          <TextBlock VerticalAlignment="Center" TextWrapping="Wrap" Foreground="#FFE6A8">
+            <Run FontWeight="SemiBold" Text="{Binding InterruptedEvent.Title, Mode=OneWay}" />
+            <Run Text=" is still live but nothing is streaming. Guests keep their page and reconnect when you resume." />
+          </TextBlock>
+        </DockPanel>
+      </Border>
+      <ItemsControl ItemsSource="{Binding HealthWarnings}">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate>
+            <Border Style="{StaticResource WarnBanner}">
+              <TextBlock TextWrapping="Wrap" Foreground="#FFE6A8">
+                <Run Text="⚠  " /><Run Text="{Binding Message, Mode=OneWay}" FontWeight="SemiBold" /><Run Text="   " /><Run Text="{Binding WhatToDo, Mode=OneWay}" />
+              </TextBlock>
+            </Border>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+    </StackPanel>
 
-    <Border DockPanel.Dock="Bottom" Background="{StaticResource Panel}" Padding="12,6">
-      <DockPanel>
-        <TextBlock DockPanel.Dock="Right" Text="{Binding EncoderStatus}" Foreground="#555" />
-        <TextBlock DockPanel.Dock="Right" Text="{Binding SystemText}" Foreground="#555" Margin="0,0,16,0" />
-        <TextBlock Text="{Binding StatusMessage}" TextTrimming="CharacterEllipsis" />
-      </DockPanel>
-    </Border>
-
-    <Grid Margin="16">
+    <Grid>
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="300" />
-        <ColumnDefinition Width="12" />
+        <ColumnDefinition Width="16" />
         <ColumnDefinition Width="*" />
-        <ColumnDefinition Width="12" />
-        <ColumnDefinition Width="300" />
+        <ColumnDefinition Width="16" />
+        <ColumnDefinition Width="310" />
       </Grid.ColumnDefinitions>
 
-      <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto">
-        <StackPanel>
-          <TextBlock Style="{StaticResource SectionHeader}" Text="Event" Margin="0,0,0,4" />
-          <ComboBox ItemsSource="{Binding StudioEvents}" SelectedItem="{Binding SelectedEvent}" DisplayMemberPath="Title" IsEnabled="{Binding CanEditSettings}" />
-          <TextBlock Text="Create events on the Events tab." Foreground="#666" FontSize="12"
-                     Visibility="{Binding SelectedEvent, Converter={StaticResource NoValue}}" />
+      <!-- ===== Left: event + source ===== -->
+      <Border Style="{StaticResource Card}" Margin="0" Padding="16,14">
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+          <StackPanel Margin="0,0,6,0">
+            <TextBlock Style="{StaticResource CardTitle}" Text="Event" />
+            <ComboBox ItemsSource="{Binding StudioEvents}" SelectedItem="{Binding SelectedEvent}" DisplayMemberPath="Title"
+                      IsEnabled="{Binding CanEditSettings}" HorizontalAlignment="Stretch" />
+            <TextBlock Text="Create events on the Events page." Style="{StaticResource Hint}" Margin="0,4,0,0"
+                       Visibility="{Binding SelectedEvent, Converter={StaticResource NoValue}}" />
 
-          <StackPanel IsEnabled="{Binding CanEditSettings}">
-            <TextBlock Style="{StaticResource SectionHeader}" Text="Video source" />
-            <ComboBox ItemsSource="{Binding SourceKinds}" SelectedItem="{Binding SelectedSourceKind}" />
+            <StackPanel IsEnabled="{Binding CanEditSettings}">
+              <TextBlock Style="{StaticResource SectionHeader}" Text="VIDEO SOURCE" />
+              <ComboBox ItemsSource="{Binding SourceKinds}" SelectedItem="{Binding SelectedSourceKind}" HorizontalAlignment="Stretch" />
 
-            <StackPanel Visibility="{Binding IsDirectShow, Converter={StaticResource BoolToVis}}">
-              <TextBlock Style="{StaticResource SectionHeader}" Text="Camera" />
-              <DockPanel>
-                <Button DockPanel.Dock="Right" Content="Refresh" Command="{Binding RefreshDevicesCommand}" Padding="10,2" Margin="6,0,0,0" />
-                <ComboBox ItemsSource="{Binding VideoDevices}" SelectedItem="{Binding SelectedVideo}" />
-              </DockPanel>
-              <TextBlock Text="{Binding CapabilitiesText}" Foreground="#666" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0" />
-              <TextBlock Style="{StaticResource SectionHeader}" Text="Microphone / sound" />
-              <ComboBox ItemsSource="{Binding AudioDevices}" SelectedItem="{Binding SelectedAudio}" />
-            </StackPanel>
-
-            <StackPanel Visibility="{Binding IsNetwork, Converter={StaticResource BoolToVis}}">
-              <TextBlock Style="{StaticResource SectionHeader}" Text="Camera address" />
-              <TextBox Text="{Binding NetworkUrl, UpdateSourceTrigger=PropertyChanged}" />
-              <TextBlock Text="e.g. rtsp://user:pass@192.168.1.50:554/stream1" Foreground="#666" FontSize="12" />
-            </StackPanel>
-
-            <TextBlock Style="{StaticResource SectionHeader}" Text="Capture size and frame rate" />
-            <StackPanel Orientation="Horizontal">
-              <ComboBox ItemsSource="{Binding Resolutions}" SelectedItem="{Binding SelectedResolution}" Width="190" />
-              <ComboBox ItemsSource="{Binding FpsOptions}" SelectedItem="{Binding SelectedFps}" Width="64" Margin="8,0,0,0" />
-              <TextBlock Text="fps" VerticalAlignment="Center" Margin="6,0,0,0" />
-            </StackPanel>
-            <TextBlock Text="25 fps avoids light flicker on 50 Hz power (Australia)." Foreground="#666" FontSize="12" TextWrapping="Wrap" />
-
-            <TextBlock Style="{StaticResource SectionHeader}" Text="Stream quality" />
-            <ComboBox ItemsSource="{Binding Presets}" SelectedItem="{Binding SelectedPreset}" DisplayMemberPath="Label" />
-
-            <TextBlock Style="{StaticResource SectionHeader}" Text="Sound/picture sync" />
-            <DockPanel>
-              <TextBlock DockPanel.Dock="Right" Text="{Binding AudioDelayMs, StringFormat={}{0} ms}" Width="60" TextAlignment="Right" />
-              <Slider Minimum="-500" Maximum="500" TickFrequency="20" IsSnapToTickEnabled="True" Value="{Binding AudioDelayMs}" />
-            </DockPanel>
-            <TextBlock Text="Move right if sound comes before the lips move." Foreground="#666" FontSize="12" TextWrapping="Wrap" />
-
-            <Expander Header="More picture options" Margin="0,12,0,0">
-              <StackPanel Margin="0,6,0,0">
-                <TextBlock Text="Deinterlace (for 1080i camcorders)" />
-                <ComboBox ItemsSource="{Binding DeinterlaceModes}" SelectedItem="{Binding Deinterlace}" />
-                <TextBlock Text="Rotate (degrees)" Margin="0,8,0,0" />
-                <ComboBox ItemsSource="{Binding Rotations}" SelectedItem="{Binding Rotation}" />
-                <CheckBox Content="Mirror image" IsChecked="{Binding Mirror}" Margin="0,8,0,0" />
+              <StackPanel Visibility="{Binding IsDirectShow, Converter={StaticResource BoolToVis}}">
+                <TextBlock Style="{StaticResource SectionHeader}" Text="CAMERA" />
+                <DockPanel>
+                  <Button DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Command="{Binding RefreshDevicesCommand}" Margin="6,0,0,0" ToolTip="Refresh">
+                    <TextBlock Text="&#xE72C;" FontFamily="{StaticResource IconFont}" />
+                  </Button>
+                  <ComboBox ItemsSource="{Binding VideoDevices}" SelectedItem="{Binding SelectedVideo}" HorizontalAlignment="Stretch" />
+                </DockPanel>
+                <TextBlock Text="{Binding CapabilitiesText}" Style="{StaticResource Hint}" Margin="0,4,0,0" />
+                <TextBlock Style="{StaticResource SectionHeader}" Text="MICROPHONE" />
+                <ComboBox ItemsSource="{Binding AudioDevices}" SelectedItem="{Binding SelectedAudio}" HorizontalAlignment="Stretch" />
               </StackPanel>
-            </Expander>
-          </StackPanel>
-        </StackPanel>
-      </ScrollViewer>
 
+              <StackPanel Visibility="{Binding IsNetwork, Converter={StaticResource BoolToVis}}">
+                <TextBlock Style="{StaticResource SectionHeader}" Text="CAMERA ADDRESS" />
+                <TextBox Text="{Binding NetworkUrl, UpdateSourceTrigger=PropertyChanged}" />
+                <TextBlock Text="e.g. rtsp://user:pass@192.168.1.50:554/stream1" Style="{StaticResource Hint}" />
+              </StackPanel>
+
+              <TextBlock Style="{StaticResource SectionHeader}" Text="SIZE AND FRAME RATE" />
+              <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="8" /><ColumnDefinition Width="80" /></Grid.ColumnDefinitions>
+                <ComboBox ItemsSource="{Binding Resolutions}" SelectedItem="{Binding SelectedResolution}" HorizontalAlignment="Stretch" />
+                <ComboBox Grid.Column="2" ItemsSource="{Binding FpsOptions}" SelectedItem="{Binding SelectedFps}" HorizontalAlignment="Stretch" />
+              </Grid>
+              <TextBlock Text="25 fps avoids light flicker on 50 Hz power (Australia)." Style="{StaticResource Hint}" Margin="0,4,0,0" />
+
+              <TextBlock Style="{StaticResource SectionHeader}" Text="STREAM QUALITY" />
+              <ComboBox ItemsSource="{Binding Presets}" SelectedItem="{Binding SelectedPreset}" DisplayMemberPath="Label" HorizontalAlignment="Stretch" />
+
+              <TextBlock Style="{StaticResource SectionHeader}" Text="SOUND / PICTURE SYNC" />
+              <DockPanel>
+                <TextBlock DockPanel.Dock="Right" Text="{Binding AudioDelayMs, StringFormat={}{0} ms}" Width="56" TextAlignment="Right" Foreground="{StaticResource Text2}" VerticalAlignment="Center" />
+                <Slider Minimum="-500" Maximum="500" TickFrequency="20" IsSnapToTickEnabled="True" Value="{Binding AudioDelayMs}" />
+              </DockPanel>
+              <TextBlock Text="Move right if sound comes before the lips move." Style="{StaticResource Hint}" />
+
+              <Expander Header="More picture options" Margin="0,14,0,0">
+                <StackPanel Margin="0,8,0,0">
+                  <TextBlock Text="Deinterlace (1080i camcorders)" Foreground="{StaticResource Text2}" />
+                  <ComboBox ItemsSource="{Binding DeinterlaceModes}" SelectedItem="{Binding Deinterlace}" HorizontalAlignment="Stretch" Margin="0,4,0,0" />
+                  <TextBlock Text="Rotate (degrees)" Margin="0,10,0,0" Foreground="{StaticResource Text2}" />
+                  <ComboBox ItemsSource="{Binding Rotations}" SelectedItem="{Binding Rotation}" HorizontalAlignment="Stretch" Margin="0,4,0,0" />
+                  <CheckBox Content="Mirror image" IsChecked="{Binding Mirror}" Margin="0,10,0,0" />
+                </StackPanel>
+              </Expander>
+            </StackPanel>
+          </StackPanel>
+        </ScrollViewer>
+      </Border>
+
+      <!-- ===== Centre: stage ===== -->
       <Grid Grid.Column="2">
         <Grid.RowDefinitions>
           <RowDefinition Height="*" />
           <RowDefinition Height="Auto" />
           <RowDefinition Height="Auto" />
           <RowDefinition Height="Auto" />
-          <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <Grid Grid.Row="0">
+        <Grid>
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width="*" />
             <ColumnDefinition Width="Auto" />
           </Grid.ColumnDefinitions>
-          <Border Background="Black">
-            <Grid>
+          <!-- Preview frame: gradient border; glows coral while live -->
+          <Border x:Name="Stage" CornerRadius="18" BorderThickness="2" Padding="2" Background="#05060F">
+            <Border.Style>
+              <Style TargetType="Border">
+                <Setter Property="BorderBrush" Value="{StaticResource Stroke}" />
+                <Setter Property="Effect">
+                  <Setter.Value><DropShadowEffect Color="#8B5CF6" BlurRadius="30" ShadowDepth="0" Opacity="0.25" /></Setter.Value>
+                </Setter>
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding IsLive}" Value="True">
+                    <Setter Property="BorderBrush" Value="{StaticResource LiveGradient}" />
+                    <Setter Property="Effect">
+                      <Setter.Value><DropShadowEffect Color="#FF3B5C" BlurRadius="40" ShadowDepth="0" Opacity="0.55" /></Setter.Value>
+                    </Setter>
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </Border.Style>
+            <Grid ClipToBounds="True">
               <Image Source="{Binding PreviewImage}" Stretch="Uniform" RenderOptions.BitmapScalingMode="LowQuality" />
-              <TextBlock Text="Preview appears here when you go live" Foreground="#888" HorizontalAlignment="Center" VerticalAlignment="Center"
-                         Visibility="{Binding PreviewImage, Converter={StaticResource NoValue}}" />
-              <Border Background="{StaticResource LiveRed}" CornerRadius="4" Padding="10,4" Margin="12" HorizontalAlignment="Left" VerticalAlignment="Top"
+              <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="{Binding PreviewImage, Converter={StaticResource NoValue}}">
+                <TextBlock Text="&#xE714;" FontFamily="{StaticResource IconFont}" FontSize="46" Foreground="{StaticResource BrandGradient}" HorizontalAlignment="Center" />
+                <TextBlock Text="Your camera appears here when you go live" Foreground="{StaticResource Text3}" Margin="0,10,0,0" />
+              </StackPanel>
+              <Border Style="{StaticResource Pill}" Background="{StaticResource LiveGradient}" Margin="14" HorizontalAlignment="Left" VerticalAlignment="Top"
                       Visibility="{Binding IsLive, Converter={StaticResource BoolToVis}}">
+                <Border.Effect><DropShadowEffect Color="#FF3B5C" BlurRadius="16" ShadowDepth="0" Opacity="0.8" /></Border.Effect>
                 <StackPanel Orientation="Horizontal">
-                  <TextBlock Text="● LIVE  " Foreground="White" FontWeight="Bold" />
-                  <TextBlock Text="{Binding LiveTimer}" Foreground="White" FontWeight="Bold" />
+                  <Ellipse Style="{StaticResource PulseDot}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                  <TextBlock Text="LIVE  " Foreground="White" FontWeight="Bold" />
+                  <TextBlock Text="{Binding LiveTimer}" Foreground="White" FontFamily="Consolas" FontWeight="SemiBold" />
                 </StackPanel>
+              </Border>
+              <Border Style="{StaticResource Pill}" Background="{StaticResource WarnGradient}" Margin="14" HorizontalAlignment="Right" VerticalAlignment="Top"
+                      Visibility="{Binding IsPaused, Converter={StaticResource BoolToVis}}">
+                <TextBlock Text="Guests see: We'll be right back" Foreground="White" FontWeight="SemiBold" />
               </Border>
             </Grid>
           </Border>
-          <!-- FR-SRC-08 audio meters (dBFS) -->
-          <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="8,0,0,0">
-            <StackPanel Margin="0,0,4,0">
-              <ProgressBar Orientation="Vertical" Width="16" Height="260" Minimum="-60" Maximum="0" Value="{Binding LeftDb, Mode=OneWay}" Foreground="{StaticResource GoGreen}" />
-              <TextBlock Text="L" HorizontalAlignment="Center" />
-            </StackPanel>
-            <StackPanel>
-              <ProgressBar Orientation="Vertical" Width="16" Height="260" Minimum="-60" Maximum="0" Value="{Binding RightDb, Mode=OneWay}" Foreground="{StaticResource GoGreen}" />
-              <TextBlock Text="R" HorizontalAlignment="Center" />
-            </StackPanel>
+          <!-- FR-SRC-08 meters -->
+          <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="10,6,0,6">
+            <DockPanel Margin="0,0,6,0">
+              <TextBlock DockPanel.Dock="Bottom" Text="L" HorizontalAlignment="Center" Foreground="{StaticResource Text3}" FontSize="11" Margin="0,4,0,0" />
+              <ProgressBar Style="{StaticResource Meter}" Value="{Binding LeftDb, Mode=OneWay}" />
+            </DockPanel>
+            <DockPanel>
+              <TextBlock DockPanel.Dock="Bottom" Text="R" HorizontalAlignment="Center" Foreground="{StaticResource Text3}" FontSize="11" Margin="0,4,0,0" />
+              <ProgressBar Style="{StaticResource Meter}" Value="{Binding RightDb, Mode=OneWay}" />
+            </DockPanel>
           </StackPanel>
         </Grid>
 
-        <TextBlock Grid.Row="1" Text="{Binding StatsText}" Margin="0,8,0,0" Foreground="#333" />
+        <Border Grid.Row="1" Style="{StaticResource Chip}" HorizontalAlignment="Left" Margin="0,12,0,0"
+                Visibility="{Binding StatsText, Converter={StaticResource HasValue}}">
+          <TextBlock Text="{Binding StatsText}" Foreground="{StaticResource Text2}" FontSize="12" />
+        </Border>
 
-        <!-- WrapPanel: on small laptop screens the three buttons wrap instead of being cut off. -->
-        <WrapPanel Grid.Row="2" Margin="0,12,0,0">
-          <Button Style="{StaticResource BigButton}" Background="{StaticResource GoGreen}" Content="● Go Live" Command="{Binding GoLiveCommand}"
-                  MinWidth="120" Padding="16,10" Margin="0,0,8,8" />
-          <Button Style="{StaticResource BigButton}" Background="#E8A33D" Content="{Binding PauseLabel}" Command="{Binding TogglePauseCommand}"
-                  MinWidth="120" Padding="16,10" Margin="0,0,8,8" FontSize="16" />
-          <Button Style="{StaticResource BigButton}" Background="{StaticResource LiveRed}" Content="■ End Event" Command="{Binding EndCommand}"
-                  MinWidth="120" Padding="16,10" Margin="0,0,8,8" />
+        <WrapPanel Grid.Row="2" Margin="0,14,0,0">
+          <Button Style="{StaticResource BigButton}" Content="●  Go Live" Command="{Binding GoLiveCommand}" Background="{StaticResource GoGradient}" Tag="#10B981" />
+          <Button Style="{StaticResource BigButton}" Content="{Binding PauseLabel}" Command="{Binding TogglePauseCommand}" Background="{StaticResource WarnGradient}" Tag="#F59E0B" />
+          <Button Style="{StaticResource BigButton}" Content="■  End Event" Command="{Binding EndCommand}" Background="{StaticResource LiveGradient}" Tag="#FF3B5C" />
         </WrapPanel>
 
-        <Border Grid.Row="3" Background="{StaticResource Panel}" Padding="12" Margin="0,12,0,0" CornerRadius="4">
+        <Border Grid.Row="3" Style="{StaticResource Card}" Margin="0,4,0,0" Padding="16,12">
           <StackPanel>
-            <TextBlock Text="Guest link for this event:" FontWeight="SemiBold" />
-            <DockPanel Margin="0,4,0,0">
-              <Button DockPanel.Dock="Right" Content="Open" Command="{Binding OpenGuestUrlCommand}" Padding="10,2" Margin="6,0,0,0" />
-              <Button DockPanel.Dock="Right" Content="Copy" Command="{Binding CopyGuestUrlCommand}" Padding="10,2" Margin="6,0,0,0" />
-              <TextBox Text="{Binding GuestUrl, Mode=OneWay}" IsReadOnly="True" FontSize="14" />
+            <TextBlock Text="GUEST LINK FOR THIS EVENT" Style="{StaticResource SectionHeader}" Margin="0,0,0,6" />
+            <DockPanel>
+              <Button DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Content="Open" Command="{Binding OpenGuestUrlCommand}" Margin="6,0,0,0" />
+              <Button DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Content="Copy" Command="{Binding CopyGuestUrlCommand}" Margin="6,0,0,0" />
+              <TextBox Text="{Binding GuestUrl, Mode=OneWay}" IsReadOnly="True" />
+            </DockPanel>
+            <DockPanel Margin="0,8,0,0">
+              <Button DockPanel.Dock="Right" Style="{StaticResource SmallGhost}" Content="Open data folder" Command="{Binding OpenDataFolderCommand}" Margin="0" />
+              <TextBlock Text="{Binding DataFolder}" Style="{StaticResource Hint}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
             </DockPanel>
           </StackPanel>
         </Border>
-
-        <DockPanel Grid.Row="4" Margin="0,8,0,0">
-          <Button DockPanel.Dock="Right" Content="Open data folder" Command="{Binding OpenDataFolderCommand}" Padding="10,2" />
-          <TextBlock Text="{Binding DataFolder, StringFormat=Data folder: {0}}" Foreground="#666" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-        </DockPanel>
       </Grid>
 
-      <!-- ===== Chat & moderation (FR-MOD-01…05) ===== -->
-      <DockPanel Grid.Column="4" DataContext="{Binding Moderation}">
-        <TextBlock DockPanel.Dock="Top" Text="{Binding ViewerText}" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,6" />
-        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,6">
-          <CheckBox Content="Chat on" IsChecked="{Binding ChatEnabled}" VerticalAlignment="Center" Margin="0,0,10,0" />
-          <TextBlock Text="Slow mode " VerticalAlignment="Center" />
-          <ComboBox ItemsSource="{Binding SlowModes}" SelectedValuePath="Key" DisplayMemberPath="Value" SelectedValue="{Binding SlowModeSec}" Width="100" />
-        </StackPanel>
-        <StackPanel DockPanel.Dock="Bottom">
-          <TextBlock Text="{Binding Error}" Foreground="#8A1C1C" TextWrapping="Wrap" Visibility="{Binding Error, Converter={StaticResource HasValue}}" />
-          <DockPanel Margin="0,6,0,0">
-            <Button DockPanel.Dock="Right" Content="Post as host" Command="{Binding PostHostCommand}" Padding="8,4" Margin="6,0,0,0" />
-            <TextBox Text="{Binding HostText, UpdateSourceTrigger=PropertyChanged}" MaxLength="300" ToolTip="Message highlighted as the host" />
+      <!-- ===== Right: chat & moderation ===== -->
+      <Border Grid.Column="4" Style="{StaticResource Card}" Margin="0" Padding="14" DataContext="{Binding Moderation}">
+        <DockPanel>
+          <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+            <Border DockPanel.Dock="Right" Style="{StaticResource Pill}" Background="#228B5CF6" Padding="10,3">
+              <TextBlock Text="{Binding ViewerText}" Foreground="#CDBDFC" FontSize="12" FontWeight="SemiBold" />
+            </Border>
+            <TextBlock Text="Live chat" Style="{StaticResource CardTitle}" Margin="0" VerticalAlignment="Center" />
           </DockPanel>
-          <Button Content="Export chat (TXT + CSV)" Command="{Binding ExportCommand}" Padding="8,4" Margin="0,6,0,0" HorizontalAlignment="Left" />
-        </StackPanel>
-        <ListBox ItemsSource="{Binding Messages}" HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                 v:ListBoxBehaviors.AutoScroll="True">
-          <ListBox.ItemTemplate>
-            <DataTemplate>
-              <Border Padding="4" CornerRadius="4">
-                <Border.Style>
-                  <Style TargetType="Border">
-                    <Style.Triggers>
-                      <DataTrigger Binding="{Binding IsHost}" Value="True"><Setter Property="Background" Value="#FCE8EF" /></DataTrigger>
-                      <DataTrigger Binding="{Binding IsPinned}" Value="True"><Setter Property="Background" Value="#FFF4E5" /></DataTrigger>
-                    </Style.Triggers>
-                  </Style>
-                </Border.Style>
-                <StackPanel>
-                  <TextBlock TextWrapping="Wrap">
-                    <Run Text="{Binding Time, Mode=OneWay}" Foreground="#888" FontSize="11" />
-                    <Run Text="{Binding Author, Mode=OneWay}" FontWeight="SemiBold" />
-                    <Run Text="{Binding Text, Mode=OneWay}" />
-                  </TextBlock>
-                  <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
-                    <Button Content="Delete" FontSize="11" Padding="6,1" Margin="0,0,4,0"
-                            Command="{Binding DataContext.DeleteCommand, RelativeSource={RelativeSource AncestorType=ListBox}}" CommandParameter="{Binding}" />
-                    <Button FontSize="11" Padding="6,1" Margin="0,0,4,0"
-                            Command="{Binding DataContext.PinCommand, RelativeSource={RelativeSource AncestorType=ListBox}}" CommandParameter="{Binding}">
-                      <Button.Style>
-                        <Style TargetType="Button">
-                          <Setter Property="Content" Value="Pin" />
-                          <Style.Triggers><DataTrigger Binding="{Binding IsPinned}" Value="True"><Setter Property="Content" Value="Unpin" /></DataTrigger></Style.Triggers>
-                        </Style>
-                      </Button.Style>
-                    </Button>
-                    <Button FontSize="11" Padding="6,1" Visibility="{Binding CanMute, Converter={StaticResource BoolToVis}}"
-                            Command="{Binding DataContext.MuteCommand, RelativeSource={RelativeSource AncestorType=ListBox}}" CommandParameter="{Binding}">
-                      <Button.Style>
-                        <Style TargetType="Button">
-                          <Setter Property="Content" Value="Mute" />
-                          <Style.Triggers><DataTrigger Binding="{Binding IsMuted}" Value="True"><Setter Property="Content" Value="Unmute" /></DataTrigger></Style.Triggers>
-                        </Style>
-                      </Button.Style>
-                    </Button>
+          <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+            <CheckBox Content="Chat on" IsChecked="{Binding ChatEnabled}" VerticalAlignment="Center" Margin="0,0,12,0" />
+            <ComboBox ItemsSource="{Binding SlowModes}" SelectedValuePath="Key" DisplayMemberPath="Value" SelectedValue="{Binding SlowModeSec}"
+                      Width="120" ToolTip="Slow mode" />
+          </WrapPanel>
+          <StackPanel DockPanel.Dock="Bottom">
+            <TextBlock Text="{Binding Error}" Foreground="#FFB3C1" TextWrapping="Wrap" Visibility="{Binding Error, Converter={StaticResource HasValue}}" />
+            <DockPanel Margin="0,8,0,0">
+              <Button DockPanel.Dock="Right" Style="{StaticResource PrimaryButton}" Command="{Binding PostHostCommand}" Margin="6,0,0,0" Padding="12,8" ToolTip="Post as host">
+                <TextBlock Text="&#xE724;" FontFamily="{StaticResource IconFont}" />
+              </Button>
+              <TextBox Text="{Binding HostText, UpdateSourceTrigger=PropertyChanged}" MaxLength="300" ToolTip="Message highlighted as the host" />
+            </DockPanel>
+            <Button Style="{StaticResource GhostButton}" Content="Export chat (TXT + CSV)" Command="{Binding ExportCommand}" Margin="0,8,0,0" HorizontalAlignment="Left" />
+          </StackPanel>
+          <ListBox ItemsSource="{Binding Messages}" HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                   v:ListBoxBehaviors.AutoScroll="True" Background="Transparent" BorderThickness="0">
+            <ListBox.ItemContainerStyle>
+              <Style TargetType="ListBoxItem">
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="Margin" Value="0,0,0,6" />
+                <Setter Property="Template">
+                  <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem"><ContentPresenter /></ControlTemplate>
+                  </Setter.Value>
+                </Setter>
+              </Style>
+            </ListBox.ItemContainerStyle>
+            <ListBox.ItemTemplate>
+              <DataTemplate>
+                <Border Padding="10,8" CornerRadius="12" Background="#0FFFFFFF">
+                  <Border.Style>
+                    <Style TargetType="Border">
+                      <Style.Triggers>
+                        <DataTrigger Binding="{Binding IsHost}" Value="True"><Setter Property="BorderBrush" Value="#88FF4D8D" /><Setter Property="BorderThickness" Value="1" /></DataTrigger>
+                        <DataTrigger Binding="{Binding IsPinned}" Value="True"><Setter Property="BorderBrush" Value="#88FBBF24" /><Setter Property="BorderThickness" Value="1" /></DataTrigger>
+                      </Style.Triggers>
+                    </Style>
+                  </Border.Style>
+                  <StackPanel>
+                    <TextBlock TextWrapping="Wrap">
+                      <Run Text="{Binding Author, Mode=OneWay}" FontWeight="SemiBold" Foreground="#CDBDFC" />
+                      <Run Text="  " /><Run Text="{Binding Time, Mode=OneWay}" Foreground="{StaticResource Text3}" FontSize="11" />
+                    </TextBlock>
+                    <TextBlock Text="{Binding Text}" TextWrapping="Wrap" Foreground="{StaticResource Text}" Margin="0,2,0,6" />
+                    <StackPanel Orientation="Horizontal">
+                      <Button Style="{StaticResource SmallGhost}" Content="Delete"
+                              Command="{Binding DataContext.DeleteCommand, RelativeSource={RelativeSource AncestorType=ListBox}}" CommandParameter="{Binding}" />
+                      <Button Command="{Binding DataContext.PinCommand, RelativeSource={RelativeSource AncestorType=ListBox}}" CommandParameter="{Binding}">
+                        <Button.Style>
+                          <Style TargetType="Button" BasedOn="{StaticResource SmallGhost}">
+                            <Setter Property="Content" Value="Pin" />
+                            <Style.Triggers><DataTrigger Binding="{Binding IsPinned}" Value="True"><Setter Property="Content" Value="Unpin" /></DataTrigger></Style.Triggers>
+                          </Style>
+                        </Button.Style>
+                      </Button>
+                      <Button Visibility="{Binding CanMute, Converter={StaticResource BoolToVis}}"
+                              Command="{Binding DataContext.MuteCommand, RelativeSource={RelativeSource AncestorType=ListBox}}" CommandParameter="{Binding}">
+                        <Button.Style>
+                          <Style TargetType="Button" BasedOn="{StaticResource SmallGhost}">
+                            <Setter Property="Content" Value="Mute" />
+                            <Style.Triggers><DataTrigger Binding="{Binding IsMuted}" Value="True"><Setter Property="Content" Value="Unmute" /></DataTrigger></Style.Triggers>
+                          </Style>
+                        </Button.Style>
+                      </Button>
+                    </StackPanel>
                   </StackPanel>
-                </StackPanel>
-              </Border>
-            </DataTemplate>
-          </ListBox.ItemTemplate>
-        </ListBox>
-      </DockPanel>
+                </Border>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </DockPanel>
+      </Border>
     </Grid>
   </DockPanel>
 </UserControl>

@@ -7,6 +7,8 @@
     <RootNamespace>EventStudio.App</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- WPF0001: Fluent ThemeMode is marked experimental in .NET 9/10 but is the supported path to the Win11 look. -->
+    <NoWarn>$(NoWarn);WPF0001</NoWarn>
     <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
   </PropertyGroup>
   <ItemGroup>

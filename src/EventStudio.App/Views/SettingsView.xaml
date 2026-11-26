@@ -8,38 +8,35 @@
              mc:Ignorable="d" d:DataContext="{d:DesignInstance Type=vm:SettingsViewModel}">
   <UserControl.Resources>
     <v:NullToVisibilityConverter x:Key="HasValue" />
-    <Style x:Key="H" TargetType="TextBlock">
-      <Setter Property="FontSize" Value="17" />
-      <Setter Property="FontWeight" Value="SemiBold" />
-      <Setter Property="Margin" Value="0,18,0,6" />
-    </Style>
-    <Style x:Key="Note" TargetType="TextBlock">
-      <Setter Property="Foreground" Value="#555" />
-      <Setter Property="FontSize" Value="12" />
-      <Setter Property="TextWrapping" Value="Wrap" />
-    </Style>
-    <Style x:Key="Btn" TargetType="Button">
-      <Setter Property="Padding" Value="12,6" />
-      <Setter Property="Margin" Value="0,0,8,0" />
-    </Style>
   </UserControl.Resources>
-  <DockPanel>
-    <Border DockPanel.Dock="Top" Background="#FDECEA" Padding="12,8" Visibility="{Binding ErrorMessage, Converter={StaticResource HasValue}}">
-      <TextBlock Text="{Binding ErrorMessage}" Foreground="#8A1C1C" FontWeight="SemiBold" TextWrapping="Wrap" />
-    </Border>
-    <Border DockPanel.Dock="Top" Background="#E8F5F3" Padding="12,8" Visibility="{Binding Message, Converter={StaticResource HasValue}}">
-      <TextBlock Text="{Binding Message}" TextWrapping="Wrap" />
-    </Border>
-    <Border DockPanel.Dock="Bottom" Background="{StaticResource Panel}" Padding="12,8">
-      <StackPanel Orientation="Horizontal">
-        <Button Content="Save settings" Command="{Binding SaveCommand}" Padding="22,8" FontWeight="SemiBold" />
-        <TextBlock Text="  Working…" VerticalAlignment="Center" Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}" />
+  <DockPanel Margin="26,22,26,14">
+    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,14">
+      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+        <Button Style="{StaticResource GhostButton}" Content="Run setup again…" Margin="0,0,10,0"
+                Command="{Binding DataContext.RunSetupAgainCommand, RelativeSource={RelativeSource AncestorType=Window}}" />
+        <Button Style="{StaticResource PrimaryButton}" Content="Save settings" Command="{Binding SaveCommand}" Margin="0" Padding="22,10" />
       </StackPanel>
-    </Border>
+      <StackPanel>
+        <TextBlock Text="Settings" Style="{StaticResource PageTitle}" />
+        <TextBlock Text="Your business, internet access, backups and support." Style="{StaticResource PageSubtitle}" />
+      </StackPanel>
+    </DockPanel>
+    <StackPanel DockPanel.Dock="Top">
+      <Border Style="{StaticResource ErrorBanner}" Visibility="{Binding ErrorMessage, Converter={StaticResource HasValue}}">
+        <TextBlock Text="{Binding ErrorMessage}" Foreground="#FFB3C1" FontWeight="SemiBold" TextWrapping="Wrap" />
+      </Border>
+      <Border Style="{StaticResource InfoBanner}" Visibility="{Binding Message, Converter={StaticResource HasValue}}">
+        <TextBlock Text="{Binding Message}" TextWrapping="Wrap" Foreground="#C9F7E4" />
+      </Border>
+      <Border Style="{StaticResource InfoBanner}" Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}">
+        <StackPanel Orientation="Horizontal">
+          <Ellipse Style="{StaticResource PulseDot}" Fill="{StaticResource Teal}" Margin="0,0,10,0" VerticalAlignment="Center" />
+          <TextBlock Text="Working…" Foreground="#C9F7E4" />
+        </StackPanel>
+      </Border>
+    </StackPanel>
     <ScrollViewer VerticalScrollBarVisibility="Auto">
-      <StackPanel Margin="20,4,20,20" MaxWidth="900" HorizontalAlignment="Left">
-        <v:SettingsSections />
-      </StackPanel>
+      <v:SettingsSections MaxWidth="980" HorizontalAlignment="Left" Margin="0,0,12,0" />
     </ScrollViewer>
   </DockPanel>
 </UserControl>

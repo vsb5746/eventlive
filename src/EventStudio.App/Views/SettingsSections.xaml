@@ -9,32 +9,21 @@
              mc:Ignorable="d" d:DataContext="{d:DesignInstance Type=vm:SettingsViewModel}">
   <UserControl.Resources>
     <v:NullToVisibilityConverter x:Key="HasValue" />
-    <Style x:Key="H" TargetType="TextBlock">
-      <Setter Property="FontSize" Value="17" />
-      <Setter Property="FontWeight" Value="SemiBold" />
-      <Setter Property="Margin" Value="0,18,0,6" />
-    </Style>
-    <Style x:Key="Note" TargetType="TextBlock">
-      <Setter Property="Foreground" Value="#555" />
-      <Setter Property="FontSize" Value="12" />
-      <Setter Property="TextWrapping" Value="Wrap" />
-    </Style>
-    <Style x:Key="Btn" TargetType="Button">
-      <Setter Property="Padding" Value="12,6" />
-      <Setter Property="Margin" Value="0,0,8,6" />
-    </Style>
+    <Style x:Key="H" TargetType="TextBlock" BasedOn="{StaticResource CardTitle}" />
+    <Style x:Key="Note" TargetType="TextBlock" BasedOn="{StaticResource Hint}" />
+    <Style x:Key="Btn" TargetType="Button" BasedOn="{StaticResource GhostButton}" />
   </UserControl.Resources>
   <StackPanel>
-    <StackPanel x:Name="BusinessSection">
+    <Border Style="{StaticResource Card}" x:Name="BusinessSection"><StackPanel>
       <TextBlock Style="{StaticResource H}" Text="Your business" />
       <TextBlock Text="Business name (shown as &quot;Streamed by …&quot; on guest pages and in invites)" />
       <TextBox Text="{Binding BusinessName, UpdateSourceTrigger=PropertyChanged}" Width="360" HorizontalAlignment="Left" Margin="0,4,0,0" />
-    </StackPanel>
+    </StackPanel></Border>
 
-    <StackPanel x:Name="BrandingSection">
+    <Border Style="{StaticResource Card}" x:Name="BrandingSection"><StackPanel>
       <TextBlock Style="{StaticResource H}" Text="Branding and chat" />
       <StackPanel Orientation="Horizontal">
-        <Border BorderBrush="#DDD" BorderThickness="1" Width="140" Height="60" Margin="0,0,10,0">
+        <Border BorderBrush="{StaticResource Stroke}" BorderThickness="1" CornerRadius="10" Background="#0FFFFFFF" Width="140" Height="60" Margin="0,0,10,0">
           <Image Source="{Binding LogoImage}" Stretch="Uniform" />
         </Border>
         <StackPanel VerticalAlignment="Center">
@@ -46,9 +35,9 @@
       <TextBlock Text="Words to hide in chat (one per line)" Margin="0,10,0,4" />
       <TextBox Text="{Binding WordFilter}" AcceptsReturn="True" TextWrapping="Wrap" Height="80" Width="360" HorizontalAlignment="Left" VerticalScrollBarVisibility="Auto" />
       <TextBlock Style="{StaticResource Note}" Text="Matching words are replaced with **** for everyone. Applies to new messages after you press Save settings." />
-    </StackPanel>
+    </StackPanel></Border>
 
-    <StackPanel x:Name="InternetSection">
+    <Border Style="{StaticResource Card}" x:Name="InternetSection"><StackPanel>
       <TextBlock Style="{StaticResource H}" Text="Internet access (guests outside your Wi-Fi)" />
       <TextBlock Style="{StaticResource Note}" Text="Guests reach this PC through your own domain name with a free HTTPS certificate from Let's Encrypt. Your router must forward ports 80 and 443 to this PC, and your internet provider must give you a public IP address (not shared / CGNAT)." />
       <Grid Margin="0,8,0,0">
@@ -69,7 +58,7 @@
       <WrapPanel>
         <Button Style="{StaticResource Btn}" Content="1. Run network checks" Command="{Binding RunChecksCommand}" />
         <Button Style="{StaticResource Btn}" Content="2. Allow through firewall" Command="{Binding AllowFirewallCommand}" />
-        <Button Style="{StaticResource Btn}" Content="3. Get certificate now" Command="{Binding GetCertificateCommand}" />
+        <Button Style="{StaticResource PrimaryButton}" Content="3. Get certificate now" Command="{Binding GetCertificateCommand}" />
         <Button Style="{StaticResource Btn}" Content="4. Phone test" Command="{Binding StartPhoneTestCommand}" />
       </WrapPanel>
       <TextBlock Text="{Binding FirewallText}" Margin="0,2,0,6" />
@@ -80,18 +69,18 @@
               <TextBlock TextWrapping="Wrap">
                 <Run Text="{Binding Icon, Mode=OneWay}" /> <Run Text="{Binding Title, Mode=OneWay}" FontWeight="SemiBold" /><Run Text=": " /><Run Text="{Binding Detail, Mode=OneWay}" />
               </TextBlock>
-              <TextBlock Text="{Binding WhatToDo, StringFormat=What to do: {0}}" Foreground="#A15C00" TextWrapping="Wrap" Margin="22,0,0,0"
+              <TextBlock Text="{Binding WhatToDo, StringFormat=What to do: {0}}" Foreground="{StaticResource Amber}" TextWrapping="Wrap" Margin="22,0,0,0"
                          Visibility="{Binding WhatToDo, Converter={StaticResource HasValue}}" />
             </StackPanel>
           </DataTemplate>
         </ItemsControl.ItemTemplate>
       </ItemsControl>
       <Expander Header="Set up port forwarding by hand" Margin="0,6,0,0" Visibility="{Binding ManualInstructions, Converter={StaticResource HasValue}}" IsExpanded="True">
-        <TextBox Text="{Binding ManualInstructions, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" BorderThickness="0" Background="Transparent" Margin="0,6,0,0" />
+        <TextBox Text="{Binding ManualInstructions, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" BorderThickness="0" Background="Transparent" Foreground="{StaticResource Text2}" Margin="0,6,0,0" />
       </Expander>
-      <Border BorderBrush="#DDD" BorderThickness="1" Padding="10" Margin="0,10,0,0" Visibility="{Binding PhoneTestUrl, Converter={StaticResource HasValue}}">
+      <Border BorderBrush="{StaticResource Stroke}" BorderThickness="1" CornerRadius="12" Padding="12" Margin="0,10,0,0" Background="#0FFFFFFF" Visibility="{Binding PhoneTestUrl, Converter={StaticResource HasValue}}">
         <DockPanel>
-          <Image DockPanel.Dock="Left" Source="{Binding PhoneTestQr}" Width="150" Height="150" Margin="0,0,12,0" RenderOptions.BitmapScalingMode="NearestNeighbor" />
+          <Border DockPanel.Dock="Left" Background="White" CornerRadius="10" Padding="8" Margin="0,0,14,0"><Image Source="{Binding PhoneTestQr}" Width="140" Height="140" RenderOptions.BitmapScalingMode="NearestNeighbor" /></Border>
           <StackPanel>
             <TextBlock Text="Phone test" FontWeight="SemiBold" />
             <TextBlock Style="{StaticResource Note}" Text="On your phone, turn Wi-Fi OFF (use mobile data), then scan the code or open:" />
@@ -100,9 +89,9 @@
           </StackPanel>
         </DockPanel>
       </Border>
-    </StackPanel>
+    </StackPanel></Border>
 
-    <StackPanel x:Name="UploadSection">
+    <Border Style="{StaticResource Card}" x:Name="UploadSection"><StackPanel>
       <TextBlock Style="{StaticResource H}" Text="Upload speed and viewers" />
       <StackPanel Orientation="Horizontal">
         <TextBlock Text="Upload speed (Mbps): " VerticalAlignment="Center" />
@@ -117,17 +106,17 @@
         </ItemsControl.ItemTemplate>
       </ItemsControl>
       <TextBlock Text="{Binding RecommendedPreset}" TextWrapping="Wrap" Margin="0,6,0,0" />
-    </StackPanel>
+    </StackPanel></Border>
 
-    <StackPanel x:Name="StorageSection">
+    <Border Style="{StaticResource Card}" x:Name="StorageSection"><StackPanel>
       <TextBlock Style="{StaticResource H}" Text="Storage" />
       <TextBlock Text="{Binding StorageText}" TextWrapping="Wrap" />
-    </StackPanel>
+    </StackPanel></Border>
 
-    <StackPanel x:Name="BackupSection">
+    <Border Style="{StaticResource Card}" x:Name="BackupSection"><StackPanel>
       <TextBlock Style="{StaticResource H}" Text="Backup and support" />
       <WrapPanel>
-        <Button Style="{StaticResource Btn}" Content="Back up now…" Command="{Binding BackupCommand}" />
+        <Button Style="{StaticResource PrimaryButton}" Content="Back up now…" Command="{Binding BackupCommand}" />
         <Button Style="{StaticResource Btn}" Content="Restore from backup…" Command="{Binding RestoreCommand}" />
         <Button Style="{StaticResource Btn}" Content="Create diagnostics bundle…" Command="{Binding DiagnosticsCommand}" />
         <Button Style="{StaticResource Btn}" Content="Open logs folder" Command="{Binding OpenLogsCommand}" />
@@ -136,9 +125,9 @@
       <TextBlock Text="{Binding BackupText}" TextWrapping="Wrap" Margin="0,6,0,0" />
       <TextBlock Style="{StaticResource Note}" Margin="0,4,0,0"
                  Text="A backup has your events, settings, links and HTTPS certificate. Restoring on a different PC keeps events and settings, but you will need new event links and a new certificate there (they are locked to this PC)." />
-    </StackPanel>
+    </StackPanel></Border>
 
-    <Expander x:Name="AdvancedSection" Header="Advanced: ports" Margin="0,18,0,0">
+    <Expander x:Name="AdvancedSection" Header="Advanced: ports" Margin="0,4,0,0">
       <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
         <TextBlock Text="Wi-Fi port " VerticalAlignment="Center" /><TextBox Text="{Binding HttpPort}" Width="60" Margin="0,0,16,0" />
         <TextBlock Text="HTTP port " VerticalAlignment="Center" /><TextBox Text="{Binding PublicHttpPort}" Width="60" Margin="0,0,16,0" />

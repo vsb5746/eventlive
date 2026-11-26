@@ -15,6 +15,8 @@ public sealed class PreflightWindow : Window
         SizeToContent = SizeToContent.Height;
         ResizeMode = ResizeMode.NoResize;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        Background = (System.Windows.Media.Brush)Application.Current.FindResource("Bg1");
+        Foreground = (System.Windows.Media.Brush)Application.Current.FindResource("Text");
         FontSize = 14;
 
         var list = new StackPanel();
@@ -24,7 +26,7 @@ public sealed class PreflightWindow : Window
             {
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 4, 0, 4),
-                Foreground = i.Status == CheckStatus.Fail ? new SolidColorBrush(Color.FromRgb(0x8A, 0x1C, 0x1C)) : Brushes.Black,
+                Foreground = i.Status == CheckStatus.Fail ? new SolidColorBrush(Color.FromRgb(0xFF, 0xB3, 0xC1)) : (Brush)Application.Current.FindResource("Text"),
                 Inlines =
                 {
                     new System.Windows.Documents.Run(i.Icon + "  "),
@@ -47,18 +49,15 @@ public sealed class PreflightWindow : Window
         };
         var go = new Button
         {
-            Content = overrideNeeded ? "Go live anyway" : "● Go Live",
-            Padding = new Thickness(18, 8, 18, 8),
-            FontWeight = FontWeights.SemiBold,
+            Content = overrideNeeded ? "Go live anyway" : "●  Go Live",
+            Style = (Style)Application.Current.FindResource(overrideNeeded ? "WarnButton" : "GoButton"),
             IsEnabled = false,
-            Margin = new Thickness(0, 0, 8, 0),
-            Background = overrideNeeded ? new SolidColorBrush(Color.FromRgb(0xE8, 0xA3, 0x3D)) : new SolidColorBrush(Color.FromRgb(0x1B, 0x99, 0x8B)),
-            Foreground = Brushes.White,
+            Margin = new Thickness(0, 0, 10, 0),
         };
         consent.Checked += (_, _) => go.IsEnabled = canStart;
         consent.Unchecked += (_, _) => go.IsEnabled = false;
         go.Click += (_, _) => DialogResult = true;
-        var cancel = new Button { Content = "Cancel", Padding = new Thickness(18, 8, 18, 8), IsCancel = true };
+        var cancel = new Button { Content = "Cancel", IsCancel = true, Style = (Style)Application.Current.FindResource("GhostButton"), Margin = new Thickness(0) };
 
         Content = new StackPanel
         {
@@ -66,12 +65,12 @@ public sealed class PreflightWindow : Window
             Children =
             {
                 new TextBlock { Text = eventTitle, FontSize = 18, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap },
-                new TextBlock { Text = "Quick check before guests can watch:", Foreground = Brushes.DimGray, Margin = new Thickness(0, 2, 0, 8) },
+                new TextBlock { Text = "Quick check before guests can watch:", Foreground = (System.Windows.Media.Brush)Application.Current.FindResource("Text3"), Margin = new Thickness(0, 2, 0, 8) },
                 list,
                 new TextBlock
                 {
                     Text = canStart ? "" : "Fix the items marked ❌ above before going live.",
-                    Foreground = new SolidColorBrush(Color.FromRgb(0x8A, 0x1C, 0x1C)), FontWeight = FontWeights.SemiBold,
+                    Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0xB3, 0xC1)), FontWeight = FontWeights.SemiBold,
                     Visibility = canStart ? Visibility.Collapsed : Visibility.Visible, Margin = new Thickness(0, 8, 0, 0),
                 },
                 consent,
