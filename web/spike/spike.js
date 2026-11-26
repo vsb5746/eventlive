@@ -24,11 +24,18 @@
     }).catch(function () { setTimeout(function () { waitForStream(start); }, 3000); });
   }
 
-  if (video.canPlayType('application/vnd.apple.mpegurl')) {
+  // FR-WEB-03: native HLS on Safari/iOS only; hls.js everywhere else (Chrome/Edge also have native HLS
+  // now, but hls.js gives us consistent recovery, DVR and diagnostics).
+  var isApple = /Apple/.test(navigator.vendor || '');
+  var nativeHls = video.canPlayType('application/vnd.apple.mpegurl') !== '';
+  var useHlsJs = window.Hls && window.Hls.isSupported() && !(isApple && nativeHls);
+
+  if (!useHlsJs && nativeHls) {
     waitForStream(function () { video.src = src; video.play().catch(function () {}); });
-  } else if (window.Hls && window.Hls.isSupported()) {
+  } else if (useHlsJs) {
     waitForStream(function () {
       var hls = new window.Hls({ liveSyncDurationCount: 3, enableWorker: true });
+      window.esHls = hls; // diagnostics: latency = Date.now() - esHls.playingDate
       hls.loadSource(src);
       hls.attachMedia(video);
       hls.on(window.Hls.Events.MANIFEST_PARSED, function () { video.play().catch(function () {}); });

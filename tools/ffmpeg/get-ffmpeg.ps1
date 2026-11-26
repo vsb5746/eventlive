@@ -15,8 +15,8 @@
   pwsh tools\ffmpeg\get-ffmpeg.ps1
 #>
 param(
-    # Prefer a dated, immutable release (e.g. a BtbN "autobuild-YYYY-MM-DD-HH-MM" asset) over "latest".
-    [string]$Url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n7.1-latest-win64-gpl-7.1.zip",
+    # Leave empty to use the newest *release-branch* GPL build from BtbN/FFmpeg-Builds (not "master").
+    [string]$Url = "",
     [string]$ExpectedSha256 = ""
 )
 
@@ -30,6 +30,22 @@ if (-not $ExpectedSha256 -and (Test-Path $pinFile) -and (Test-Path $sourceFile))
     if ($pinnedUrl) { $Url = $pinnedUrl }
     $ExpectedSha256 = (Get-Content $pinFile | Where-Object { $_ -like "archive *" }) -replace "^archive\s+", ""
 }
+
+function Resolve-LatestBuildUrl {
+    $headers = @{ "User-Agent" = "eventstudio-build" }
+    if ($env:GITHUB_TOKEN) { $headers["Authorization"] = "Bearer $env:GITHUB_TOKEN" }
+    $release = Invoke-RestMethod -Headers $headers -Uri "https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/tags/latest"
+    $assets = $release.assets | Where-Object { $_.name -match '^ffmpeg-n(\d+)\.(\d+)-latest-win64-gpl-\d+\.\d+\.zip$' } |
+        Sort-Object { [int]($_.name -replace '^ffmpeg-n(\d+)\.(\d+).*$', '$1') * 1000 + [int]($_.name -replace '^ffmpeg-n(\d+)\.(\d+).*$', '$2') } -Descending
+    if (-not $assets) {
+        Write-Warning "No release-branch build found; available: $($release.assets.name -join ', ')"
+        $assets = $release.assets | Where-Object { $_.name -eq "ffmpeg-master-latest-win64-gpl.zip" }
+    }
+    if (-not $assets) { throw "Could not find a win64 GPL FFmpeg build." }
+    return @($assets)[0].browser_download_url
+}
+
+if (-not $Url) { $Url = Resolve-LatestBuildUrl }
 
 $download = Join-Path $here "download"
 New-Item -ItemType Directory -Force -Path $download | Out-Null

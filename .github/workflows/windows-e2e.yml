@@ -1,0 +1,77 @@
+name: Windows E2E
+
+# Runs the real Windows build end to end on a GitHub-hosted Windows runner:
+# Windows FFmpeg build, DirectShow capture from a virtual camera, the WPF app in self-test mode,
+# and playback in Microsoft Edge. Evidence (screenshots, logs, metrics) is uploaded as an artifact.
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  e2e:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      DOTNET_NOLOGO: true
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Fetch FFmpeg (Windows GPL build)
+        shell: pwsh
+        run: |
+          tools/ffmpeg/get-ffmpeg.ps1
+          Get-Content tools/ffmpeg/SOURCE.txt, tools/ffmpeg/SHA256
+
+      - name: Install a virtual DirectShow camera
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          choco install screen-capture-recorder -y --no-progress
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "screen-capture-recorder unavailable; trying OBS virtual camera"
+            choco install obs-studio -y --no-progress
+            $dll = "C:\Program Files\obs-studio\data\obs-plugins\win-dshow\obs-virtualcam-module64.dll"
+            if (Test-Path $dll) { regsvr32 /s $dll }
+          }
+          exit 0
+
+      - name: List DirectShow devices
+        shell: pwsh
+        run: |
+          tools/ffmpeg/ffmpeg.exe -hide_banner -list_devices true -f dshow -i dummy 2>&1 | Out-String | Write-Host
+          exit 0
+
+      - name: Build
+        run: dotnet build EventStudio.sln -c Release
+
+      - name: Unit + integration tests (with Windows FFmpeg)
+        run: dotnet test --solution EventStudio.sln -c Release --no-build --report-trx --results-directory e2e-out/trx --diagnostic-output-directory e2e-out/trx
+
+      - name: Publish app
+        run: dotnet publish src/EventStudio.App -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -o publish
+
+      - name: Install Playwright (uses installed Edge)
+        working-directory: tests/E2E
+        run: npm install --no-audit --no-fund
+
+      - name: Smoke test – test pattern
+        shell: pwsh
+        run: tests/E2E/windows-smoke.ps1 -AppDir publish -OutDir e2e-out -Source pattern
+
+      - name: Smoke test – virtual camera
+        if: always()
+        continue-on-error: true
+        shell: pwsh
+        run: tests/E2E/windows-smoke.ps1 -AppDir publish -OutDir e2e-out -Source camera
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-e2e-evidence
+          path: e2e-out
+          retention-days: 14
