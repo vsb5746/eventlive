@@ -9,35 +9,31 @@ namespace EventStudio.App.Views;
 public partial class MainWindow : Window
 {
     private const int WmDeviceChange = 0x0219;
-    private readonly MainViewModel _vm;
+    private readonly ShellViewModel _vm;
     private readonly DispatcherTimer _deviceDebounce;
 
-    public MainWindow(MainViewModel vm)
+    public MainWindow(ShellViewModel vm)
     {
         InitializeComponent();
         _vm = vm;
         DataContext = vm;
+
+        // Fit small laptop screens (seen in the Windows E2E screenshots at 1024×768).
+        var area = SystemParameters.WorkArea;
+        if (Width > area.Width || Height > area.Height)
+        {
+            Width = Math.Min(Width, area.Width);
+            Height = Math.Min(Height, area.Height);
+            WindowState = WindowState.Maximized;
+        }
 
         // Plug/unplug produces a burst of messages; refresh once things settle (FR-SRC-01).
         _deviceDebounce = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) };
         _deviceDebounce.Tick += (_, _) =>
         {
             _deviceDebounce.Stop();
-            _vm.OnDevicesChanged();
+            _vm.Studio.OnDevicesChanged();
         };
-
-        // Null-aware visibility (the built-in converter only handles bool).
-        vm.PropertyChanged += (_, e) =>
-        {
-            if (e.PropertyName is nameof(MainViewModel.ErrorMessage) or nameof(MainViewModel.PreviewImage)) UpdateVisibility();
-        };
-        UpdateVisibility();
-    }
-
-    private void UpdateVisibility()
-    {
-        ErrorBanner.Visibility = string.IsNullOrEmpty(_vm.ErrorMessage) ? Visibility.Collapsed : Visibility.Visible;
-        PreviewHint.Visibility = _vm.PreviewImage is null ? Visibility.Visible : Visibility.Collapsed;
     }
 
     protected override void OnSourceInitialized(EventArgs e)
@@ -58,9 +54,10 @@ public partial class MainWindow : Window
 
     protected override void OnClosing(CancelEventArgs e)
     {
-        // §13 tray rule: quitting while live needs confirmation.
-        if (_vm.IsLive &&
-            MessageBox.Show(this, "You are LIVE. Closing EventStudio will end the stream for all guests.\n\nClose anyway?",
+        // §13: quitting while live needs confirmation. The event stays Live so it can be resumed (FR-OPS-04).
+        if (_vm.Studio.IsLive &&
+            MessageBox.Show(this, "You are LIVE. Closing EventStudio stops the video for all guests.\n\n" +
+                                  "You can resume when you open EventStudio again. Close anyway?",
                 "EventStudio", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
         {
             e.Cancel = true;

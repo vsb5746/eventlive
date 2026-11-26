@@ -9,34 +9,35 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using EventStudio.App.Services;
 using EventStudio.Core;
+using EventStudio.Core.Events;
 using EventStudio.Core.Media;
 using EventStudio.Core.Settings;
+using EventStudio.Data;
 using EventStudio.Media;
 using EventStudio.Media.Devices;
 using EventStudio.Media.Encoders;
 using EventStudio.Media.Pipeline;
 using EventStudio.Media.Process;
-using EventStudio.Network;
 using Microsoft.Extensions.Logging;
 
 namespace EventStudio.App.ViewModels;
 
 /// <summary>
-/// M0 Studio screen: pick a source, go live to a LAN test stream, watch preview/meters/stats.
-/// Event management, pre-flight checks and private links arrive in M1.
+/// Studio (Go Live) screen (§13 #3): pick the event and source, check preview/meters, Go Live / End,
+/// live status, resume after a crash or restart.
 /// </summary>
-public sealed partial class MainViewModel : ObservableObject
+public sealed partial class StudioViewModel : ObservableObject
 {
-    /// <summary>The M0 spike streams into a fixed event folder: events\spike\live.</summary>
-    public const string SpikeEventId = "spike";
-
     private readonly IDeviceService _devices;
     private readonly IEncoderProbe _encoderProbe;
     private readonly LivePipelineRunner _runner;
+    private readonly LiveSessionService _live;
+    private readonly EventService _events;
+    private readonly LinkService _links;
     private readonly AppSettings _settings;
     private readonly SettingsStore _store;
     private readonly AppPaths _paths;
-    private readonly ILogger<MainViewModel> _logger;
+    private readonly ILogger<StudioViewModel> _logger;
     private readonly Dispatcher _ui;
     private readonly DispatcherTimer _clock;
     private readonly Dictionary<string, IReadOnlyList<VideoCapability>> _capsCache = new();
@@ -44,19 +45,20 @@ public sealed partial class MainViewModel : ObservableObject
     private long _lastSegmentBytes;
     private DateTime _lastBytesSampleUtc;
     private int _previewPending;
+    private FfmpegProgress? _lastProgress;
+    private string? _lastRate;
 
-    public MainViewModel(
-        IDeviceService devices,
-        IEncoderProbe encoderProbe,
-        LivePipelineRunner runner,
-        AppSettings settings,
-        SettingsStore store,
-        AppPaths paths,
-        ILogger<MainViewModel> logger)
+    public StudioViewModel(
+        IDeviceService devices, IEncoderProbe encoderProbe, LivePipelineRunner runner, LiveSessionService live,
+        EventService events, LinkService links, AppSettings settings, SettingsStore store, AppPaths paths,
+        ILogger<StudioViewModel> logger)
     {
         _devices = devices;
         _encoderProbe = encoderProbe;
         _runner = runner;
+        _live = live;
+        _events = events;
+        _links = links;
         _settings = settings;
         _store = store;
         _paths = paths;
@@ -73,10 +75,13 @@ public sealed partial class MainViewModel : ObservableObject
         Rotation = settings.RotationDegrees;
         Mirror = settings.Mirror;
 
-        _runner.Progress += OnProgress;
+        _runner.Progress += p => _ui.BeginInvoke(() => _lastProgress = p);
         _runner.Levels += OnLevels;
         _runner.PreviewFrame += OnPreviewFrame;
-        _runner.Exited += OnPipelineExited;
+        _live.PipelineFailed += OnPipelineFailed;
+        _live.MasterFinalised += (id, ok) => _ui.BeginInvoke(() =>
+            StatusMessage = ok ? "Recording saved and finalised. Open it from the Events screen." : "Recording saved, but finalising failed — the file is still playable. See the log.");
+        _events.EventChanged += _ => _ui.BeginInvoke(async () => await RefreshEventsAsync());
 
         _clock = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background, (_, _) => OnClockTick(), _ui);
     }
@@ -88,6 +93,7 @@ public sealed partial class MainViewModel : ObservableObject
         new(SourceKind.Network, "Network camera (RTSP/SRT/RTMP)"),
         new(SourceKind.TestPattern, "Test pattern (no camera)"),
     ];
+    public ObservableCollection<LiveEvent> StudioEvents { get; } = [];
     public ObservableCollection<DeviceOption> VideoDevices { get; } = [];
     public ObservableCollection<DeviceOption> AudioDevices { get; } = [];
     public IReadOnlyList<ResolutionOption> Resolutions { get; } = [ResolutionOption.P1080, ResolutionOption.P720];
@@ -97,6 +103,10 @@ public sealed partial class MainViewModel : ObservableObject
     public IReadOnlyList<int> Rotations { get; } = [0, 90, 180, 270];
 
     // ---- selections -----------------------------------------------------------------------
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(GoLiveCommand))]
+    public partial LiveEvent? SelectedEvent { get; set; }
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsDirectShow), nameof(IsNetwork))]
     public partial SourceKindOption SelectedSourceKind { get; set; }
@@ -119,13 +129,18 @@ public sealed partial class MainViewModel : ObservableObject
     // ---- status -----------------------------------------------------------------------------
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanEditSettings))]
-    [NotifyCanExecuteChangedFor(nameof(GoLiveCommand), nameof(StopCommand), nameof(RefreshDevicesCommand))]
+    [NotifyCanExecuteChangedFor(nameof(GoLiveCommand), nameof(EndCommand), nameof(RefreshDevicesCommand), nameof(ResumeCommand))]
     public partial bool IsLive { get; set; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanEditSettings))]
-    [NotifyCanExecuteChangedFor(nameof(GoLiveCommand), nameof(StopCommand), nameof(RefreshDevicesCommand))]
+    [NotifyCanExecuteChangedFor(nameof(GoLiveCommand), nameof(EndCommand), nameof(RefreshDevicesCommand), nameof(ResumeCommand))]
     public partial bool IsBusy { get; set; }
+
+    /// <summary>An event is Live/Paused but nothing is streaming (crash, app restart): offer Resume or End.</summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(ResumeCommand), nameof(EndCommand))]
+    public partial LiveEvent? InterruptedEvent { get; set; }
 
     public bool CanEditSettings => !IsLive && !IsBusy;
 
@@ -146,23 +161,34 @@ public sealed partial class MainViewModel : ObservableObject
     public async Task InitializeAsync()
     {
         DataFolder = _paths.DataRoot;
-        var ip = LocalNetwork.GetLanAddresses().FirstOrDefault();
-        GuestUrl = ip is null ? $"http://localhost:{_settings.HttpPort}/" : $"http://{ip}:{_settings.HttpPort}/";
-
+        await RefreshEventsAsync();
         await RefreshDevicesAsync();
         await DetectEncoderAsync();
     }
 
-    /// <summary>Self-test: go live without operator input (test pattern unless a camera is requested and present).</summary>
-    public async Task StartSelfTestAsync(bool useCamera)
+    public async Task RefreshEventsAsync()
     {
-        var kind = useCamera && VideoDevices.Count > 0 ? SourceKind.DirectShow : SourceKind.TestPattern;
-        SelectedSourceKind = SourceKinds.First(s => s.Kind == kind);
-        if (kind == SourceKind.DirectShow)
-        {
-            SelectedResolution = ResolutionOption.P720;
-        }
-        await GoLiveCommand.ExecuteAsync(null);
+        var keep = SelectedEvent?.Id;
+        var list = (await _events.ListAsync(EventFilter.Live)).Concat(await _events.ListAsync(EventFilter.Upcoming)).ToList();
+        StudioEvents.Clear();
+        foreach (var e in list) StudioEvents.Add(e);
+        SelectedEvent = StudioEvents.FirstOrDefault(e => e.Id == keep) ?? StudioEvents.FirstOrDefault();
+        InterruptedEvent = !_runner.IsRunning ? list.FirstOrDefault(e => EventStateMachine.IsOnAir(e.State)) : null;
+        await UpdateGuestUrlAsync();
+    }
+
+    public void Select(Guid eventId)
+    {
+        SelectedEvent = StudioEvents.FirstOrDefault(e => e.Id == eventId) ?? SelectedEvent;
+    }
+
+    partial void OnSelectedEventChanged(LiveEvent? value) => _ = UpdateGuestUrlAsync();
+
+    private async Task UpdateGuestUrlAsync()
+    {
+        if (SelectedEvent is not { } e) { GuestUrl = ""; return; }
+        var access = await _events.GetActiveAccessAsync(e.Id);
+        GuestUrl = access is null ? "" : _events.LinkUrl(_links.BaseUrl, e, access);
     }
 
     public void ReportError(string message, string whatToDo)
@@ -216,11 +242,9 @@ public sealed partial class MainViewModel : ObservableObject
             SelectedVideo = VideoDevices.FirstOrDefault(v => v.Device?.Name == keepVideo) ?? VideoDevices.FirstOrDefault();
             SelectedAudio = AudioDevices.FirstOrDefault(a => a.Device?.Name == keepAudio) ?? AudioDevices.Skip(1).FirstOrDefault() ?? AudioDevices[0];
             _capsCache.Clear();
-            StatusMessage = $"Found {VideoDevices.Count} camera(s) and {AudioDevices.Count - 1} microphone(s).";
-            if (VideoDevices.Count == 0 && IsDirectShow)
-            {
-                StatusMessage = "No camera found. Plug in the camera or capture dongle, or choose Test pattern.";
-            }
+            StatusMessage = VideoDevices.Count == 0 && IsDirectShow
+                ? "No camera found. Plug in the camera or capture dongle and press Refresh, or choose Test pattern."
+                : $"Found {VideoDevices.Count} camera(s) and {AudioDevices.Count - 1} microphone(s).";
         }
         catch (Exception ex) when (ex is FileNotFoundException or InvalidOperationException or System.ComponentModel.Win32Exception)
         {
@@ -233,13 +257,11 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
-    /// <summary>Called by the window when Windows reports a device was plugged/unplugged.</summary>
     public void OnDevicesChanged()
     {
         if (IsLive)
         {
-            // FR-SRC-09 (alert + auto-reconnect) is M3; for now just log it.
-            _logger.LogWarning("Device change detected while live");
+            _logger.LogWarning("Device change detected while live"); // FR-SRC-09 auto-reconnect is M3
             return;
         }
         if (RefreshDevicesCommand.CanExecute(null)) RefreshDevicesCommand.Execute(null);
@@ -278,12 +300,24 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
-    // ---- go live / stop -------------------------------------------------------------------
-    private bool CanGoLive() => !IsLive && !IsBusy;
-    private bool CanStop() => IsLive && !IsBusy;
+    // ---- go live / end / resume (FR-LIVE-02, FR-LIVE-07, FR-OPS-04) ------------------------
+    private bool CanGoLive() => !IsLive && !IsBusy && SelectedEvent is not null && InterruptedEvent is null;
+    private bool CanEnd() => (IsLive || InterruptedEvent is not null) && !IsBusy;
+    private bool CanResume() => !IsLive && !IsBusy && InterruptedEvent is not null;
 
     [RelayCommand(CanExecute = nameof(CanGoLive))]
     private async Task GoLiveAsync()
+    {
+        if (SelectedEvent is { } e) await StartAsync(e.Id);
+    }
+
+    [RelayCommand(CanExecute = nameof(CanResume))]
+    private async Task ResumeAsync()
+    {
+        if (InterruptedEvent is { } e) await StartAsync(e.Id);
+    }
+
+    private async Task StartAsync(Guid eventId)
     {
         ClearError();
         IsBusy = true;
@@ -293,19 +327,22 @@ public sealed partial class MainViewModel : ObservableObject
             if (profile is null) return;
             SaveSettings();
 
-            var cmd = _runner.Start(SpikeEventId, profile, freshPlaylist: true);
-            _logger.LogInformation("Live (M0 spike) with {Encoder}, preset {Preset}", profile.Encoder, profile.Preset);
+            await _live.GoLiveAsync(eventId, profile);
             _liveStartedUtc = DateTime.UtcNow;
             _lastSegmentBytes = 0;
             _lastBytesSampleUtc = _liveStartedUtc;
+            _lastRate = null;
+            _lastProgress = null;
+            InterruptedEvent = null;
             IsLive = true;
             PowerManagement.PreventSleep(true);
             _clock.Start();
-            StatusMessage = "LIVE — open the guest link on a phone on the same Wi-Fi." +
+            Select(eventId);
+            StatusMessage = "LIVE — guests with the link can watch now." +
+                            (_links.IsLanOnly ? " (Link works on this Wi-Fi only until a domain is set up.)" : "") +
                             (PowerManagement.IsOnBattery() ? "  ⚠ On battery: plug in the charger." : "");
-            _logger.LogDebug("FFmpeg command: {Cmd}", cmd);
         }
-        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or FileNotFoundException or System.ComponentModel.Win32Exception)
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or FileNotFoundException or KeyNotFoundException or System.ComponentModel.Win32Exception)
         {
             _logger.LogError(ex, "Go Live failed");
             ReportError("Could not start the stream: " + ex.Message,
@@ -365,24 +402,35 @@ public sealed partial class MainViewModel : ObservableObject
         };
     }
 
-    [RelayCommand(CanExecute = nameof(CanStop))]
-    private async Task StopAsync()
+    [RelayCommand(CanExecute = nameof(CanEnd))]
+    private async Task EndAsync() => await EndCoreAsync(confirm: true);
+
+    public async Task EndCoreAsync(bool confirm)
     {
-        var answer = MessageBox.Show("End the stream?\n\nGuests will stop seeing live video.", "End stream",
-            MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No);
-        if (answer != MessageBoxResult.Yes) return;
+        if (confirm && MessageBox.Show("End the event?\n\nGuests will see the replay page.", "End event",
+                MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
+        {
+            return;
+        }
 
         IsBusy = true;
-        StatusMessage = "Stopping and saving the recording…";
+        StatusMessage = "Ending the event and saving the recording…";
         try
         {
-            await _runner.StopAsync();
+            var finalise = await _live.EndAsync();
+            StatusMessage = "Event ended. Guests now see the replay. Finalising the recording in the background…";
+            _ = finalise;
+        }
+        catch (InvalidOperationException ex)
+        {
+            ReportError("Could not end the event: " + ex.Message, "Try again; if it keeps failing, restart EventStudio.");
         }
         finally
         {
             EndLiveUi();
+            InterruptedEvent = null;
             IsBusy = false;
-            StatusMessage = "Stream ended. The recording is in the data folder (events\\spike\\master).";
+            await RefreshEventsAsync();
         }
     }
 
@@ -392,57 +440,44 @@ public sealed partial class MainViewModel : ObservableObject
         PowerManagement.PreventSleep(false);
         IsLive = false;
         LeftDb = RightDb = AudioLevels.Silence;
+        PreviewImage = null;
     }
 
-    private void OnPipelineExited(int code, bool unexpected)
+    private void OnPipelineFailed(Guid eventId, string detail) => _ui.BeginInvoke(async () =>
     {
-        if (!unexpected) return;
-        _ui.BeginInvoke(() =>
-        {
-            var last = _runner.RecentLog.LastOrDefault() ?? $"exit code {code}";
-            EndLiveUi();
-            // FR-LIVE-07 automatic restart arrives in M3; for M0 tell the operator plainly.
-            ReportError("The stream stopped unexpectedly: " + last,
-                "Check the camera cable and that no other app is using the camera, then press Go Live again.");
-            _ = _runner.StopAsync();
-        });
-    }
+        EndLiveUi();
+        // FR-LIVE-07 automatic restart arrives in M3; for now the operator presses Resume.
+        ReportError("The stream stopped unexpectedly: " + detail,
+            "Check the camera cable and that no other app is using the camera, then press Resume. Guests keep their page.");
+        await RefreshEventsAsync();
+    });
 
     // ---- live feedback -------------------------------------------------------------------
-    private void OnProgress(FfmpegProgress p) => _ui.BeginInvoke(() =>
-    {
-        _lastProgress = p;
-    });
-    private FfmpegProgress? _lastProgress;
-
     private void OnClockTick()
     {
         var elapsed = DateTime.UtcNow - _liveStartedUtc;
         LiveTimer = elapsed.ToString(@"hh\:mm\:ss");
 
-        // HLS progress reports bitrate=N/A, so measure it from the segments written.
+        // HLS progress reports bitrate=N/A, so measure it from the segments written (D-011).
         var now = DateTime.UtcNow;
-        var bytes = HlsPlaylist.TotalSegmentBytes(_paths.EventLiveDir(SpikeEventId));
-        var seconds = (now - _lastBytesSampleUtc).TotalSeconds;
-        string rate = "…";
-        if (seconds >= 4 && bytes > _lastSegmentBytes)
+        var dir = _live.LiveEventId is { } id ? _paths.EventLiveDir(id) : null;
+        if (dir is not null && (now - _lastBytesSampleUtc).TotalSeconds >= 4)
         {
-            rate = $"{(bytes - _lastSegmentBytes) * 8 / seconds / 1_000_000:0.0} Mbps";
+            var bytes = HlsPlaylist.TotalSegmentBytes(dir);
+            var seconds = (now - _lastBytesSampleUtc).TotalSeconds;
+            if (_lastSegmentBytes > 0 && bytes > _lastSegmentBytes)
+            {
+                _lastRate = $"{(bytes - _lastSegmentBytes) * 8 / seconds / 1_000_000:0.0} Mbps";
+            }
             _lastSegmentBytes = bytes;
             _lastBytesSampleUtc = now;
-            _lastRate = rate;
-        }
-        else if (_lastRate is not null)
-        {
-            rate = _lastRate;
         }
 
         var p = _lastProgress;
         StatsText = p is null
             ? "Starting…"
-            : $"Encoder FPS {p.Fps:0.#}   ·   Outgoing {rate}   ·   Dropped {p.DropFrames}   ·   Duplicated {p.DupFrames}   ·   Speed {p.Speed:0.00}×";
+            : $"Encoder FPS {p.Fps:0.#}   ·   Outgoing {_lastRate ?? "…"}   ·   Dropped {p.DropFrames}   ·   Duplicated {p.DupFrames}   ·   Speed {p.Speed:0.00}×";
     }
-    private string? _lastRate;
 
     private void OnLevels(AudioLevels l) => _ui.BeginInvoke(DispatcherPriority.Background, () =>
     {
@@ -452,8 +487,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     private void OnPreviewFrame(byte[] jpeg)
     {
-        // Drop frames if the UI is behind, so preview never builds a backlog.
-        if (Interlocked.Exchange(ref _previewPending, 1) == 1) return;
+        if (Interlocked.Exchange(ref _previewPending, 1) == 1) return; // drop frames if the UI is behind
         try
         {
             var bmp = new BitmapImage();
@@ -464,7 +498,7 @@ public sealed partial class MainViewModel : ObservableObject
             bmp.Freeze();
             _ui.BeginInvoke(DispatcherPriority.Render, () =>
             {
-                PreviewImage = bmp;
+                if (IsLive) PreviewImage = bmp;
                 Interlocked.Exchange(ref _previewPending, 0);
             });
         }
@@ -476,10 +510,16 @@ public sealed partial class MainViewModel : ObservableObject
 
     // ---- misc commands --------------------------------------------------------------------
     [RelayCommand]
-    private void CopyGuestUrl() => Clipboard.SetText(GuestUrl);
+    private void CopyGuestUrl()
+    {
+        if (!string.IsNullOrEmpty(GuestUrl)) Clipboard.SetText(GuestUrl);
+    }
 
     [RelayCommand]
-    private void OpenGuestUrl() => Process.Start(new ProcessStartInfo(GuestUrl) { UseShellExecute = true });
+    private void OpenGuestUrl()
+    {
+        if (!string.IsNullOrEmpty(GuestUrl)) Process.Start(new ProcessStartInfo(GuestUrl) { UseShellExecute = true });
+    }
 
     [RelayCommand]
     private void OpenDataFolder()
@@ -510,5 +550,13 @@ public sealed partial class MainViewModel : ObservableObject
         {
             _logger.LogWarning(ex, "Could not save settings");
         }
+    }
+
+    /// <summary>Self-test: choose the source without operator input (test pattern unless a camera is requested and present).</summary>
+    public void UseSelfTestSource(bool useCamera)
+    {
+        var kind = useCamera && VideoDevices.Count > 0 ? SourceKind.DirectShow : SourceKind.TestPattern;
+        SelectedSourceKind = SourceKinds.First(s => s.Kind == kind);
+        SelectedResolution = ResolutionOption.P720;
     }
 }

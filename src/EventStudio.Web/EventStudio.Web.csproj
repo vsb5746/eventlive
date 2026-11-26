@@ -7,6 +7,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\EventStudio.Core\EventStudio.Core.csproj" />
+    <ProjectReference Include="..\EventStudio.Data\EventStudio.Data.csproj" />
   </ItemGroup>
   <ItemGroup>
     <!-- Guest page assets live in /web at the repo root; ship them as wwwroot next to the app. -->

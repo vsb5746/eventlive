@@ -1,18 +1,21 @@
 <#
 .SYNOPSIS
-  Windows end-to-end smoke test of the real desktop app (stand-in for AT-M0 when no test PC is available).
+  Windows end-to-end test of the real desktop app (stand-in for AT-M0/AT-M1 without a test PC).
 
-  1. Starts EventStudio.exe --self-test[=camera] with a scratch data folder.
-  2. Waits for the web server and the first HLS segments.
-  3. Screenshots the desktop (app window with preview/meters/stats).
-  4. Plays the stream in Microsoft Edge via Playwright and measures first-frame time and delay.
-  5. Kills the app + FFmpeg abruptly and checks the master MP4 is still playable (FR-REC-01 / AT-M1 #5).
+  1. Starts EventStudio.exe --self-test[=camera] --self-test-end-after=N with a scratch data folder.
+     The app creates an event, goes live and writes selftest.json with the event's private link.
+  2. Checks the access rules from outside: wrong token / no cookie / media without cookie → 404 (AT-M1 #1–2).
+  3. Opens the private link in Microsoft Edge (Playwright): plays live, measures first frame + delay,
+     then waits for the app to end the event and checks the open page switches to the replay by itself (AT-M1 #3).
+  4. Screenshots the app (Studio while live, Events after) and the guest page (live, replay).
+  5. Checks the master recording was finalised (FR-REC-02).
 #>
 param(
     [Parameter(Mandatory)] [string]$AppDir,
     [Parameter(Mandatory)] [string]$OutDir,
     [ValidateSet("pattern", "camera")] [string]$Source = "pattern",
-    [int]$Port = 8080
+    [int]$Port = 8080,
+    [int]$EndAfterSeconds = 45
 )
 $ErrorActionPreference = "Stop"
 $AppDir = (Resolve-Path $AppDir).Path
@@ -33,59 +36,84 @@ function Save-Screenshot([string]$path) {
     $g.Dispose(); $bmp.Dispose()
 }
 
-$arg = if ($Source -eq "camera") { "--self-test=camera" } else { "--self-test" }
-$sw = [Diagnostics.Stopwatch]::StartNew()
-$app = Start-Process -FilePath (Join-Path $AppDir "EventStudio.exe") -ArgumentList $arg -PassThru
-Write-Host "Started EventStudio (pid $($app.Id)) with $arg"
-
-# Web server up?
-$up = $false
-for ($i = 0; $i -lt 60 -and -not $up; $i++) {
-    try { $up = (Invoke-WebRequest -UseBasicParsing "http://localhost:$Port/healthz" -TimeoutSec 2).StatusCode -eq 200 } catch { Start-Sleep -Milliseconds 500 }
+function Get-Status([string]$url) {
+    try { return (Invoke-WebRequest -UseBasicParsing -MaximumRedirection 0 -Uri $url -TimeoutSec 5 -SkipHttpErrorCheck).StatusCode }
+    catch { return -1 }
 }
-$summary.webServerUpMs = $sw.ElapsedMilliseconds
-if (-not $up) { $failures += "web server did not answer on port $Port" }
 
-# First segments written?
-$playlist = Join-Path $data "events\spike\live\index.m3u8"
-for ($i = 0; $i -lt 60 -and -not ((Test-Path $playlist) -and (Select-String -Path $playlist -Pattern "seg_00001.ts" -Quiet)); $i++) { Start-Sleep -Milliseconds 500 }
-$summary.firstSegmentsMs = $sw.ElapsedMilliseconds
-if (-not (Test-Path $playlist)) { $failures += "no HLS playlist was written" }
+$sourceArg = if ($Source -eq "camera") { "--self-test=camera" } else { "--self-test" }
+$sw = [Diagnostics.Stopwatch]::StartNew()
+$app = Start-Process -FilePath (Join-Path $AppDir "EventStudio.exe") -ArgumentList $sourceArg, "--self-test-end-after=$EndAfterSeconds" -PassThru
+Write-Host "Started EventStudio (pid $($app.Id)) with $sourceArg"
 
-Start-Sleep -Seconds 4
-Save-Screenshot (Join-Path $OutDir "app-$Source.png")
+$selftestFile = Join-Path $data "selftest.json"
+for ($i = 0; $i -lt 90 -and -not (Test-Path $selftestFile); $i++) { Start-Sleep -Milliseconds 500 }
+$summary.liveAfterMs = $sw.ElapsedMilliseconds
+if (-not (Test-Path $selftestFile)) {
+    $failures += "app did not go live (no selftest.json)"
+} else {
+    $st = Get-Content $selftestFile | ConvertFrom-Json
+    $summary.selftest = $st
+    if (-not $st.live) { $failures += "self-test did not go live: $($st.error)" }
 
-# Real browser playback.
-$playerOut = Join-Path $OutDir "player-$Source"
-New-Item -ItemType Directory -Force -Path $playerOut | Out-Null
-Push-Location $PSScriptRoot
-node play.mjs "http://localhost:$Port/" $playerOut msedge
-$playOk = $LASTEXITCODE -eq 0
-Pop-Location
-if (-not $playOk) { $failures += "browser playback failed (see player-result.json)" }
-Save-Screenshot (Join-Path $OutDir "app-$Source-after.png")
+    # Access rules from outside (AT-M1 #1–2).
+    $base = "http://localhost:$Port"
+    $checks = [ordered]@{
+        "slug without token" = "$base/e/$($st.slug)"
+        "wrong token"        = "$base/e/$($st.slug)-AAAAAAAAAAAAAAAAAAAAAA"
+        "media without cookie" = "$base/media/$($st.eventId.Replace('-', ''))/live/index.m3u8"
+        "root"               = "$base/"
+    }
+    $summary.accessChecks = [ordered]@{}
+    foreach ($k in $checks.Keys) {
+        $code = Get-Status $checks[$k]
+        $summary.accessChecks[$k] = $code
+        if ($code -ne 404) { $failures += "$k returned $code (expected 404)" }
+    }
+    $summary.accessChecks["private link"] = Get-Status $st.localGuestUrl
+    if ($summary.accessChecks["private link"] -ne 302) { $failures += "private link returned $($summary.accessChecks['private link']) (expected 302)" }
 
-# Crash test: kill everything, master must remain playable.
+    Start-Sleep -Seconds 3
+    Save-Screenshot (Join-Path $OutDir "app-$Source-live.png")
+
+    # Real browser: live playback, then automatic switch to replay.
+    $playerOut = Join-Path $OutDir "player-$Source"
+    New-Item -ItemType Directory -Force -Path $playerOut | Out-Null
+    Push-Location $PSScriptRoot
+    node play.mjs $st.localGuestUrl $playerOut msedge --expect-replay
+    $playOk = $LASTEXITCODE -eq 0
+    Pop-Location
+    if (-not $playOk) { $failures += "browser check failed (see player-result.json)" }
+
+    $ended = Join-Path $data "selftest-ended.json"
+    for ($i = 0; $i -lt 60 -and -not (Test-Path $ended); $i++) { Start-Sleep -Milliseconds 500 }
+    Start-Sleep -Seconds 2
+    Save-Screenshot (Join-Path $OutDir "app-$Source-events.png")
+
+    # Master finalised (FR-REC-02): no leftovers, playable, index (moov) at the start.
+    $masterDir = Join-Path $data "events\$($st.eventId.Replace('-', ''))\master"
+    for ($i = 0; $i -lt 60 -and (Get-ChildItem $masterDir -Filter "*.finalising.mp4" -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 500 }
+    $master = Get-ChildItem $masterDir -Filter "master_*.mp4" -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($master) {
+        $ffprobe = Join-Path $AppDir "ffmpeg\ffprobe.exe"
+        $summary.masterBytes = $master.Length
+        $summary.masterDurationSec = & $ffprobe -v error -show_entries format=duration -of csv=p=0 $master.FullName
+        $head = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($master.FullName), 0, [Math]::Min(65536, $master.Length))
+        $summary.masterFaststart = $head.IndexOf("moov") -ge 0 -and ($head.IndexOf("mdat") -lt 0 -or $head.IndexOf("moov") -lt $head.IndexOf("mdat"))
+        if (-not $summary.masterFaststart) { $failures += "master not finalised with faststart" }
+    } else {
+        $failures += "no master recording found"
+    }
+}
+
 $summary.appStillRunning = -not $app.HasExited
 Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
 Get-Process ffmpeg -ErrorAction SilentlyContinue | Stop-Process -Force
-Start-Sleep -Seconds 1
-$master = Get-ChildItem (Join-Path $data "events\spike\master") -Filter "master_*.mp4" -ErrorAction SilentlyContinue | Select-Object -First 1
-if ($master) {
-    $ffprobe = Join-Path $AppDir "ffmpeg\ffprobe.exe"
-    $dur = & $ffprobe -v error -show_entries format=duration -of csv=p=0 $master.FullName
-    $summary.masterBytes = $master.Length
-    $summary.masterDurationSec = $dur
-    if (-not $dur -or [double]$dur -lt 5) { $failures += "master MP4 not playable after kill (duration '$dur')" }
-} else {
-    $failures += "no master recording found"
-}
 
-# Collect evidence.
 Copy-Item -Recurse -Force (Join-Path $data "logs") (Join-Path $OutDir "logs-$Source") -ErrorAction SilentlyContinue
-Copy-Item -Force $playlist (Join-Path $OutDir "index-$Source.m3u8") -ErrorAction SilentlyContinue
+Get-ChildItem (Join-Path $data "events") -Recurse -Filter "index.m3u8" -ErrorAction SilentlyContinue | Select-Object -First 1 |
+    Copy-Item -Destination (Join-Path $OutDir "index-$Source.m3u8") -ErrorAction SilentlyContinue
 $summary.failures = $failures
-$summary | ConvertTo-Json | Tee-Object -FilePath (Join-Path $OutDir "summary-$Source.json")
+$summary | ConvertTo-Json -Depth 5 | Tee-Object -FilePath (Join-Path $OutDir "summary-$Source.json")
 
-Get-Content (Join-Path $playerOut "player-result.json") -ErrorAction SilentlyContinue | Write-Host
 if ($failures.Count -gt 0) { Write-Error ("Smoke test failed: " + ($failures -join "; ")) }

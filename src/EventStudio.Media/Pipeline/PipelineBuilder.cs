@@ -215,12 +215,13 @@ public static class PipelineBuilder
 
     private static void AddHls(List<string> args, StreamProfile profile, LiveOutputs outputs)
     {
-        var flags = "independent_segments+program_date_time";
-        if (outputs.ContinueAtSegment is not null) flags += "+append_list+discont_start";
+        // omit_endlist: only an explicit End marks the playlist finished (HlsPlaylist.EnsureEndedAsync), so stopping
+        // FFmpeg for any other reason (app closed, crash, restart) never turns a live event into a "replay" for guests.
+        var flags = "independent_segments+program_date_time+omit_endlist";
+        if (outputs.AppendToPlaylist) flags += "+append_list";
 
         args.AddRange(["-f", "hls", "-hls_time", I(profile.SegmentSeconds), "-hls_list_size", "0",
             "-hls_playlist_type", "event", "-hls_flags", flags]);
-        if (outputs.ContinueAtSegment is { } n) args.AddRange(["-start_number", I(n)]);
         args.AddRange(["-hls_segment_filename", Path.Combine(outputs.HlsDir!, SegmentPattern),
             Path.Combine(outputs.HlsDir!, PlaylistName)]);
     }

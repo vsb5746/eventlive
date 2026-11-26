@@ -61,7 +61,7 @@ public class PipelineBuilderTests
         ValueAfter(a, "-hls_time").Should().Be("2");
         ValueAfter(a, "-hls_list_size").Should().Be("0");
         ValueAfter(a, "-hls_playlist_type").Should().Be("event");
-        ValueAfter(a, "-hls_flags").Should().Be("independent_segments+program_date_time");
+        ValueAfter(a, "-hls_flags").Should().Be("independent_segments+program_date_time+omit_endlist");
         c.HlsPlaylistPath.Should().Be(Path.Combine(Out.HlsDir!, "index.m3u8"));
         ValueAfter(a, "-hls_segment_filename").Should().EndWith("seg_%05d.ts");
     }
@@ -148,9 +148,9 @@ public class PipelineBuilderTests
     [Fact]
     public void Restart_continues_playlist_with_discontinuity()
     {
-        var c = PipelineBuilder.BuildLive(Dshow(), Out with { ContinueAtSegment = 123 });
-        ValueAfter(c.Arguments, "-hls_flags").Should().Contain("append_list").And.Contain("discont_start");
-        ValueAfter(c.Arguments, "-start_number").Should().Be("123");
+        var c = PipelineBuilder.BuildLive(Dshow(), Out with { AppendToPlaylist = true });
+        ValueAfter(c.Arguments, "-hls_flags").Should().Be("independent_segments+program_date_time+omit_endlist+append_list");
+        c.Arguments.Should().NotContain("-start_number", "D-019: it shifts EXT-X-MEDIA-SEQUENCE");
     }
 
     [Theory]

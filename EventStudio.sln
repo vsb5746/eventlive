@@ -25,6 +25,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "EventStudio.Media.Tests", "
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "EventStudio.Web.Tests", "tests\EventStudio.Web.Tests\EventStudio.Web.Tests.csproj", "{8F9BC77E-C916-4EA4-A945-7966C3726768}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "EventStudio.Data.Tests", "tests\EventStudio.Data.Tests\EventStudio.Data.Tests.csproj", "{8048BBC3-449B-42B5-821D-4ACC8FFB372C}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -143,6 +145,18 @@ Global
 		{8F9BC77E-C916-4EA4-A945-7966C3726768}.Release|x64.Build.0 = Release|Any CPU
 		{8F9BC77E-C916-4EA4-A945-7966C3726768}.Release|x86.ActiveCfg = Release|Any CPU
 		{8F9BC77E-C916-4EA4-A945-7966C3726768}.Release|x86.Build.0 = Release|Any CPU
+		{8048BBC3-449B-42B5-821D-4ACC8FFB372C}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{8048BBC3-449B-42B5-821D-4ACC8FFB372C}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{8048BBC3-449B-42B5-821D-4ACC8FFB372C}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{8048BBC3-449B-42B5-821D-4ACC8FFB372C}.Debug|x64.Build.0 = Debug|Any CPU
+		{8048BBC3-449B-42B5-821D-4ACC8FFB372C}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{8048BBC3-449B-42B5-821D-4ACC8FFB372C}.Debug|x86.Build.0 = Debug|Any CPU
+		{8048BBC3-449B-42B5-821D-4ACC8FFB372C}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{8048BBC3-449B-42B5-821D-4ACC8FFB372C}.Release|Any CPU.Build.0 = Release|Any CPU
+		{8048BBC3-449B-42B5-821D-4ACC8FFB372C}.Release|x64.ActiveCfg = Release|Any CPU
+		{8048BBC3-449B-42B5-821D-4ACC8FFB372C}.Release|x64.Build.0 = Release|Any CPU
+		{8048BBC3-449B-42B5-821D-4ACC8FFB372C}.Release|x86.ActiveCfg = Release|Any CPU
+		{8048BBC3-449B-42B5-821D-4ACC8FFB372C}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -157,5 +171,6 @@ Global
 		{5F251107-F066-4C76-B474-33503A42B8B2} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 		{33A285C4-3799-45FE-8274-34A43E45BACD} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 		{8F9BC77E-C916-4EA4-A945-7966C3726768} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
+		{8048BBC3-449B-42B5-821D-4ACC8FFB372C} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 	EndGlobalSection
 EndGlobal

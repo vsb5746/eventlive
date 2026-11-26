@@ -1,28 +1,41 @@
 # Operator guide
 
-> Full guide is written in M1–M3. This section covers the **M0 spike test** (AT-M0).
+> Full guide is written in M1–M3. Until M1b (internet access), guest links work on the **same Wi-Fi** only.
 
-## M0 test: stream to a phone on the same Wi-Fi
+## Create an event and send the invite
 
-1. Build and start the app (see README), or run the published `EventStudio.exe`.
-2. If Windows Firewall asks, tick **Private networks** and click **Allow**.
-3. Choose **Video source**:
-   - *Camera / capture dongle* → pick your webcam or HDMI dongle and the microphone. Press **Refresh** after plugging in.
-   - *Test pattern* → no camera needed.
-4. Leave **1080p / 25 fps** and **Normal (720p)** unless you are testing something specific.
-5. Press **● Go Live**. Within a few seconds the preview, L/R sound meters and stats appear.
-6. On a phone connected to the **same Wi-Fi**, open the link shown under "Watch on a phone" (e.g. `http://192.168.1.20:8080/`).
-   Video should start within ~10 s, muted — tap **Tap to unmute**.
-7. Clap in front of the camera and compare: delay should be **≤ 15 s**.
-8. Press **■ End**. The recording is in the data folder: `events\spike\master\master_*.mp4` — open it in VLC.
+1. **Events** tab → **＋ New event**. Enter the title, date, start time (24-hour, e.g. 18:30) and a message for guests → **Save**.
+2. A private link and QR code appear on the right. Optional: type a 4–8 digit **PIN** → **Set PIN**; **Choose image…** for a cover.
+3. **Copy invite** and paste it into WhatsApp/SMS/email to your client. **New link…** makes the old link stop working at once.
 
-## AT-M0 checklist (please report results)
+## Go live and end
+
+1. Select the event → **● Go live with this event** (or pick it on the **Studio** tab).
+2. Choose the camera and microphone, quality **Normal**, press **● Go Live**. Guests' pages switch from the countdown to the video by themselves.
+3. Press **■ End Event** when finished. Guests' pages switch to the replay by themselves. The full-quality recording is saved and
+   finalised in the background — **Events** tab → the event → **Open recordings folder**.
+4. If EventStudio was closed or crashed while live, it opens on **Studio** with **▶ Resume stream** — guests keep their page and reconnect.
+
+## Self-test without a camera
+
+Run `EventStudio.exe --self-test` (add `--self-test-end-after=60` to end automatically). It creates a "Self-test" event,
+goes live with a test pattern and writes the guest link to `selftest.json` in the data folder.
+
+## First real-hardware test (please do this when you have a Windows PC)
+
+1. Install/run EventStudio. If Windows Firewall asks, tick **Private networks** → **Allow**.
+2. Create a test event, go live with your real camera/dongle, open the link on a phone **on the same Wi-Fi**.
+3. Clap in front of the camera and compare: delay should be ≤ 15 s. End the event; the phone should switch to the replay.
+4. Open the recording in VLC and Windows Media Player.
+
+## Real-hardware checklist (AT-M0 / AT-M1 — please report results)
 
 | # | Check | Result |
 |---|---|---|
 | 1 | USB webcam appears in the camera list | |
 | 1 | HDMI capture dongle appears in the camera list | |
 | 2 | Phone on same Wi-Fi plays within 10 s of pressing Go Live | |
+| – | Phone switches countdown → live → replay without refreshing | |
 | 2 | Delay camera → phone ≤ 15 s | |
 | – | "Encoder:" in the status bar shows the expected GPU (NVIDIA / Intel / AMD) | |
 | – | Master MP4 plays in VLC and Windows Media Player | |
