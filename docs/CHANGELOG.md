@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.1 — 2026-11-26 — Guest page matches the app
+
+- Guest page restyled in the same "night event" look as the desktop app: dark background with a soft glow, the
+  event's accent colour blended into the pink→violet→cyan brand gradient (title, buttons, countdown numbers),
+  glowing video frame, pulsing LIVE badge, gradient Replay badge, chat bubbles with the host highlighted, reaction
+  buttons that pop, cards and messages that ease in. Phone layout tidied (countdown on one row, reactions on their
+  own row). Respects "reduce motion"; still no external fonts or scripts (NFR-08, FR-WEB-09), strict CSP kept (D-040).
+
 ## 0.5.0 — 2026-11-26 — M3: hardening (4-hour soak test deferred)
 
 - New look for the desktop app: dark "night event" theme with pink→violet→cyan brand gradients, glowing buttons
