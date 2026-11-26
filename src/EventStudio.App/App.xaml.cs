@@ -61,6 +61,9 @@ public partial class App : Application
         };
         _paths = paths;
 
+        // FR-OPS-03: a restore chosen in Settings is applied now, before anything opens the database.
+        if (BackupService.ApplyPendingRestore(paths)) Log.Information("Backup restored from staging");
+
         var store = new SettingsStore(paths.SettingsFile);
         var settings = store.Load();
 
@@ -88,6 +91,7 @@ public partial class App : Application
             sp.GetRequiredService<EventService>(), TimeProvider.System) { WordFilter = () => settings.ChatWordFilter });
         builder.Services.AddSingleton<EventStudio.Web.Engagement.ViewerTracker>();
         builder.Services.AddSingleton<WebHostController>();
+        builder.Services.AddSingleton<DiagnosticsBundle>();
         builder.Services.AddSingleton<ModerationViewModel>();
         builder.Services.AddSingleton<LinkService>();
         builder.Services.AddSingleton<SettingsViewModel>();
@@ -114,6 +118,7 @@ public partial class App : Application
             return;
         }
         await _host.StartAsync();
+        _ = RunRetentionLoopAsync(_host.Services.GetRequiredService<RetentionService>());
 
         var window = _host.Services.GetRequiredService<MainWindow>();
         MainWindow = window;
@@ -125,6 +130,15 @@ public partial class App : Application
         if (web.LastError is { } webError)
         {
             shell.Studio.ReportError(webError, "Close the other program, or change the ports in Settings → Advanced, then restart EventStudio.");
+        }
+
+        // SEC-10: FFmpeg must match the hash recorded when it was packaged.
+        var integrity = FfmpegIntegrity.Verify(_host.Services.GetRequiredService<FfmpegLocator>().FindFfmpeg());
+        Log.Information("FFmpeg integrity: {Result}", integrity);
+        if (integrity == IntegrityResult.Mismatch)
+        {
+            shell.Studio.ReportError("The video component (ffmpeg.exe) has been changed since EventStudio was installed.",
+                "Reinstall EventStudio. If antivirus software reported something, tell your support person.");
         }
 
         await shell.InitializeAsync();
@@ -149,6 +163,25 @@ public partial class App : Application
             var step = e.Args.Select(a => a.StartsWith("--setup-step=", StringComparison.OrdinalIgnoreCase)
                 && int.TryParse(a.Split('=')[1], out var n) ? n - 1 : (int?)null).FirstOrDefault(x => x is not null) ?? 0;
             await shell.RunSetupWizardAsync(window, step);
+        }
+    }
+
+    /// <summary>Daily housekeeping (FR-REC-04, PRIV-01/03): at startup, then every 24 hours.</summary>
+    private static async Task RunRetentionLoopAsync(RetentionService retention)
+    {
+        while (true)
+        {
+            try
+            {
+                var r = await retention.RunAsync();
+                Log.Information("Retention: {Replays} replays expired, {Ips} IP hashes cleared, {Files} old files removed",
+                    r.ReplaysExpired, r.ViewerIpsCleared, r.OldFilesDeleted);
+            }
+            catch (Exception ex)
+            {
+                Log.Warning(ex, "Retention job failed");
+            }
+            await Task.Delay(TimeSpan.FromHours(24));
         }
     }
 

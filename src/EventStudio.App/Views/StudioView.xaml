@@ -20,6 +20,19 @@
       </StackPanel>
     </Border>
 
+    <!-- Health warnings (FR-LIVE-05/09/10, NFR-05) -->
+    <ItemsControl DockPanel.Dock="Top" ItemsSource="{Binding HealthWarnings}">
+      <ItemsControl.ItemTemplate>
+        <DataTemplate>
+          <Border Background="#FFF4E5" BorderBrush="#E8A33D" BorderThickness="0,0,0,1" Padding="16,6">
+            <TextBlock TextWrapping="Wrap">
+              <Run Text="⚠ " /><Run Text="{Binding Message, Mode=OneWay}" FontWeight="SemiBold" /><Run Text="  " /><Run Text="{Binding WhatToDo, Mode=OneWay}" />
+            </TextBlock>
+          </Border>
+        </DataTemplate>
+      </ItemsControl.ItemTemplate>
+    </ItemsControl>
+
     <!-- Self-healing in progress (FR-LIVE-07, FR-SRC-09) -->
     <Border DockPanel.Dock="Top" Background="#FFF4E5" BorderBrush="#E8A33D" BorderThickness="0,0,0,2" Padding="16,10"
             Visibility="{Binding HealingMessage, Converter={StaticResource HasValue}}">
@@ -44,6 +57,7 @@
     <Border DockPanel.Dock="Bottom" Background="{StaticResource Panel}" Padding="12,6">
       <DockPanel>
         <TextBlock DockPanel.Dock="Right" Text="{Binding EncoderStatus}" Foreground="#555" />
+        <TextBlock DockPanel.Dock="Right" Text="{Binding SystemText}" Foreground="#555" Margin="0,0,16,0" />
         <TextBlock Text="{Binding StatusMessage}" TextTrimming="CharacterEllipsis" />
       </DockPanel>
     </Border>

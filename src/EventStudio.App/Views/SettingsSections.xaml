@@ -124,6 +124,20 @@
       <TextBlock Text="{Binding StorageText}" TextWrapping="Wrap" />
     </StackPanel>
 
+    <StackPanel x:Name="BackupSection">
+      <TextBlock Style="{StaticResource H}" Text="Backup and support" />
+      <WrapPanel>
+        <Button Style="{StaticResource Btn}" Content="Back up now…" Command="{Binding BackupCommand}" />
+        <Button Style="{StaticResource Btn}" Content="Restore from backup…" Command="{Binding RestoreCommand}" />
+        <Button Style="{StaticResource Btn}" Content="Create diagnostics bundle…" Command="{Binding DiagnosticsCommand}" />
+        <Button Style="{StaticResource Btn}" Content="Open logs folder" Command="{Binding OpenLogsCommand}" />
+      </WrapPanel>
+      <CheckBox Content="Include recordings and replays in the backup (much larger)" IsChecked="{Binding BackupRecordings}" />
+      <TextBlock Text="{Binding BackupText}" TextWrapping="Wrap" Margin="0,6,0,0" />
+      <TextBlock Style="{StaticResource Note}" Margin="0,4,0,0"
+                 Text="A backup has your events, settings, links and HTTPS certificate. Restoring on a different PC keeps events and settings, but you will need new event links and a new certificate there (they are locked to this PC)." />
+    </StackPanel>
+
     <Expander x:Name="AdvancedSection" Header="Advanced: ports" Margin="0,18,0,0">
       <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
         <TextBlock Text="Wi-Fi port " VerticalAlignment="Center" /><TextBox Text="{Binding HttpPort}" Width="60" Margin="0,0,16,0" />

@@ -10,6 +10,7 @@ using CommunityToolkit.Mvvm.Input;
 using EventStudio.App.Services;
 using EventStudio.Core;
 using EventStudio.Core.Events;
+using EventStudio.Core.Health;
 using EventStudio.Core.Media;
 using EventStudio.Core.Settings;
 using EventStudio.Data;
@@ -38,6 +39,9 @@ public sealed partial class StudioViewModel : ObservableObject
     private readonly SettingsStore _store;
     private readonly AppPaths _paths;
     private readonly ILogger<StudioViewModel> _logger;
+    private readonly WebHostController _web;
+    private readonly FfmpegLocator _locator;
+    private readonly DispatcherTimer _health;
     private readonly Dispatcher _ui;
     private readonly DispatcherTimer _clock;
     private readonly Dictionary<string, IReadOnlyList<VideoCapability>> _capsCache = new();
@@ -51,9 +55,11 @@ public sealed partial class StudioViewModel : ObservableObject
     public StudioViewModel(
         IDeviceService devices, IEncoderProbe encoderProbe, LivePipelineRunner runner, LiveSessionService live,
         EventService events, LinkService links, AppSettings settings, SettingsStore store, AppPaths paths,
-        ModerationViewModel moderation, ILogger<StudioViewModel> logger)
+        ModerationViewModel moderation, WebHostController web, FfmpegLocator locator, ILogger<StudioViewModel> logger)
     {
         Moderation = moderation;
+        _web = web;
+        _locator = locator;
         _devices = devices;
         _encoderProbe = encoderProbe;
         _runner = runner;
@@ -90,6 +96,8 @@ public sealed partial class StudioViewModel : ObservableObject
         _events.EventChanged += _ => _ui.BeginInvoke(async () => await RefreshEventsAsync());
 
         _clock = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background, (_, _) => OnClockTick(), _ui);
+        _health = new DispatcherTimer(TimeSpan.FromSeconds(10), DispatcherPriority.Background, async (_, _) => await CheckHealthAsync(), _ui);
+        _health.Start();
     }
 
     /// <summary>Chat &amp; moderation panel for the selected/live event (FR-MOD-01).</summary>
@@ -172,6 +180,13 @@ public sealed partial class StudioViewModel : ObservableObject
 
     /// <summary>FR-LIVE-07/FR-SRC-09: shown while the stream restarts itself (operator needn't act).</summary>
     [ObservableProperty] public partial string? HealingMessage { get; set; }
+
+    /// <summary>FR-LIVE-05/09/10, NFR-05: disk, battery, Windows Update, CPU warnings.</summary>
+    public ObservableCollection<HealthWarning> HealthWarnings { get; } = [];
+    [ObservableProperty] public partial string SystemText { get; set; } = "";
+
+    /// <summary>Self-test runs unattended, so it skips the pre-flight dialog.</summary>
+    public bool SkipPreflight { get; set; }
     [ObservableProperty] public partial string? ErrorWhatToDo { get; set; }
     [ObservableProperty] public partial string GuestUrl { get; set; } = "";
     [ObservableProperty] public partial string DataFolder { get; set; } = "";
@@ -334,7 +349,47 @@ public sealed partial class StudioViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanGoLive))]
     private async Task GoLiveAsync()
     {
-        if (SelectedEvent is { } e) await StartAsync(e.Id);
+        if (SelectedEvent is not { } e) return;
+        if (!SkipPreflight && !await RunPreflightAsync(e)) return;
+        await StartAsync(e.Id);
+    }
+
+    /// <summary>FR-LIVE-01: checklist; ❌ critical blocks, other ❌ need "Go live anyway"; PRIV-04 consent tick.</summary>
+    private async Task<bool> RunPreflightAsync(LiveEvent e)
+    {
+        var devicePresent = true;
+        if (SelectedSourceKind.Kind == SourceKind.DirectShow)
+        {
+            var devices = await _devices.ListDevicesAsync();
+            devicePresent = SelectedVideo?.Device is { } v && devices.Any(d => d.Name == v.Name && d.Kind.HasFlag(DeviceKind.Video));
+        }
+        var expected = e.ViewerCap is { } cap ? Math.Min(cap, e.ExpectedViewers) : e.ExpectedViewers;
+        var items = HealthRules.Preflight(new PreflightInput(
+            SelectedSourceKind.Kind, devicePresent, SelectedAudio?.Device is not null, _locator.FindFfmpeg() is not null,
+            _web.IsRunning, !_links.IsLanOnly, SelectedPreset, 8000, 192, TimeSpan.FromMinutes(Math.Max(30, e.DurationMin)),
+            _settings.UploadMbps, expected, SystemStatus.Read(_paths.DataRoot)));
+        var dlg = new Views.PreflightWindow(e.Title, items) { Owner = Application.Current.MainWindow };
+        return dlg.ShowDialog() == true;
+    }
+
+    private bool _masterStopRequested;
+
+    private async Task CheckHealthAsync()
+    {
+        var snap = await Task.Run(() => SystemStatus.Read(_paths.DataRoot));
+        var perHour = (long)((SelectedPreset.VideoKbps + SelectedPreset.AudioKbps + 8192) * 1000 / 8 * 3600.0);
+        var warnings = HealthRules.Live(snap, IsLive, perHour);
+        HealthWarnings.Clear();
+        foreach (var w in warnings) HealthWarnings.Add(w);
+        SystemText = $"CPU {snap.CpuPercent:0}%  ·  Disk free {(snap.FreeBytes == long.MaxValue ? 0 : snap.FreeBytes / 1e9):0} GB";
+
+        // NFR-05: below 2 GB stop the master (not the live stream).
+        if (IsLive && snap.FreeBytes < HealthRules.StopMasterBytes && !_live.MasterRecordingStopped && !_masterStopRequested)
+        {
+            _masterStopRequested = true;
+            await _live.StopMasterRecordingAsync();
+        }
+        if (!IsLive) _masterStopRequested = false;
     }
 
     [RelayCommand(CanExecute = nameof(CanResume))]

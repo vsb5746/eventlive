@@ -112,6 +112,7 @@ public sealed partial class ShellViewModel : ObservableObject
         await Studio.RefreshEventsAsync();
         Studio.Select(e.Id);
         Studio.UseSelfTestSource(useCamera);
+        Studio.SkipPreflight = true;
         SelectedTab = StudioTab;
 
         await Studio.GoLiveCommand.ExecuteAsync(null);
