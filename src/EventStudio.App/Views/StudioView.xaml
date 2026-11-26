@@ -153,11 +153,15 @@
 
         <TextBlock Grid.Row="1" Text="{Binding StatsText}" Margin="0,8,0,0" Foreground="#333" />
 
-        <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="0,12,0,0">
-          <Button Style="{StaticResource BigButton}" Background="{StaticResource GoGreen}" Content="● Go Live" Command="{Binding GoLiveCommand}" MinWidth="130" />
-          <Button Style="{StaticResource BigButton}" Background="#E8A33D" Content="{Binding PauseLabel}" Command="{Binding TogglePauseCommand}" MinWidth="130" FontSize="16" />
-          <Button Style="{StaticResource BigButton}" Background="{StaticResource LiveRed}" Content="■ End Event" Command="{Binding EndCommand}" MinWidth="130" />
-        </StackPanel>
+        <!-- WrapPanel: on small laptop screens the three buttons wrap instead of being cut off. -->
+        <WrapPanel Grid.Row="2" Margin="0,12,0,0">
+          <Button Style="{StaticResource BigButton}" Background="{StaticResource GoGreen}" Content="● Go Live" Command="{Binding GoLiveCommand}"
+                  MinWidth="120" Padding="16,10" Margin="0,0,8,8" />
+          <Button Style="{StaticResource BigButton}" Background="#E8A33D" Content="{Binding PauseLabel}" Command="{Binding TogglePauseCommand}"
+                  MinWidth="120" Padding="16,10" Margin="0,0,8,8" FontSize="16" />
+          <Button Style="{StaticResource BigButton}" Background="{StaticResource LiveRed}" Content="■ End Event" Command="{Binding EndCommand}"
+                  MinWidth="120" Padding="16,10" Margin="0,0,8,8" />
+        </WrapPanel>
 
         <Border Grid.Row="3" Background="{StaticResource Panel}" Padding="12" Margin="0,12,0,0" CornerRadius="4">
           <StackPanel>

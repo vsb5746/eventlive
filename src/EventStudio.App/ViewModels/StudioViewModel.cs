@@ -145,7 +145,7 @@ public sealed partial class StudioViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanEditSettings))]
-    [NotifyCanExecuteChangedFor(nameof(GoLiveCommand), nameof(EndCommand), nameof(RefreshDevicesCommand), nameof(ResumeCommand), nameof(TestRecordingCommand))]
+    [NotifyCanExecuteChangedFor(nameof(GoLiveCommand), nameof(EndCommand), nameof(RefreshDevicesCommand), nameof(ResumeCommand), nameof(TestRecordingCommand), nameof(TogglePauseCommand))]
     public partial bool IsBusy { get; set; }
 
     /// <summary>An event is Live/Paused but nothing is streaming (crash, app restart): offer Resume or End.</summary>
