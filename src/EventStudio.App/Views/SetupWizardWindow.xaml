@@ -21,7 +21,8 @@
           <TextBlock Text="&#xE713;" FontFamily="{StaticResource IconFont}" FontSize="20" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
         </Border>
         <TextBlock Text="Setup" FontFamily="{StaticResource DisplayFont}" FontSize="20" FontWeight="Bold" Foreground="{StaticResource BrandGradient}" Margin="4,0,0,14" />
-        <ListBox ItemsSource="{Binding Steps}" SelectedIndex="{Binding StepIndex}" DisplayMemberPath="Title" BorderThickness="0" Background="Transparent" />
+        <ListBox ItemsSource="{Binding Steps}" SelectedIndex="{Binding StepIndex}" DisplayMemberPath="Title" BorderThickness="0" Background="Transparent"
+                 ItemContainerStyle="{StaticResource StepItem}" />
       </StackPanel>
     </Border>
     <Border DockPanel.Dock="Bottom" Padding="20,12" BorderBrush="{StaticResource Stroke}" BorderThickness="0,1,0,0" Background="{StaticResource Bg1}">

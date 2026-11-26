@@ -333,6 +333,44 @@
   </Style>
 
   <!-- ===== Sidebar navigation ===== -->
+  <!-- Wizard step list: same look as the sidebar navigation (gradient wash + brand bar). -->
+  <Style x:Key="StepItem" TargetType="ListBoxItem">
+    <Setter Property="Foreground" Value="{StaticResource Text2}" />
+    <Setter Property="FontSize" Value="14" />
+    <Setter Property="Margin" Value="0,2" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="ListBoxItem">
+          <Grid Background="Transparent" Height="40">
+            <Border x:Name="Hover" CornerRadius="10" Background="#1AFFFFFF" Opacity="0" />
+            <Border x:Name="Selected" CornerRadius="10" Opacity="0">
+              <Border.Background>
+                <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                  <GradientStop Color="#55FF4D8D" Offset="0" />
+                  <GradientStop Color="#228B5CF6" Offset="1" />
+                </LinearGradientBrush>
+              </Border.Background>
+            </Border>
+            <Border x:Name="Bar" Width="4" CornerRadius="2" HorizontalAlignment="Left" Margin="0,9" Background="{StaticResource BrandGradient}" Opacity="0" />
+            <ContentPresenter Margin="16,0,8,0" VerticalAlignment="Center" />
+          </Grid>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter TargetName="Hover" Property="Opacity" Value="1" />
+            </Trigger>
+            <Trigger Property="IsSelected" Value="True">
+              <Setter TargetName="Selected" Property="Opacity" Value="1" />
+              <Setter TargetName="Bar" Property="Opacity" Value="1" />
+              <Setter Property="Foreground" Value="{StaticResource Text}" />
+              <Setter Property="FontWeight" Value="SemiBold" />
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
   <Style x:Key="NavItem" TargetType="RadioButton">
     <Setter Property="Foreground" Value="{StaticResource Text2}" />
     <Setter Property="FontSize" Value="15" />

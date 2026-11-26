@@ -2,6 +2,11 @@
 
 ## 0.5.0 — 2026-11-26 — M3: hardening (4-hour soak test deferred)
 
+- New look for the desktop app: dark "night event" theme with pink→violet→cyan brand gradients, glowing buttons
+  that lift on hover and press in on click, sidebar navigation with an animated selection bar, pages that fade in,
+  banners that slide in, a pulsing LIVE badge and gradient sound meters. Narrow windows get a compact icon sidebar.
+  Animations drop to 20 fps automatically on PCs without graphics acceleration so streaming is never starved (NFR-05, D-039).
+
 - Self-healing stream: restarts by itself after an FFmpeg crash (1/2/5/10 s back-off, same playlist, guests' players
   continue) and after a frozen/unplugged camera (10 s frame watchdog); repeated failures show guests "We'll be right
   back" and switch back to live when the camera returns (FR-LIVE-07, FR-SRC-09).
