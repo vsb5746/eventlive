@@ -10,6 +10,13 @@ param(
     [Parameter(Mandatory)] [string]$OutDir
 )
 $ErrorActionPreference = "Stop"
+# Any unexpected error: say exactly where (the default message only shows the caller's line).
+trap {
+    Write-Host "[installer-test] ERROR: $($_.Exception.Message)"
+    Write-Host $_.InvocationInfo.PositionMessage
+    Write-Host $_.ScriptStackTrace
+    break
+}
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 $app = Join-Path ${env:ProgramFiles} "EventStudio"
 $data = Join-Path $env:ProgramData "EventStudio"
@@ -105,47 +112,76 @@ $userLog = Join-Path $work "peruser-install.log"
 function AsBasicUser([string]$name, [string]$commandLine, [int]$timeoutSec) {
     $done = Join-Path $work "$name.exit"
     $groups = Join-Path $work "$name.groups"
-    Remove-Item $done -ErrorAction SilentlyContinue
+    Remove-Item $done, "$done.tmp", $groups -ErrorAction SilentlyContinue
     $cmdFile = Join-Path $work "$name.cmd"
-    Set-Content -Encoding ascii $cmdFile "@echo off`r`nwhoami /groups /fo csv > `"$groups`"`r`n$commandLine`r`necho %ERRORLEVEL%> `"$done`"`r`n"
-    runas /trustlevel:0x20000 "cmd.exe /c `"$cmdFile`""
+    # The exit code is written to a temp file and then renamed, so the waiting loop never sees a half-written file.
+    $lines = @(
+        "@echo off",
+        "whoami /groups /fo csv > `"$groups`"",
+        $commandLine,
+        # Redirection first: "echo 0> file" would mean "redirect stream 0" and write an empty file.
+        "> `"$done.tmp`" echo %ERRORLEVEL%",
+        "move /y `"$done.tmp`" `"$done`" >nul"
+    )
+    Set-Content -Encoding ascii -Path $cmdFile -Value $lines
+    & runas.exe /trustlevel:0x20000 "cmd.exe /c `"$cmdFile`""
     for ($i = 0; $i -lt $timeoutSec * 2 -and -not (Test-Path $done); $i++) { Start-Sleep -Milliseconds 500 }
-    $script:lastGroups = Get-Content $groups -Raw -ErrorAction SilentlyContinue
+    $script:lastGroups = "$(Get-Content $groups -Raw -ErrorAction SilentlyContinue)"
     if (-not (Test-Path $done)) { return "timeout" }
-    return (Get-Content $done -Raw).Trim()
+    $code = "$(Get-Content $done -Raw -ErrorAction SilentlyContinue)".Trim()
+    if (-not $code) { return "unknown" }
+    return $code
 }
-$pubSetup = Join-Path $work (Split-Path $SetupV2 -Leaf)
-Copy-Item $SetupV2 $pubSetup -Force
-$r.perUserInstallExit = AsBasicUser "install" "start `"`" /wait `"$pubSetup`" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /LOG=`"$userLog`"" 180
-# Proof the token really had no admin rights: Administrators (S-1-5-32-544) present only as "deny only".
-$adminLine = ($script:lastGroups -split "`n") | Where-Object { $_ -match "S-1-5-32-544" } | Select-Object -First 1
-$r.adminGroupDenyOnly = [bool]($adminLine -and $adminLine -match "deny only")
-$userApp = Join-Path $env:LOCALAPPDATA "Programs\EventStudio"
-$r.perUserExe = Test-Path (Join-Path $userApp "EventStudio.exe")
-$r.perUserStartMenu = Test-Path (Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\EventStudio.lnk")
-$r.perUserNothingInProgramFiles = -not (Test-Path (Join-Path $app "EventStudio.exe"))
-$r.perUserNoFirewallRule = -not (FirewallRule)
-if ($r.perUserExe) {
-    # The installed app, also without admin rights: starts, goes live, ends.
-    $exe = Join-Path $userApp "EventStudio.exe"
-    AsBasicUser "app" "start `"`" `"$exe`" --self-test --self-test-end-after=15" 30 | Out-Null
-    for ($i = 0; $i -lt 120 -and -not (Test-Path (Join-Path $data "selftest-ended.json")); $i++) { Start-Sleep -Milliseconds 500 }
-    $r.perUserSelfTestEnded = Test-Path (Join-Path $data "selftest-ended.json")
-    Get-Process EventStudio, ffmpeg -ErrorAction SilentlyContinue | Stop-Process -Force
-    Start-Sleep -Seconds 2
-    $r.perUserUninstallExit = AsBasicUser "uninstall" "start `"`" /wait `"$(Join-Path $userApp 'unins000.exe')`" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DELETEDATA=1" 120
-    for ($i = 0; $i -lt 60 -and (Test-Path (Join-Path $userApp "EventStudio.exe")); $i++) { Start-Sleep -Milliseconds 500 }
-    $r.perUserRemoved = -not (Test-Path (Join-Path $userApp "EventStudio.exe"))
+try {
+    $pubSetup = Join-Path $work (Split-Path $SetupV2 -Leaf)
+    Copy-Item $SetupV2 $pubSetup -Force
+    $r.perUserInstallExit = AsBasicUser "install" "start `"`" /wait `"$pubSetup`" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /LOG=`"$userLog`"" 180
+    # Proof the token really had no admin rights: Administrators (S-1-5-32-544) present only as "deny only".
+    $adminLine = ($script:lastGroups -split "`n") | Where-Object { $_ -match "S-1-5-32-544" } | Select-Object -First 1
+    $r.adminGroupDenyOnly = [bool]($adminLine -and $adminLine -match "deny only")
+    $userApp = Join-Path $env:LOCALAPPDATA "Programs\EventStudio"
+    $r.perUserExe = Test-Path (Join-Path $userApp "EventStudio.exe")
+    $r.perUserStartMenu = Test-Path (Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\EventStudio.lnk")
+    $r.perUserNothingInProgramFiles = -not (Test-Path (Join-Path $app "EventStudio.exe"))
+    $r.perUserNoFirewallRule = -not (FirewallRule)
+    if ($r.perUserExe) {
+        # The installed app, also without admin rights: starts, goes live, ends.
+        $exe = Join-Path $userApp "EventStudio.exe"
+        AsBasicUser "app" "start `"`" `"$exe`" --self-test --self-test-end-after=15" 30 | Out-Null
+        # Data goes to %ProgramData%\EventStudio, or %LocalAppData%\EventStudio if that is not writable (D-041).
+        $ended = @((Join-Path $data "selftest-ended.json"), (Join-Path $env:LOCALAPPDATA "EventStudio\selftest-ended.json"))
+        for ($i = 0; $i -lt 120 -and -not ($ended | Where-Object { Test-Path $_ }); $i++) { Start-Sleep -Milliseconds 500 }
+        $r.perUserDataFolder = ($ended | Where-Object { Test-Path $_ } | Select-Object -First 1)
+        $r.perUserSelfTestEnded = [bool]$r.perUserDataFolder
+        Get-Process EventStudio, ffmpeg -ErrorAction SilentlyContinue | Stop-Process -Force
+        Start-Sleep -Seconds 2
+        $r.perUserUninstallExit = AsBasicUser "uninstall" "start `"`" /wait `"$(Join-Path $userApp 'unins000.exe')`" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DELETEDATA=1" 120
+        for ($i = 0; $i -lt 60 -and (Test-Path (Join-Path $userApp "EventStudio.exe")); $i++) { Start-Sleep -Milliseconds 500 }
+        $r.perUserRemoved = -not (Test-Path (Join-Path $userApp "EventStudio.exe"))
+    }
+    else {
+        Write-Host "[installer-test] per-user setup exit code: $($r.perUserInstallExit). Token groups:"
+        Write-Host $script:lastGroups
+        Write-Host "Setup log tail:"
+        Get-Content $userLog -Tail 40 -ErrorAction SilentlyContinue | Write-Host
+    }
 }
-else {
-    Write-Host "[installer-test] per-user setup exit code: $($r.perUserInstallExit). Token groups:"
-    Write-Host $script:lastGroups
-    Write-Host "Setup log tail:"
+catch {
+    $r.perUserError = "$($_.Exception.Message) at line $($_.InvocationInfo.ScriptLineNumber): $("$($_.InvocationInfo.Line)".Trim())"
+    Write-Host "[installer-test] per-user step error: $($r.perUserError)"
+    Write-Host $_.ScriptStackTrace
+    Write-Host "Token groups:"; Write-Host $script:lastGroups
+    Get-ChildItem $work -ErrorAction SilentlyContinue | Format-Table Name, Length | Out-String | Write-Host
     Get-Content $userLog -Tail 40 -ErrorAction SilentlyContinue | Write-Host
 }
 foreach ($k in "adminGroupDenyOnly", "perUserExe", "perUserStartMenu", "perUserNothingInProgramFiles", "perUserNoFirewallRule", "perUserSelfTestEnded", "perUserRemoved") {
     if (-not $r[$k]) { $failures += "per-user: $k is false" }
 }
+if ($r.perUserError) { $failures += "per-user: $($r.perUserError)" }
+
+# Keep the no-admin step's files with the other results (the workflow uploads only $OutDir).
+Get-ChildItem $work -Include *.log, *.groups, *.cmd, *.exit -Recurse -ErrorAction SilentlyContinue |
+    Copy-Item -Destination $OutDir -Force -ErrorAction SilentlyContinue
 
 $r.failures = $failures
 $r.Remove("dataAcl")

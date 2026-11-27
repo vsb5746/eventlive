@@ -95,5 +95,8 @@ begin
   begin
     DataDir := ExpandConstant('{commonappdata}\EventStudio');
     if DirExists(DataDir) then DelTree(DataDir, True, True, True);
+    // D-041 fallback location when %ProgramData% was not writable for this user.
+    DataDir := ExpandConstant('{localappdata}\EventStudio');
+    if DirExists(DataDir) then DelTree(DataDir, True, True, True);
   end;
 end;

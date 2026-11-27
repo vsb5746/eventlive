@@ -1,0 +1,59 @@
+name: Installer test
+
+# AT-M3 #5 + D-041 on a clean Windows runner, separate from the long E2E run so installer problems neither hide
+# nor are hidden by the playback tests: install, run, upgrade, uninstall (keep / delete data), then
+# "Install for me only" + run + uninstall with administrator rights removed.
+on:
+  push:
+    paths:
+      - "installer/**"
+      - "tests/E2E/windows-installer.ps1"
+      - "src/**"
+      - ".github/workflows/installer.yml"
+  workflow_dispatch:
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      DOTNET_NOLOGO: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Fetch FFmpeg (Windows GPL build)
+        shell: pwsh
+        run: tools/ffmpeg/get-ffmpeg.ps1
+
+      - name: Publish app
+        run: dotnet publish src/EventStudio.App -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -o publish
+
+      - name: Build installers (Inno Setup)
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          $v = ([xml](Get-Content Directory.Build.props)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+          $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) { $iscc = (Get-Command iscc -ErrorAction Stop).Source }
+          & $iscc /Q "/DAppVersion=$v" "/DPublishDir=$PWD\publish" installer\EventStudio.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
+          & $iscc /Q "/DAppVersion=$v.1" "/DPublishDir=$PWD\publish" "/FEventStudio-Setup-upgrade-test" installer\EventStudio.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC (upgrade build) failed" }
+
+      - name: Install, upgrade, uninstall; per-user without admin (AT-M3 #5, D-041)
+        timeout-minutes: 12
+        shell: pwsh
+        run: |
+          $v1 = Get-ChildItem installer\Output -Filter "EventStudio-Setup-*.exe" | Where-Object { $_.Name -match '^EventStudio-Setup-\d' } | Select-Object -First 1
+          $v2 = Get-Item installer\Output\EventStudio-Setup-upgrade-test.exe
+          tests/E2E/windows-installer.ps1 -SetupV1 $v1.FullName -SetupV2 $v2.FullName -OutDir "$PWD/installer-out"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: installer-test-logs
+          path: installer-out
+          retention-days: 14
