@@ -105,14 +105,24 @@ $userLog = Join-Path $work "peruser-install.log"
 function AsBasicUser([string]$name, [string]$commandLine, [int]$timeoutSec) {
     $done = Join-Path $work "$name.exit"
     $groups = Join-Path $work "$name.groups"
-    Remove-Item $done -ErrorAction SilentlyContinue
+    Remove-Item $done, "$done.tmp", $groups -ErrorAction SilentlyContinue
     $cmdFile = Join-Path $work "$name.cmd"
-    Set-Content -Encoding ascii $cmdFile "@echo off`r`nwhoami /groups /fo csv > `"$groups`"`r`n$commandLine`r`necho %ERRORLEVEL%> `"$done`"`r`n"
-    runas /trustlevel:0x20000 "cmd.exe /c `"$cmdFile`""
+    # The exit code is written to a temp file and then renamed, so the waiting loop never sees a half-written file.
+    $lines = @(
+        "@echo off",
+        "whoami /groups /fo csv > `"$groups`"",
+        $commandLine,
+        "echo %ERRORLEVEL%> `"$done.tmp`"",
+        "move /y `"$done.tmp`" `"$done`" >nul"
+    )
+    Set-Content -Encoding ascii -Path $cmdFile -Value $lines
+    & runas.exe /trustlevel:0x20000 "cmd.exe /c `"$cmdFile`""
     for ($i = 0; $i -lt $timeoutSec * 2 -and -not (Test-Path $done); $i++) { Start-Sleep -Milliseconds 500 }
-    $script:lastGroups = Get-Content $groups -Raw -ErrorAction SilentlyContinue
+    $script:lastGroups = [string](Get-Content $groups -Raw -ErrorAction SilentlyContinue)
     if (-not (Test-Path $done)) { return "timeout" }
-    return (Get-Content $done -Raw).Trim()
+    $code = ([string](Get-Content $done -Raw -ErrorAction SilentlyContinue)).Trim()
+    if (-not $code) { return "unknown" }
+    return $code
 }
 $pubSetup = Join-Path $work (Split-Path $SetupV2 -Leaf)
 Copy-Item $SetupV2 $pubSetup -Force
@@ -129,8 +139,11 @@ if ($r.perUserExe) {
     # The installed app, also without admin rights: starts, goes live, ends.
     $exe = Join-Path $userApp "EventStudio.exe"
     AsBasicUser "app" "start `"`" `"$exe`" --self-test --self-test-end-after=15" 30 | Out-Null
-    for ($i = 0; $i -lt 120 -and -not (Test-Path (Join-Path $data "selftest-ended.json")); $i++) { Start-Sleep -Milliseconds 500 }
-    $r.perUserSelfTestEnded = Test-Path (Join-Path $data "selftest-ended.json")
+    # Data goes to %ProgramData%\EventStudio, or %LocalAppData%\EventStudio if that is not writable (D-041).
+    $ended = @((Join-Path $data "selftest-ended.json"), (Join-Path $env:LOCALAPPDATA "EventStudio\selftest-ended.json"))
+    for ($i = 0; $i -lt 120 -and -not ($ended | Where-Object { Test-Path $_ }); $i++) { Start-Sleep -Milliseconds 500 }
+    $r.perUserDataFolder = ($ended | Where-Object { Test-Path $_ } | Select-Object -First 1)
+    $r.perUserSelfTestEnded = [bool]$r.perUserDataFolder
     Get-Process EventStudio, ffmpeg -ErrorAction SilentlyContinue | Stop-Process -Force
     Start-Sleep -Seconds 2
     $r.perUserUninstallExit = AsBasicUser "uninstall" "start `"`" /wait `"$(Join-Path $userApp 'unins000.exe')`" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DELETEDATA=1" 120
