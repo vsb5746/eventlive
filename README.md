@@ -5,6 +5,7 @@ camera, encodes, serves the guest web pages (HLS), chat and replays from your ow
 third-party streaming services.
 
 Full requirements & design: [docs/EventStudio-Requirements-and-Design.md](docs/EventStudio-Requirements-and-Design.md)
+
 Planned (not built yet): [phone as camera via a web page](docs/proposals/phone-camera.md).
 
 ## Status
