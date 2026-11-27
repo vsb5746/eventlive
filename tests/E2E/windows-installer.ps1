@@ -179,6 +179,10 @@ foreach ($k in "adminGroupDenyOnly", "perUserExe", "perUserStartMenu", "perUserN
 }
 if ($r.perUserError) { $failures += "per-user: $($r.perUserError)" }
 
+# Keep the no-admin step's files with the other results (the workflow uploads only $OutDir).
+Get-ChildItem $work -Include *.log, *.groups, *.cmd, *.exit -Recurse -ErrorAction SilentlyContinue |
+    Copy-Item -Destination $OutDir -Force -ErrorAction SilentlyContinue
+
 $r.failures = $failures
 $r.Remove("dataAcl")
 $r | ConvertTo-Json -Depth 4 | Tee-Object -FilePath (Join-Path $OutDir "installer-summary.json")

@@ -55,9 +55,5 @@ jobs:
         if: always()
         with:
           name: installer-test-logs
-          path: |
-            installer-out
-            C:\Users\Public\es-basic\*.log
-            C:\Users\Public\es-basic\*.groups
-            C:\Users\Public\es-basic\*.cmd
+          path: installer-out
           retention-days: 14
