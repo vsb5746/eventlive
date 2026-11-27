@@ -5,6 +5,7 @@ camera, encodes, serves the guest web pages (HLS), chat and replays from your ow
 third-party streaming services.
 
 Full requirements & design: [docs/EventStudio-Requirements-and-Design.md](docs/EventStudio-Requirements-and-Design.md)
+Planned (not built yet): [phone as camera via a web page](docs/proposals/phone-camera.md).
 
 ## Status
 
@@ -34,7 +35,7 @@ src/
 web/                    Guest page assets (hls.js bundled locally)
 tools/ffmpeg/           get-ffmpeg.ps1 (binaries are not committed)
 tests/                  xUnit v3 tests (Core, Media incl. real-FFmpeg integration, Web)
-docs/                   Requirements, DECISIONS.md, CHANGELOG.md, OPERATOR-GUIDE.md
+docs/                   Requirements, DECISIONS.md, CHANGELOG.md, OPERATOR-GUIDE.md, proposals/
 ```
 
 ## Testing without a Windows PC
