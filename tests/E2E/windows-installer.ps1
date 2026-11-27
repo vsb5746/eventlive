@@ -119,15 +119,16 @@ function AsBasicUser([string]$name, [string]$commandLine, [int]$timeoutSec) {
         "@echo off",
         "whoami /groups /fo csv > `"$groups`"",
         $commandLine,
-        "echo %ERRORLEVEL%> `"$done.tmp`"",
+        # Redirection first: "echo 0> file" would mean "redirect stream 0" and write an empty file.
+        "> `"$done.tmp`" echo %ERRORLEVEL%",
         "move /y `"$done.tmp`" `"$done`" >nul"
     )
     Set-Content -Encoding ascii -Path $cmdFile -Value $lines
     & runas.exe /trustlevel:0x20000 "cmd.exe /c `"$cmdFile`""
     for ($i = 0; $i -lt $timeoutSec * 2 -and -not (Test-Path $done); $i++) { Start-Sleep -Milliseconds 500 }
-    $script:lastGroups = [string](Get-Content $groups -Raw -ErrorAction SilentlyContinue)
+    $script:lastGroups = "$(Get-Content $groups -Raw -ErrorAction SilentlyContinue)"
     if (-not (Test-Path $done)) { return "timeout" }
-    $code = ([string](Get-Content $done -Raw -ErrorAction SilentlyContinue)).Trim()
+    $code = "$(Get-Content $done -Raw -ErrorAction SilentlyContinue)".Trim()
     if (-not $code) { return "unknown" }
     return $code
 }
