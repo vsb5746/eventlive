@@ -113,7 +113,8 @@ public static class PipelineBuilder
             args.AddRange(["-map", "[vprev]", "-c:v", "mjpeg", "-q:v", "6", "-f", "mjpeg", "pipe:1"]);
         }
 
-        return new FfmpegCommand(args, Path.Combine(outputs.HlsDir, PlaylistName), masterPath, profile.EmitPreview);
+        return new FfmpegCommand(args, Path.Combine(outputs.HlsDir, PlaylistName), masterPath, profile.EmitPreview,
+            InputFromStdin: profile.Source.Kind == SourceKind.Phone);
     }
 
     /// <summary>Command that finalises a fragmented master into a normal MP4 (FR-REC-02).</summary>
@@ -170,6 +171,14 @@ public static class PipelineBuilder
                 AddSilence(args);
                 return ("0:v", "1:a");
             }
+            case SourceKind.Phone:
+                // FR-PHONE-03: MediaRecorder chunks arrive on stdin (fragmented MP4 from Safari, WebM from Chrome); the
+                // container is probed. genpts/discardcorrupt: a resumed stream starts mid-way (header + later fragment).
+                // FFmpeg turns off its 'q'-to-quit keyboard handling by itself when an input is pipe:0.
+                args.AddRange(["-thread_queue_size", "1024", "-fflags", "+genpts+discardcorrupt", "-i", "pipe:0"]);
+                if (src.NetworkHasAudio) return ("0:v", "0:a");
+                AddSilence(args);
+                return ("0:v", "1:a");
             case SourceKind.TestPattern:
                 args.AddRange(["-re", "-f", "lavfi", "-i", $"testsrc2=size={I(profile.CaptureWidth)}x{I(profile.CaptureHeight)}:rate={I(profile.Fps)}"]);
                 args.AddRange(["-re", "-f", "lavfi", "-i", "sine=frequency=1000:sample_rate=48000"]);

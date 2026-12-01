@@ -8,6 +8,11 @@ public enum SourceKind
     Network,
     /// <summary>Built-in colour bars + tone. Used for self-tests and CI.</summary>
     TestPattern,
+    /// <summary>
+    /// Phone camera page: the phone's browser streams MediaRecorder chunks (fragmented MP4 or WebM) to the PC,
+    /// which writes them to FFmpeg's stdin (docs/proposals/phone-camera.md, FR-PHONE-03).
+    /// </summary>
+    Phone,
 }
 
 public enum DeinterlaceMode { Auto, On, Off }
@@ -65,7 +70,7 @@ public sealed record SourceSpec
     /// <summary>Network camera URL (Kind = Network).</summary>
     public string? Url { get; init; }
 
-    /// <summary>Network sources: whether the stream carries audio (probe with ffprobe). If not, silence is generated.</summary>
+    /// <summary>Network/phone sources: whether the stream carries audio. If not, silence is generated.</summary>
     public bool NetworkHasAudio { get; init; } = true;
 
     /// <summary>Capture mode chosen by <c>CapabilitySelector</c>; null = let the driver decide.</summary>

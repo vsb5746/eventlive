@@ -166,4 +166,22 @@ public class PipelineBuilderTests
         // ProcessStartInfo.ArgumentList does the quoting; literal quotes would reach FFmpeg verbatim.
         PipelineBuilder.BuildLive(Dshow(), Out).Arguments.Should().NotContain(a => a.StartsWith('"'));
     }
+
+    [Theory]
+    [InlineData(true, "[0:a]")]
+    [InlineData(false, "[1:a]")]
+    public void Phone_source_reads_stdin_and_adds_silence_only_without_a_microphone(bool hasAudio, string audioLabel)
+    {
+        var p = Dshow() with { Source = new SourceSpec { Kind = SourceKind.Phone, NetworkHasAudio = hasAudio } };
+        var c = PipelineBuilder.BuildLive(p, Out);
+        c.InputFromStdin.Should().BeTrue("FR-PHONE-03: MediaRecorder chunks arrive on stdin");
+        c.Arguments.Should().ContainInOrder("-fflags", "+genpts+discardcorrupt", "-i", "pipe:0");
+        c.Arguments.Should().NotContain("-re");
+        c.Arguments.Count(a => a == "anullsrc=channel_layout=stereo:sample_rate=48000").Should().Be(hasAudio ? 0 : 1);
+        Graph(c).Should().Contain(audioLabel);
+    }
+
+    [Fact]
+    public void Other_sources_keep_stdin_for_the_graceful_quit_key() =>
+        PipelineBuilder.BuildLive(Dshow(), Out).InputFromStdin.Should().BeFalse();
 }

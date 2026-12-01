@@ -5,7 +5,8 @@ public sealed record FfmpegCommand(
     IReadOnlyList<string> Arguments,
     string? HlsPlaylistPath,
     string? MasterPath,
-    bool PreviewOnStdout)
+    bool PreviewOnStdout,
+    bool InputFromStdin = false)
 {
     /// <summary>For logs/diagnostics only — not a valid shell command line on every OS.</summary>
     public override string ToString() =>

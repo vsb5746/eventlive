@@ -1,5 +1,6 @@
 using EventStudio.Core;
 using EventStudio.Core.Media;
+using EventStudio.Media.Phone;
 using EventStudio.Media.Pipeline;
 using EventStudio.Media.Process;
 using Microsoft.Extensions.Logging;
@@ -11,7 +12,9 @@ namespace EventStudio.Media;
 /// M0 scope: start, stop, events. M1's LiveSessionService orchestrates this with the DB/web/state machine;
 /// M3 adds restart with back-off (FR-LIVE-07) using <see cref="LiveOutputs.ContinueAtSegment"/>.
 /// </summary>
-public sealed class LivePipelineRunner(FfmpegLocator locator, AppPaths paths, ILoggerFactory loggerFactory) : IAsyncDisposable
+/// <param name="phoneFeed">Source of phone camera video (FR-PHONE-03); only used for <see cref="SourceKind.Phone"/> profiles.</param>
+public sealed class LivePipelineRunner(FfmpegLocator locator, AppPaths paths, ILoggerFactory loggerFactory, PhoneFeed? phoneFeed = null)
+    : IAsyncDisposable
 {
     private readonly ILogger _logger = loggerFactory.CreateLogger<LivePipelineRunner>();
     private FfmpegProcess? _process;
@@ -66,6 +69,13 @@ public sealed class LivePipelineRunner(FfmpegLocator locator, AppPaths paths, IL
         p.Exited += (code, unexpected) => Exited?.Invoke(code, unexpected);
         _process = p;
         p.Start();
+        if (command.InputFromStdin)
+        {
+            var feed = phoneFeed ?? throw new InvalidOperationException("Phone camera is not available in this build.");
+            var input = p.InputStream!;
+            p.Exited += (_, _) => feed.Detach(input);
+            _ = feed.Attach(input);
+        }
         return command;
     }
 
