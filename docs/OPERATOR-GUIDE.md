@@ -30,6 +30,25 @@ Your events, recordings and settings are kept in `C:\ProgramData\EventStudio` (o
 folder is locked on your PC). **Portable alternative:** unzip **EventStudio-portable-win-x64** anywhere in your own
 folders and run `EventStudio.exe` — also no administrator needed, same firewall note.
 
+## Use a phone as the camera (no app needed)
+
+1. In EventStudio, go to **Studio**, choose the event, and set **Video source** to **Phone camera (web page)**.
+2. Press **Pair phone**. A QR code appears (it works once, for 10 minutes).
+3. Scan it with the phone's normal camera app. The EventStudio camera page opens in Safari (iPhone) or Chrome (Android).
+   Allow the camera and microphone when asked.
+4. On the phone press **Start camera**. The Studio shows "Phone sending video".
+5. Press **Go live** — on the phone (it asks you to confirm consent) or on the PC.
+6. During the event the phone can also do **Be right back**, **End event**, see how many are watching, and delete/pin
+   chat messages or post as the host.
+
+Tips: turn the phone sideways, use the back camera, plug it into a charger or power bank, and keep the page open with
+the screen on. If the phone loses signal or you switch apps, guests see "We'll be right back" and the stream returns
+when the page is open again. **Disconnect phone** on the PC stops the phone at once (pair again to reconnect).
+
+**Phones need a secure address.** Phones only allow the camera on `https://` pages, so set up your domain first
+(**Settings → Internet access**). Until then the phone page explains this instead of opening the camera.
+Optional: on the phone, "Add to Home Screen" gives the camera page an app icon.
+
 ## Let guests watch from anywhere (one-time setup)
 
 You need: a domain name you control, ports 80 and 443 forwarded to this PC, and a public (not shared/CGNAT) internet

@@ -6,7 +6,7 @@ third-party streaming services.
 
 Full requirements & design: [docs/EventStudio-Requirements-and-Design.md](docs/EventStudio-Requirements-and-Design.md)
 
-Planned (not built yet): [phone as camera via a web page](docs/proposals/phone-camera.md).
+Phone as camera via a web page: [design](docs/proposals/phone-camera.md) · [how to use](docs/OPERATOR-GUIDE.md).
 
 ## Status
 

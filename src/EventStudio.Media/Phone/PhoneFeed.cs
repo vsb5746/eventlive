@@ -8,12 +8,15 @@ namespace EventStudio.Media.Phone;
 /// Hands the phone's MediaRecorder chunks to whichever FFmpeg is currently running (FR-PHONE-03/05).
 /// <list type="bullet">
 /// <item>The web layer calls <see cref="BeginStreamAsync"/>, <see cref="WriteAsync"/> and <see cref="EndStream"/> for each
-/// phone connection ("generation"). Writes are awaited, so a slow FFmpeg slows the WebSocket and the phone sees a backlog.</item>
+/// phone recording ("generation"). Writes are awaited, so a slow FFmpeg slows the WebSocket and the phone sees a backlog.</item>
 /// <item>The pipeline runner calls <see cref="Attach"/> with FFmpeg's stdin each time it starts a phone pipeline.</item>
-/// <item>An FFmpeg started while the phone was already streaming first receives the stream header
-/// (<see cref="PhoneStreamHeader"/>), then the next fragment.</item>
-/// <item>A new phone connection is a new container, so an FFmpeg that already received data from the previous one is
-/// given end-of-input; the live session's self-healing (D-035) then starts a fresh FFmpeg, which attaches here.</item>
+/// <item>A new phone recording is a new container, so an FFmpeg that already has data from the previous one is given
+/// end-of-input; the live session's self-healing (D-035) then starts a fresh FFmpeg, which attaches here.</item>
+/// <item>An FFmpeg that starts while a recording is already under way (phone camera on before Go Live, FFmpeg restart)
+/// can't simply join mid-stream: browsers put a keyframe only at the start of a recording, so FFmpeg would decode
+/// nothing. The feed raises <see cref="FreshStreamRequested"/> (the phone page starts a new recording) and holds the
+/// FFmpeg for up to <see cref="FreshStreamWait"/>; if no new recording comes, it falls back to the stored container
+/// header + the latest fragments (<see cref="PhoneStreamHeader"/>), which works when fragments start with keyframes.</item>
 /// </list>
 /// </summary>
 public sealed class PhoneFeed(ILogger<PhoneFeed>? logger = null) : IPhoneVideoSink
@@ -29,6 +32,7 @@ public sealed class PhoneFeed(ILogger<PhoneFeed>? logger = null) : IPhoneVideoSi
     private byte[]? _header;
     private Stream? _stream;
     private long _streamGeneration = -1; // generation whose data has been written to _stream (-1: none yet)
+    private DateTimeOffset? _freshRequestedAt;
     private string? _mime;
     private DateTimeOffset? _connectedAt;
     private DateTimeOffset? _lastDataAt;
@@ -36,6 +40,12 @@ public sealed class PhoneFeed(ILogger<PhoneFeed>? logger = null) : IPhoneVideoSi
     private bool _connected;
 
     public event Action? StatusChanged;
+
+    /// <summary>The attached FFmpeg needs the start of a recording: the phone should start a new one.</summary>
+    public event Action? FreshStreamRequested;
+
+    /// <summary>How long a mid-stream FFmpeg waits for a new recording before using header + fragment instead.</summary>
+    public TimeSpan FreshStreamWait { get; set; } = TimeSpan.FromSeconds(4);
 
     public PhoneFeedStatus Status => new(_connected, _mime, _connectedAt, _lastDataAt, Interlocked.Read(ref _bytes), _stream is not null);
 
@@ -50,6 +60,7 @@ public sealed class PhoneFeed(ILogger<PhoneFeed>? logger = null) : IPhoneVideoSi
             _chunkIndex = 0;
             _header = null;
             _pending.Clear();
+            _freshRequestedAt = null;
             _mime = mimeType;
             _connected = true;
             _connectedAt = DateTimeOffset.UtcNow;
@@ -69,10 +80,11 @@ public sealed class PhoneFeed(ILogger<PhoneFeed>? logger = null) : IPhoneVideoSi
     public async Task WriteAsync(long generation, ReadOnlyMemory<byte> data, CancellationToken ct = default)
     {
         if (data.IsEmpty) return;
+        var request = false;
         await _io.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            if (generation != _generation) return; // a newer phone connection took over
+            if (generation != _generation) return; // a newer phone recording took over
             var index = _chunkIndex++;
             var bytes = data.ToArray();
             if (index == 0)
@@ -83,18 +95,14 @@ public sealed class PhoneFeed(ILogger<PhoneFeed>? logger = null) : IPhoneVideoSi
             }
             Interlocked.Add(ref _bytes, bytes.Length);
             _lastDataAt = DateTimeOffset.UtcNow;
-
-            if (_stream is null)
-            {
-                Enqueue(index, bytes);
-                return;
-            }
-            await SendAsync(index, bytes, ct).ConfigureAwait(false);
+            Enqueue(index, bytes);
+            request = await PumpAsync(ct).ConfigureAwait(false);
         }
         finally
         {
             _io.Release();
         }
+        if (request) RaiseFreshStreamRequested();
     }
 
     /// <summary>The phone disconnected or stopped recording. FFmpeg gets end-of-input so it flushes the last segment.</summary>
@@ -106,6 +114,7 @@ public sealed class PhoneFeed(ILogger<PhoneFeed>? logger = null) : IPhoneVideoSi
             if (generation != _generation) return;
             _connected = false;
             _pending.Clear();
+            _freshRequestedAt = null;
             if (_stream is not null && _streamGeneration != -1) EndInput();
         }
         finally
@@ -119,21 +128,22 @@ public sealed class PhoneFeed(ILogger<PhoneFeed>? logger = null) : IPhoneVideoSi
     /// <summary>Called by the pipeline runner when an FFmpeg that reads from stdin has started.</summary>
     public async Task Attach(Stream input)
     {
+        bool request;
         await _io.WaitAsync().ConfigureAwait(false);
         try
         {
             _stream = input;
             _streamGeneration = -1;
-            while (_stream is not null && _pending.Count > 0)
-            {
-                var (index, data) = _pending.Dequeue();
-                await SendAsync(index, data, CancellationToken.None).ConfigureAwait(false);
-            }
+            _freshRequestedAt = null;
+            _logger.LogInformation("FFmpeg attached to phone stream {Generation}: {Count} chunk(s) queued, first #{Index}",
+                _generation, _pending.Count, _pending.Count > 0 ? _pending.Peek().Index : -1);
+            request = await PumpAsync(CancellationToken.None).ConfigureAwait(false);
         }
         finally
         {
             _io.Release();
         }
+        if (request) RaiseFreshStreamRequested();
         StatusChanged?.Invoke();
     }
 
@@ -152,30 +162,48 @@ public sealed class PhoneFeed(ILogger<PhoneFeed>? logger = null) : IPhoneVideoSi
         StatusChanged?.Invoke();
     }
 
-    private async Task SendAsync(int index, byte[] data, CancellationToken ct)
+    /// <summary>Sends queued chunks to the attached FFmpeg. Returns true when the phone should start a new recording.</summary>
+    private async Task<bool> PumpAsync(CancellationToken ct)
     {
-        var stream = _stream!;
-        try
+        var request = false;
+        while (_stream is { } stream && _pending.Count > 0)
         {
-            if (_streamGeneration != _generation)
+            var (index, data) = _pending.Peek();
+            var resuming = _streamGeneration != _generation && index != 0;
+            if (resuming)
             {
-                // First data for this FFmpeg. Chunk 0 already starts with the header; any later chunk needs it first.
-                if (index != 0)
+                var now = DateTimeOffset.UtcNow;
+                if (_freshRequestedAt is null)
                 {
-                    if (_header is null) return; // can't resume without a header: wait for the phone's next recording
-                    await stream.WriteAsync(_header, ct).ConfigureAwait(false);
+                    _freshRequestedAt = now;
+                    request = true;
+                    _logger.LogInformation("FFmpeg started mid-stream: asking the phone for a new recording");
                 }
+                if (now - _freshRequestedAt < FreshStreamWait) break; // hold: the phone's new recording starts with a keyframe
+                if (_header is null) { _pending.Dequeue(); continue; } // can't resume without a header
+                _logger.LogInformation("No new recording from the phone: resuming with header + latest fragment");
+            }
+            try
+            {
+                if (resuming) await stream.WriteAsync(_header, ct).ConfigureAwait(false);
+                await stream.WriteAsync(data, ct).ConfigureAwait(false);
+                await stream.FlushAsync(ct).ConfigureAwait(false);
+                _pending.Dequeue();
                 _streamGeneration = _generation;
             }
-            await stream.WriteAsync(data, ct).ConfigureAwait(false);
-            await stream.FlushAsync(ct).ConfigureAwait(false);
+            catch (Exception ex) when (ex is IOException or ObjectDisposedException)
+            {
+                _logger.LogInformation("FFmpeg input closed; keeping phone video until the pipeline restarts");
+                _stream = null;
+            }
         }
-        catch (Exception ex) when (ex is IOException or ObjectDisposedException)
-        {
-            _logger.LogInformation("FFmpeg input closed; keeping phone video until the pipeline restarts");
-            _stream = null;
-            Enqueue(index, data);
-        }
+        return request;
+    }
+
+    private void RaiseFreshStreamRequested()
+    {
+        try { FreshStreamRequested?.Invoke(); }
+        catch (Exception ex) { _logger.LogWarning(ex, "Fresh stream request failed"); }
     }
 
     private void Enqueue(int index, byte[] data)

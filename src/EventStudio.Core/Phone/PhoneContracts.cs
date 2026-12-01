@@ -18,6 +18,9 @@ public interface IPhoneVideoSink
     PhoneFeedStatus Status { get; }
     event Action? StatusChanged;
 
+    /// <summary>A pipeline needs the start of a recording (keyframe): the phone page should begin a new one.</summary>
+    event Action? FreshStreamRequested;
+
     /// <summary>A phone started a new recording (new container). Returns the id its writes must carry.</summary>
     Task<long> BeginStreamAsync(string mimeType, CancellationToken ct = default);
 

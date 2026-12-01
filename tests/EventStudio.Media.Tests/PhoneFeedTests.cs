@@ -59,10 +59,35 @@ public class PhoneFeedTests
     }
 
     [Fact]
-    public async Task Ffmpeg_started_mid_stream_gets_header_then_the_next_fragment()
+    public async Task Ffmpeg_started_mid_stream_asks_the_phone_for_a_new_recording_and_waits_for_it()
     {
         var ct = TestContext.Current.CancellationToken;
-        var feed = new PhoneFeed();
+        var feed = new PhoneFeed { FreshStreamWait = TimeSpan.FromMinutes(1) };
+        var requests = 0;
+        feed.FreshStreamRequested += () => requests++;
+        var gen1 = await feed.BeginStreamAsync("video/webm", ct);
+        await feed.WriteAsync(gen1, Chunk0, ct);   // camera on before Go Live: no FFmpeg yet
+        for (byte i = 1; i <= 8; i++) await feed.WriteAsync(gen1, Fragment(i), ct); // chunk 0 falls out of the queue
+
+        var ffmpeg = new MemoryStream();
+        await feed.Attach(ffmpeg);                 // Go Live
+        requests.Should().Be(1);
+        await feed.WriteAsync(gen1, Fragment(9), ct);
+        ffmpeg.Length.Should().Be(0, "browsers put a keyframe only at the start of a recording: don't start FFmpeg mid-stream");
+        requests.Should().Be(1, "asked once");
+
+        var gen2 = await feed.BeginStreamAsync("video/webm", ct); // the phone page starts a new recording
+        ffmpeg.CanWrite.Should().BeTrue("the waiting FFmpeg has no data yet, so it keeps its input");
+        await feed.WriteAsync(gen2, Chunk0, ct);
+        await feed.WriteAsync(gen2, Fragment(1), ct);
+        ffmpeg.ToArray().Should().Equal([.. Chunk0, .. Fragment(1)]);
+    }
+
+    [Fact]
+    public async Task Without_a_new_recording_ffmpeg_resumes_from_header_and_latest_fragment()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var feed = new PhoneFeed { FreshStreamWait = TimeSpan.Zero };
         var first = new MemoryStream();
         await feed.Attach(first);
         var gen = await feed.BeginStreamAsync("video/mp4", ct);
@@ -111,7 +136,7 @@ public class PhoneFeedTests
     public async Task Only_the_latest_chunks_are_kept_while_no_ffmpeg_runs()
     {
         var ct = TestContext.Current.CancellationToken;
-        var feed = new PhoneFeed();
+        var feed = new PhoneFeed { FreshStreamWait = TimeSpan.Zero };
         var gen = await feed.BeginStreamAsync("video/mp4", ct);
         await feed.WriteAsync(gen, Chunk0, ct);
         for (byte i = 1; i <= 10; i++) await feed.WriteAsync(gen, Fragment(i), ct);

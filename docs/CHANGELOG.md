@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.6.0 — 2026-12-01 — Phone as camera (web page, no app)
+
+- **Use a phone as the camera**: Studio → Video source → "Phone camera (web page)" → **Pair phone** shows a QR code.
+  Scanning it opens the camera page on the phone (Safari on iPhone, Chrome on Android) — nothing to install, served
+  by EventStudio itself. The phone streams 720p (or 1080p) to the PC, which records the master and serves guests as
+  usual (FR-PHONE-01…07, D-043).
+- From the phone: Start camera, **Go live** (with the consent confirmation), **Be right back**, **End event**,
+  viewer count, chat moderation and posting as host. The Studio follows along.
+- If the phone drops out (signal, app switched, screen locked) guests see "We'll be right back" and the stream
+  returns by itself when the phone comes back. **Disconnect phone** on the PC locks the phone out at once.
+- Security: single-use pairing codes (10 minutes), one phone per event, its own cookie (separate from guest links),
+  same-origin checks, camera permission only on the camera page, nothing after the event has ended.
+- "Add to Home Screen" gives the page an app icon (PWA manifest).
+- Fixes found while testing: a guest opening the link in the first seconds after Go Live could get a blank player
+  (now retries); FFmpeg restarts within the same second could fail on the master file name; recordings from runs that
+  never got video are removed instead of being reported as failed.
+
 ## 0.5.2 — 2026-11-27 — Install without administrator rights
 
 - Installer now offers **Install for me only**: no administrator rights, installs to `%LocalAppData%\Programs`, Start-menu

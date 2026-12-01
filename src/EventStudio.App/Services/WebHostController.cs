@@ -29,12 +29,17 @@ public sealed class WebHostController(
     EngagementStore engagement,
     EventStudio.Web.Engagement.ChatService chat,
     EventStudio.Web.Engagement.ViewerTracker viewers,
+    EventStudio.Core.Phone.IPhoneVideoSink phoneVideo,
+    EventStudio.Core.Phone.IPhoneCameraController phoneControls,
     ILogger<WebHostController> logger) : IAsyncDisposable
 {
     private WebApplication? _web;
     private CancellationTokenSource? _renewal;
 
     public bool IsRunning => _web is not null;
+
+    /// <summary>Phone camera pairing of the running web server (FR-PHONE-01); null while it is stopped.</summary>
+    public EventStudio.Web.Camera.CameraAccessService? Cameras => _web?.Services.GetService<EventStudio.Web.Camera.CameraAccessService>();
     public string? LastError { get; private set; }
     public bool InternetMode => !string.IsNullOrWhiteSpace(settings.Domain);
 
@@ -66,6 +71,8 @@ public sealed class WebHostController(
                 b.Services.AddSingleton(engagement);
                 b.Services.AddSingleton(chat);     // shared with the desktop moderation panel
                 b.Services.AddSingleton(viewers);
+                b.Services.AddSingleton(phoneVideo);    // FR-PHONE-03
+                b.Services.AddSingleton(phoneControls); // FR-PHONE-04
             });
             await web.StartAsync();
             _web = web;

@@ -108,6 +108,7 @@ public sealed class CameraNotifier
         if (services.GetService<IPhoneVideoSink>() is { } sink)
         {
             sink.StatusChanged += () => _ = hub.Clients.All.SendAsync("Feed", sink.Status);
+            sink.FreshStreamRequested += () => _ = hub.Clients.All.SendAsync("NewRecording");
         }
     }
 }

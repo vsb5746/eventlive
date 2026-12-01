@@ -269,6 +269,7 @@ public sealed class CameraTests : IAsyncLifetime
         public List<long> Ended { get; } = [];
         public PhoneFeedStatus Status => new(Begun.Count > Ended.Count, Begun.LastOrDefault(), null, null, 0, false);
         public event Action? StatusChanged { add { } remove { } }
+        public event Action? FreshStreamRequested { add { } remove { } }
         public Task<long> BeginStreamAsync(string mimeType, CancellationToken ct = default) { lock (this) { Begun.Add(mimeType); return Task.FromResult(++_gen); } }
         public Task WriteAsync(long generation, ReadOnlyMemory<byte> data, CancellationToken ct = default) { lock (this) Chunks.Add((generation, data.ToArray())); return Task.CompletedTask; }
         public void EndStream(long generation) { lock (this) Ended.Add(generation); }

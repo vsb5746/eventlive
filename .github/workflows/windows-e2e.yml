@@ -110,6 +110,12 @@ jobs:
         shell: pwsh
         run: tests/E2E/windows-smoke.ps1 -AppDir "$PWD/publish" -OutDir "$PWD/e2e-out" -Source camera
 
+      - name: Phone camera – Edge with a fake camera plays the phone (FR-PHONE)
+        if: always()
+        timeout-minutes: 12
+        shell: pwsh
+        run: tests/E2E/windows-phone.ps1 -AppDir "$PWD/publish" -OutDir "$PWD/e2e-out/phone"
+
       - name: Setup wizard screenshots
         if: always()
         timeout-minutes: 6

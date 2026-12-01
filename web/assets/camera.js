@@ -8,13 +8,17 @@
   var CHUNK_MS = 1000;
   var BACKLOG_WARN = 4 * 1024 * 1024;   // ~4 s of 1080p waiting to be sent
   var BACKLOG_DROP = 10 * 1024 * 1024;  // give up on 1080p and fall back to 720p
+  // WebM first: Chromium delivers WebM every timeslice but holds MP4 back until the recording stops (measured,
+  // Chromium 2026). Safari only records MP4 and delivers it per timeslice.
   var MIME_PREFERENCE = [
-    'video/mp4;codecs=avc1.42E01E,mp4a.40.2', // iPhone Safari (and newer Chrome)
-    'video/mp4',
     'video/webm;codecs=h264,opus',           // Android Chrome, usually hardware-encoded
     'video/webm;codecs=vp8,opus',
-    'video/webm'
+    'video/webm',
+    'video/mp4;codecs=avc1.42E01E,mp4a.40.2', // iPhone Safari
+    'video/mp4'
   ];
+  var STALL_MS = 3500;          // no chunk this long after starting → this format doesn't stream here
+  var badMimes = {};
   var QUALITY = {
     '720': { width: 1280, height: 720, bps: 3000000 },
     '1080': { width: 1920, height: 1080, bps: 6000000 }
@@ -110,7 +114,8 @@
 
   function pickMime() {
     for (var i = 0; i < MIME_PREFERENCE.length; i++) {
-      if (MediaRecorder.isTypeSupported(MIME_PREFERENCE[i])) return MIME_PREFERENCE[i];
+      var m = MIME_PREFERENCE[i];
+      if (!badMimes[m] && MediaRecorder.isTypeSupported(m)) return m;
     }
     return '';
   }
@@ -169,9 +174,18 @@
       recorder = new MediaRecorder(stream);
     }
     var r = recorder;
+    var chunks = 0;
     r.ondataavailable = function (e) {
+      if (e.data && e.data.size > 0) chunks++;
       if (e.data && e.data.size > 0 && socket && socket.readyState === WebSocket.OPEN) socket.send(e.data);
     };
+    // Safety net: a format that doesn't deliver chunks while recording can't stream live — try the next one.
+    setTimeout(function () {
+      if (recorder !== r || chunks >= 2) return;
+      badMimes[mime] = true;
+      if (pickMime()) { warn('Switching video format for live streaming…'); newRecording(); }
+      else warn('This browser holds the video back while recording, so live streaming may lag. Try Chrome or Safari.');
+    }, STALL_MS + CHUNK_MS);
     r.onerror = function () { warn('Recording stopped unexpectedly — restarting.'); reconnectSoon(); };
     r.start(CHUNK_MS);
     var t = stream.getVideoTracks()[0].getSettings();
@@ -223,6 +237,14 @@
       startCamera();
     }, retryDelay);
     retryDelay = Math.min(retryDelay * 2, 10000);
+  }
+
+  function newRecording() {
+    // The PC started its encoder mid-stream and needs the start of a recording (a keyframe): same camera, new recording.
+    if (!wantCamera || !stream) return;
+    stopRecorder();
+    if (socket) { var ws = socket; socket = null; ws.onclose = null; ws.close(1000); }
+    openSocket();
   }
 
   function restartRecording() {
@@ -333,6 +355,9 @@
   $('camera-toggle').addEventListener('click', function () { if (wantCamera) stopCamera(); else { clearWarn(); startCamera(); } });
   $('go-live').addEventListener('click', function () {
     if (!wantCamera) { warn('Start the camera first.'); return; }
+    // PRIV-04: the same consent confirmation the PC's pre-flight checklist asks for, every time.
+    if (!window.confirm('Go live now?\n\nI confirm the hosts know this event is being streamed and recorded, ' +
+        'and guests have been told (consent).')) return;
     call('GoLive');
   });
   $('pause').addEventListener('click', function () { call('SetPaused', state !== 'paused'); });
@@ -360,6 +385,7 @@
     hub.on('ChatDeleted', function (id) { var li = document.querySelector('[data-id="' + Number(id) + '"]'); if (li) li.remove(); updateCount(); });
     hub.on('Pinned', setPinned);
     hub.on('Feed', showFeed);
+    hub.on('NewRecording', newRecording);
     hub.on('Unpaired', function () {
       stopCamera();
       showMessage('This phone was disconnected', [text('The camera was disconnected from EventStudio on the PC. To use it again, click '),
@@ -383,7 +409,9 @@
   }
 
   function showFeed(f) {
-    $('pc-status').textContent = !f ? '' : f.feedingPipeline ? 'EventStudio is receiving your video ✓' : f.connected ? 'EventStudio is connected.' : '';
+    $('pc-status').textContent = !f ? ''
+      : f.feedingPipeline ? 'EventStudio is receiving your video ✓'
+      : f.connected ? 'EventStudio sees this camera — ready to go live.' : '';
   }
 
   function addMessage(m) {

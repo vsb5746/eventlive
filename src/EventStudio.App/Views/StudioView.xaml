@@ -117,6 +117,7 @@
                 <TextBlock Text="e.g. rtsp://user:pass@192.168.1.50:554/stream1" Style="{StaticResource Hint}" />
               </StackPanel>
 
+              <StackPanel Visibility="{Binding IsLocalCapture, Converter={StaticResource BoolToVis}}">
               <TextBlock Style="{StaticResource SectionHeader}" Text="SIZE AND FRAME RATE" />
               <Grid>
                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="8" /><ColumnDefinition Width="80" /></Grid.ColumnDefinitions>
@@ -124,9 +125,12 @@
                 <ComboBox Grid.Column="2" ItemsSource="{Binding FpsOptions}" SelectedItem="{Binding SelectedFps}" HorizontalAlignment="Stretch" />
               </Grid>
               <TextBlock Text="25 fps avoids light flicker on 50 Hz power (Australia)." Style="{StaticResource Hint}" Margin="0,4,0,0" />
+              </StackPanel>
 
               <TextBlock Style="{StaticResource SectionHeader}" Text="STREAM QUALITY" />
               <ComboBox ItemsSource="{Binding Presets}" SelectedItem="{Binding SelectedPreset}" DisplayMemberPath="Label" HorizontalAlignment="Stretch" />
+
+              <StackPanel Visibility="{Binding IsLocalCapture, Converter={StaticResource BoolToVis}}">
 
               <TextBlock Style="{StaticResource SectionHeader}" Text="SOUND / PICTURE SYNC" />
               <DockPanel>
@@ -144,6 +148,31 @@
                   <CheckBox Content="Mirror image" IsChecked="{Binding Mirror}" Margin="0,10,0,0" />
                 </StackPanel>
               </Expander>
+              </StackPanel>
+            </StackPanel>
+
+            <!-- Phone camera (FR-PHONE-01/06): usable while live, so outside the settings lock -->
+            <StackPanel Visibility="{Binding IsPhone, Converter={StaticResource BoolToVis}}">
+              <TextBlock Style="{StaticResource SectionHeader}" Text="PHONE CAMERA" />
+              <TextBlock Text="{Binding PhoneStatus}" TextWrapping="Wrap" Foreground="{StaticResource Text}" />
+              <WrapPanel Margin="0,8,0,0">
+                <Button Style="{StaticResource PrimaryButton}" Command="{Binding PairPhoneCommand}" Margin="0,0,8,8">
+                  <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="&#xED14;" FontFamily="{StaticResource IconFont}" Margin="0,0,8,0" VerticalAlignment="Center" />
+                    <TextBlock Text="Pair phone" />
+                  </StackPanel>
+                </Button>
+                <Button Style="{StaticResource GhostButton}" Command="{Binding DisconnectPhoneCommand}" Content="Disconnect phone" Margin="0,0,0,8" />
+              </WrapPanel>
+              <Border Visibility="{Binding PhoneQr, Converter={StaticResource HasValue}}" Background="White" CornerRadius="14"
+                      Padding="10" HorizontalAlignment="Left" Margin="0,4,0,0">
+                <Image Source="{Binding PhoneQr}" Width="190" Height="190" RenderOptions.BitmapScalingMode="NearestNeighbor" />
+              </Border>
+              <TextBlock Text="{Binding PhoneHint}" TextWrapping="Wrap" Style="{StaticResource Hint}" Margin="0,6,0,0" />
+              <TextBox Text="{Binding PhonePairUrl, Mode=OneWay}" IsReadOnly="True" Margin="0,6,0,0" FontSize="11"
+                       Visibility="{Binding PhonePairUrl, Converter={StaticResource HasValue}}" />
+              <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,8,0,0"
+                         Text="On the phone: Start camera, then Go live — from the phone or from here. Keep the phone page open and plugged in." />
             </StackPanel>
           </StackPanel>
         </ScrollViewer>

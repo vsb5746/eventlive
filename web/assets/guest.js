@@ -101,7 +101,16 @@
       hls.on(window.Hls.Events.FRAG_LOADED, function () { $('reconnecting').hidden = true; });
       hls.on(window.Hls.Events.ERROR, function (_e, data) {
         if (!data.fatal) return;
-        if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) {
+        var D = window.Hls.ErrorDetails;
+        var noPlaylistYet = data.details === D.MANIFEST_LOAD_ERROR || data.details === D.MANIFEST_LOAD_TIMEOUT ||
+          data.details === D.MANIFEST_PARSING_ERROR;
+        if (noPlaylistYet) {
+          // Just after Go Live the first segment may not exist yet: start the player again (startLoad can't
+          // recover without a playlist).
+          $('reconnecting').hidden = false;
+          currentSrc = null;
+          setTimeout(function () { if (info && (info.state === 'live' || info.state === 'paused' || info.state === 'replay')) startPlayer(info); }, 2000);
+        } else if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) {
           $('reconnecting').hidden = false;
           setTimeout(function () { if (hls) hls.startLoad(); }, 2000);
         } else if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR) {
@@ -116,6 +125,19 @@
       play();
     }
   }
+
+  // Safari's own HLS player (iPhone/iPad): retry when the playlist isn't there yet or the stream hiccups.
+  video.addEventListener('error', function () {
+    if (useHlsJs || !nativeHls || !currentSrc) return;
+    $('reconnecting').hidden = false;
+    var src = currentSrc;
+    setTimeout(function () {
+      if (currentSrc !== src) return;
+      video.src = src;
+      play();
+    }, 3000);
+  });
+  video.addEventListener('playing', function () { if (!useHlsJs) $('reconnecting').hidden = true; });
 
   function play() {
     var p = video.play();

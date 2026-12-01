@@ -17,6 +17,7 @@ using EventStudio.Data;
 using EventStudio.Media;
 using EventStudio.Media.Devices;
 using EventStudio.Media.Encoders;
+using EventStudio.Media.Phone;
 using EventStudio.Media.Pipeline;
 using EventStudio.Media.Process;
 using Microsoft.Extensions.Logging;
@@ -40,6 +41,7 @@ public sealed partial class StudioViewModel : ObservableObject
     private readonly AppPaths _paths;
     private readonly ILogger<StudioViewModel> _logger;
     private readonly WebHostController _web;
+    private readonly PhoneFeed _phone;
     private readonly FfmpegLocator _locator;
     private readonly DispatcherTimer _health;
     private readonly Dispatcher _ui;
@@ -55,9 +57,10 @@ public sealed partial class StudioViewModel : ObservableObject
     public StudioViewModel(
         IDeviceService devices, IEncoderProbe encoderProbe, LivePipelineRunner runner, LiveSessionService live,
         EventService events, LinkService links, AppSettings settings, SettingsStore store, AppPaths paths,
-        ModerationViewModel moderation, WebHostController web, FfmpegLocator locator, ILogger<StudioViewModel> logger)
+        ModerationViewModel moderation, WebHostController web, FfmpegLocator locator, PhoneFeed phone, ILogger<StudioViewModel> logger)
     {
         Moderation = moderation;
+        _phone = phone;
         _web = web;
         _locator = locator;
         _devices = devices;
@@ -94,6 +97,7 @@ public sealed partial class StudioViewModel : ObservableObject
         _live.MasterFinalised += (id, ok) => _ui.BeginInvoke(() =>
             StatusMessage = ok ? "Recording saved and finalised. Open it from the Events screen." : "Recording saved, but finalising failed — the file is still playable. See the log.");
         _events.EventChanged += _ => _ui.BeginInvoke(async () => await RefreshEventsAsync());
+        _phone.StatusChanged += () => _ui.BeginInvoke(UpdatePhoneStatus);
 
         _clock = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background, (_, _) => OnClockTick(), _ui);
         _health = new DispatcherTimer(TimeSpan.FromSeconds(10), DispatcherPriority.Background, async (_, _) => await CheckHealthAsync(), _ui);
@@ -108,6 +112,7 @@ public sealed partial class StudioViewModel : ObservableObject
     [
         new(SourceKind.DirectShow, "Camera / capture dongle"),
         new(SourceKind.Network, "Network camera (RTSP/SRT/RTMP)"),
+        new(SourceKind.Phone, "Phone camera (web page)"),
         new(SourceKind.TestPattern, "Test pattern (no camera)"),
     ];
     public ObservableCollection<LiveEvent> StudioEvents { get; } = [];
@@ -125,11 +130,14 @@ public sealed partial class StudioViewModel : ObservableObject
     public partial LiveEvent? SelectedEvent { get; set; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsDirectShow), nameof(IsNetwork))]
+    [NotifyPropertyChangedFor(nameof(IsDirectShow), nameof(IsNetwork), nameof(IsPhone), nameof(IsLocalCapture))]
     public partial SourceKindOption SelectedSourceKind { get; set; }
 
     public bool IsDirectShow => SelectedSourceKind.Kind == SourceKind.DirectShow;
     public bool IsNetwork => SelectedSourceKind.Kind == SourceKind.Network;
+    public bool IsPhone => SelectedSourceKind.Kind == SourceKind.Phone;
+    /// <summary>Capture size/frame rate/sync settings apply to cameras on this PC, not to the phone (it sends its own).</summary>
+    public bool IsLocalCapture => !IsPhone;
 
     [ObservableProperty] public partial DeviceOption? SelectedVideo { get; set; }
     [ObservableProperty] public partial DeviceOption? SelectedAudio { get; set; }
@@ -363,6 +371,10 @@ public sealed partial class StudioViewModel : ObservableObject
             var devices = await _devices.ListDevicesAsync();
             devicePresent = SelectedVideo?.Device is { } v && devices.Any(d => d.Name == v.Name && d.Kind.HasFlag(DeviceKind.Video));
         }
+        else if (SelectedSourceKind.Kind == SourceKind.Phone)
+        {
+            devicePresent = _phone.Status.Connected; // the phone page must be sending before going live
+        }
         var expected = e.ViewerCap is { } cap ? Math.Min(cap, e.ExpectedViewers) : e.ExpectedViewers;
         var items = HealthRules.Preflight(new PreflightInput(
             SelectedSourceKind.Kind, devicePresent, SelectedAudio?.Device is not null, _locator.FindFfmpeg() is not null,
@@ -463,6 +475,10 @@ public sealed partial class StudioViewModel : ObservableObject
                 break;
             case SourceKind.Network:
                 source = new SourceSpec { Kind = SourceKind.Network, Url = NetworkUrl.Trim() };
+                break;
+            case SourceKind.Phone:
+                // The page always sends an audio track (a silent one if the microphone is refused).
+                source = new SourceSpec { Kind = SourceKind.Phone, NetworkHasAudio = true };
                 break;
             default:
                 source = SourceSpec.TestPattern();
@@ -704,6 +720,103 @@ public sealed partial class StudioViewModel : ObservableObject
     }
 
     /// <summary>Self-test: choose the source without operator input (test pattern unless a camera is requested and present).</summary>
+    // ---- phone camera (FR-PHONE-01/04/06) ---------------------------------------------------
+    [ObservableProperty] public partial ImageSource? PhoneQr { get; set; }
+    [ObservableProperty] public partial string? PhonePairUrl { get; set; }
+    [ObservableProperty] public partial string? PhoneHint { get; set; }
+    [ObservableProperty] public partial string PhoneStatus { get; set; } = "No phone connected. Press \"Pair phone\" and scan the QR code with the phone.";
+    [ObservableProperty] public partial bool PhoneConnected { get; set; }
+
+    /// <summary>Shows a single-use QR code (10 minutes) that opens the camera page on the phone, signed in to this event.</summary>
+    [RelayCommand]
+    private void PairPhone()
+    {
+        ClearError();
+        var e = _live.LiveEventId is { } liveId ? StudioEvents.FirstOrDefault(x => x.Id == liveId) ?? SelectedEvent : SelectedEvent;
+        if (e is null) { ReportError("Choose an event first.", "Pick the event in the list above, then press Pair phone."); return; }
+        if (_web.Cameras is not { } cameras) { ReportError("The guest web server isn't running.", "Check Settings → Internet access, then try again."); return; }
+        PhonePairUrl = $"{_links.BaseUrl}/camera/pair/{cameras.CreatePairingCode(e.Id)}";
+        PhoneQr = ToImage(EventService.QrPng(PhonePairUrl, 6));
+        PhoneHint = _links.IsLanOnly
+            ? "⚠ Phones only allow the camera on secure https:// addresses. Set up your domain in Settings → Internet access first — " +
+              "until then the phone shows how to fix it."
+            : $"Scan with the phone's camera app within 10 minutes (works once). The phone streams to \"{e.Title}\" only.";
+    }
+
+    /// <summary>FR-PHONE-06: the phone loses access at once; pair again to reconnect.</summary>
+    [RelayCommand]
+    private async Task DisconnectPhoneAsync()
+    {
+        var id = _live.LiveEventId ?? SelectedEvent?.Id;
+        if (id is null || _web.Cameras is not { } cameras) return;
+        await cameras.DisconnectAsync(id.Value);
+        PhoneQr = null;
+        PhonePairUrl = null;
+        PhoneHint = null;
+        StatusMessage = "Phone disconnected. Press \"Pair phone\" to connect a phone again.";
+    }
+
+    private void UpdatePhoneStatus()
+    {
+        var s = _phone.Status;
+        PhoneConnected = s.Connected;
+        if (s.Connected)
+        {
+            PhoneQr = null; // paired: the QR has done its job
+            PhoneHint = null;
+        }
+        PhoneStatus = !s.Connected
+            ? "No phone connected. Press \"Pair phone\" and scan the QR code with the phone."
+            : s.LastDataAt is null ? "📱 Phone connected — waiting for video…"
+            : $"📱 Phone sending video ({s.BytesReceived / 1_000_000.0:0} MB received){(s.FeedingPipeline ? " — on air" : "")}";
+    }
+
+    /// <summary>Phone pressed Go Live (FR-PHONE-04). The phone page has asked for the consent confirmation (PRIV-04).</summary>
+    public async Task<string?> GoLiveFromPhoneAsync(Guid eventId)
+    {
+        if (IsLive) return _live.LiveEventId == eventId ? null : "Another event is live on the PC. End it there first.";
+        if (IsBusy) return "EventStudio is busy — try again in a moment.";
+        if (InterruptedEvent is { } stuck && stuck.Id != eventId) return $"\"{stuck.Title}\" is still on air. End or resume it on the PC first.";
+        if (_locator.FindFfmpeg() is null) return "FFmpeg is missing on the PC. Reinstall EventStudio.";
+        if (!_phone.Status.Connected) return "Start the camera on this phone first.";
+        await RefreshEventsAsync();
+        Select(eventId);
+        SelectedSourceKind = SourceKinds.First(k => k.Kind == SourceKind.Phone);
+        await StartAsync(eventId);
+        return IsLive ? null : ErrorMessage ?? "Could not go live — check EventStudio on the PC.";
+    }
+
+    public async Task<string?> SetPausedFromPhoneAsync(Guid eventId, bool paused)
+    {
+        if (!IsLive || _live.LiveEventId != eventId) return "This event isn't live.";
+        if (IsPaused != paused) await TogglePauseAsync();
+        return IsPaused == paused ? null : ErrorMessage ?? "Could not change pause.";
+    }
+
+    public async Task<string?> EndFromPhoneAsync(Guid eventId)
+    {
+        if (_live.LiveEventId != eventId && InterruptedEvent?.Id != eventId) return "This event isn't live.";
+        await EndCoreAsync(confirm: false);
+        return null;
+    }
+
+    private static BitmapImage ToImage(byte[] png)
+    {
+        var bmp = new BitmapImage();
+        bmp.BeginInit();
+        bmp.CacheOption = BitmapCacheOption.OnLoad;
+        bmp.StreamSource = new MemoryStream(png);
+        bmp.EndInit();
+        bmp.Freeze();
+        return bmp;
+    }
+
+    /// <summary>Self-test "phone" mode: the phone page (driven by the E2E script) streams and presses Go Live.</summary>
+    public void UsePhoneSource()
+    {
+        SelectedSourceKind = SourceKinds.First(s => s.Kind == SourceKind.Phone);
+    }
+
     public void UseSelfTestSource(bool useCamera)
     {
         var kind = useCamera && VideoDevices.Count > 0 ? SourceKind.DirectShow : SourceKind.TestPattern;

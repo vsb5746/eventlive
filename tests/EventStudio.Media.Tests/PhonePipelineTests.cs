@@ -71,11 +71,17 @@ public class PhonePipelineTests
         await WaitForAsync(() => Segments() > afterMp4, ct, because: () => $"segments {Segments()} (before {afterMp4}); ffmpeg: {string.Join(" | ", runner.RecentLog)}");
         var beforeCrash = Segments();
 
-        // 4. FFmpeg dies mid-stream; the restarted FFmpeg resumes from the stored WebM header + next cluster.
+        // 4. FFmpeg dies mid-stream. The restarted FFmpeg asks for a new recording (it can't join mid-stream: browsers
+        //    put a keyframe only at the start of a recording) and the phone starts one, as the phone page does.
+        var requested = 0;
+        feed.FreshStreamRequested += () => Interlocked.Increment(ref requested);
         SysProcess.GetProcessById(GetPid(runner)).Kill();
         await WaitForAsync(() => exited == 2 && !runner.IsRunning, ct);
         runner.Start("phone", Profile, freshPlaylist: false, continuePlaylist: true);
-        foreach (var c in webmChunks.Skip(half)) await WriteAsync(feed, gen2, c, ct);
+        await WriteAsync(feed, gen2, webmChunks[half], ct);
+        await WaitForAsync(() => requested == 1, ct);
+        var gen3 = await feed.BeginStreamAsync("video/webm", ct);
+        foreach (var c in webmChunks) await WriteAsync(feed, gen3, c, ct);
         await WaitForAsync(() => Segments() > beforeCrash, ct, because: () => $"segments {Segments()} (before crash {beforeCrash}); ffmpeg: {string.Join(" | ", runner.RecentLog)}");
         feed.Status.FeedingPipeline.Should().BeTrue();
 
@@ -84,7 +90,7 @@ public class PhonePipelineTests
         playlist.Should().Contain("#EXT-X-ENDLIST");
         var seconds = playlist.Split('\n').Where(l => l.StartsWith("#EXTINF:"))
             .Sum(l => double.Parse(l[8..].TrimEnd(','), System.Globalization.CultureInfo.InvariantCulture));
-        seconds.Should().BeInRange(12, 40, "about 8 s of MP4 + 8 s of WebM (a resume may repeat or skip a moment, never minutes)");
+        seconds.Should().BeInRange(14, 40, "about 8 s of MP4 + 4 s + 8 s of WebM (a restart may skip a moment, never minutes)");
     }
 
     private static async Task WriteAsync(PhoneFeed feed, long gen, byte[] chunk, CancellationToken ct)
