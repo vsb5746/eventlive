@@ -95,8 +95,15 @@ public sealed class CameraNotifier
         cameras.Disconnected += e => _ = G(e, "Unpaired", null);
         events.EventChanged += e => _ = Task.Run(async () =>
         {
-            var ev = await events.GetAsync(e);
-            if (ev is not null) await G(e, "State", ev.State.ToString().ToLowerInvariant());
+            try
+            {
+                var ev = await events.GetAsync(e);
+                if (ev is not null) await G(e, "State", ev.State.ToString().ToLowerInvariant());
+            }
+            catch (Exception ex) when (ex is ObjectDisposedException or InvalidOperationException)
+            {
+                // The web server is shutting down; nothing to tell.
+            }
         });
         if (services.GetService<IPhoneVideoSink>() is { } sink)
         {

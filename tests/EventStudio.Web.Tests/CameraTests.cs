@@ -249,7 +249,9 @@ public sealed class CameraTests : IAsyncLifetime
         await using var hub = CameraHub(phone.Jar);
         await hub.StartAsync(ct);
         await _cameras.DisconnectAsync(_event.Id, ct);
-        await FluentActions.Awaiting(() => hub.InvokeAsync<string?>("GoLive", ct)).Should().ThrowAsync<HubException>();
+        // Refused per call (HubException) or, if the disconnect lands while the connection is still being set up,
+        // the connection itself is closed (the call is cancelled). Either way nothing reaches the controller.
+        await FluentActions.Awaiting(() => hub.InvokeAsync<string?>("GoLive", ct)).Should().ThrowAsync<Exception>();
         _controller.Calls.Should().BeEmpty();
     }
 

@@ -60,17 +60,25 @@ internal static partial class CameraEndpoints
             if (!IsAllowedMime(mime)) { ctx.Response.StatusCode = StatusCodes.Status400BadRequest; return; }
             if (services.GetService<IPhoneVideoSink>() is not { } sink) { ctx.Response.StatusCode = StatusCodes.Status503ServiceUnavailable; return; }
 
-            using var ws = await ctx.WebSockets.AcceptWebSocketAsync();
-            await ReceiveAsync(ws, ticket, mime, sink, cameras, log, ct);
+            // Listen for "Disconnect phone" before accepting, then re-check access: a disconnect in between can't be missed.
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            void OnDisconnected(Guid eventId) { if (eventId == ticket.EventId) cts.Cancel(); }
+            cameras.Disconnected += OnDisconnected;
+            try
+            {
+                using var ws = await ctx.WebSockets.AcceptWebSocketAsync();
+                if (await cameras.AuthenticateAsync(ctx, ct) is null) cts.Cancel();
+                await ReceiveAsync(ws, mime, sink, log, cts.Token);
+            }
+            finally
+            {
+                cameras.Disconnected -= OnDisconnected;
+            }
         });
     }
 
-    private static async Task ReceiveAsync(WebSocket ws, CameraTicket ticket, string mime, IPhoneVideoSink sink, CameraAccessService cameras,
-        ILogger log, CancellationToken requestAborted)
+    private static async Task ReceiveAsync(WebSocket ws, string mime, IPhoneVideoSink sink, ILogger log, CancellationToken token)
     {
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(requestAborted);
-        void OnDisconnected(Guid eventId) { if (eventId == ticket.EventId) cts.Cancel(); }
-        cameras.Disconnected += OnDisconnected;
         var gen = await sink.BeginStreamAsync(mime, CancellationToken.None);
         var buffer = new byte[64 * 1024];
         using var message = new MemoryStream();
@@ -78,7 +86,7 @@ internal static partial class CameraEndpoints
         {
             while (ws.State == WebSocketState.Open)
             {
-                var r = await ws.ReceiveAsync(buffer, cts.Token);
+                var r = await ws.ReceiveAsync(buffer, token);
                 if (r.MessageType == WebSocketMessageType.Close) break;
                 message.Write(buffer, 0, r.Count);
                 if (message.Length > MaxChunkBytes)
@@ -89,7 +97,7 @@ internal static partial class CameraEndpoints
                 if (!r.EndOfMessage) continue;
                 if (r.MessageType == WebSocketMessageType.Binary)
                 {
-                    await sink.WriteAsync(gen, message.GetBuffer().AsMemory(0, (int)message.Length), cts.Token);
+                    await sink.WriteAsync(gen, message.GetBuffer().AsMemory(0, (int)message.Length), token);
                 }
                 message.SetLength(0);
             }
@@ -100,7 +108,6 @@ internal static partial class CameraEndpoints
         }
         finally
         {
-            cameras.Disconnected -= OnDisconnected;
             sink.EndStream(gen);
             // Complete the close handshake (also when the phone started it), so the page sees a clean close, not 1006.
             if (ws.State is WebSocketState.Open or WebSocketState.CloseReceived)
