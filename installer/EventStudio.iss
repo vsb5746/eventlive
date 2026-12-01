@@ -6,6 +6,10 @@
 #ifndef AppVersion
   #define AppVersion "0.0.0"
 #endif
+#ifndef Compression
+  ; CI test builds pass /DCompression=lzma2/fast (much quicker); release builds keep the smallest download.
+  #define Compression "lzma2/max"
+#endif
 #ifndef PublishDir
   #define PublishDir "..\publish"
 #endif
@@ -37,7 +41,7 @@ PrivilegesRequired=admin
 PrivilegesRequiredOverridesAllowed=dialog commandline
 UsedUserAreasWarning=no
 WizardStyle=modern
-Compression=lzma2/max
+Compression={#Compression}
 SolidCompression=yes
 CloseApplications=yes
 RestartApplications=no

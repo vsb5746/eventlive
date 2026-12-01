@@ -4,7 +4,7 @@
 
 ## Install EventStudio
 
-1. Download **EventStudio-Setup** from the latest green **Windows E2E** run on `main` (GitHub → Actions), unzip it and
+1. Download **EventStudio-Setup** from the latest green **Installer test** run on `main` (GitHub → Actions), unzip it and
    run `EventStudio-Setup-x.y.z.exe`. Windows SmartScreen: **More info → Run anyway** (the installer is not signed yet).
 2. The installer asks **who to install for**:
    - **Install for all users (recommended)** — needs an administrator once. Installs to Program Files and allows

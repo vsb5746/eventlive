@@ -24,7 +24,7 @@ public internet address from your provider (steps 3–6).
 
 ## 1. Install EventStudio
 
-1. On GitHub: **Actions → Windows E2E →** the newest run on **main** with a green tick → **Artifacts →
+1. On GitHub: **Actions → Installer test →** the newest run on **main** with a green tick → **Artifacts →
    EventStudio-Setup**. Unzip it.
 2. Run `EventStudio-Setup-0.6.0.exe`. Windows SmartScreen warns because the installer isn't signed yet:
    **More info → Run anyway**.

@@ -1,8 +1,16 @@
 name: CI
 
+# Every push: build + all unit and integration tests on Linux and Windows (~3 min).
+# Both use the FFmpeg the app ships (newest BtbN release line), so FFmpeg flags are tested against the real version.
+# The long Windows checks (Windows E2E, Installer test) run on pull requests to main and on main (D-044).
 on:
   push:
-  pull_request:
+    paths-ignore: ["docs/**", "**/*.md"]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   build-test:
@@ -11,15 +19,38 @@ jobs:
       matrix:
         os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      DOTNET_NOLOGO: true
     steps:
       - uses: actions/checkout@v4
+
+      - name: .NET, NuGet cache and FFmpeg (Windows)
+        if: runner.os == 'Windows'
+        uses: ./.github/actions/windows-setup
+
       - uses: actions/setup-dotnet@v4
+        if: runner.os == 'Linux'
         with:
           global-json-file: global.json
-      # Same FFmpeg release line as the Windows build the app ships (tools/ffmpeg/get-ffmpeg.ps1), so FFmpeg flags are
-      # tested against the version guests' streams really go through (the distro's FFmpeg is older).
-      - name: Install FFmpeg (integration tests, newest BtbN release build)
+      - uses: actions/cache@v4
         if: runner.os == 'Linux'
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('Directory.Packages.props', '**/*.csproj', 'global.json') }}
+          restore-keys: nuget-${{ runner.os }}-
+      - name: Cache week
+        if: runner.os == 'Linux'
+        id: week
+        run: echo "week=$(date +%G-%V)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        if: runner.os == 'Linux'
+        id: ffmpeg
+        with:
+          path: /tmp/ff
+          key: ffmpeg-linux-${{ steps.week.outputs.week }}
+      - name: Install FFmpeg (newest BtbN release build, same line as the Windows build)
+        if: runner.os == 'Linux' && steps.ffmpeg.outputs.cache-hit != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -27,8 +58,12 @@ jobs:
             | grep -E '^ffmpeg-n[0-9]+\.[0-9]+-latest-linux64-gpl-[0-9.]+\.tar\.xz$' | sort -V | tail -1)
           curl -sSL -o /tmp/ff.tar.xz "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/$name"
           mkdir -p /tmp/ff && tar -xf /tmp/ff.tar.xz -C /tmp/ff --strip-components=1
+      - name: FFmpeg on PATH (Linux)
+        if: runner.os == 'Linux'
+        run: |
           echo "/tmp/ff/bin" >> "$GITHUB_PATH"
           /tmp/ff/bin/ffmpeg -hide_banner -version | head -1
+
       - name: Build
         run: dotnet build EventStudio.sln -c Release
       - name: Test
