@@ -40,6 +40,9 @@ public sealed class FfmpegProcess : IAsyncDisposable
     public event Action<int, bool>? Exited;
 
     public FfmpegCommand Command => _command;
+
+    /// <summary>FFmpeg's stdin when the command reads its input from it (phone camera); otherwise null.</summary>
+    public Stream? InputStream => _command.InputFromStdin ? _process?.StandardInput.BaseStream : null;
     public bool IsRunning => _process is { HasExited: false };
     public int? ProcessId => _process?.Id;
 
@@ -131,10 +134,18 @@ public sealed class FfmpegProcess : IAsyncDisposable
         _stopRequested = true;
         try
         {
-            await p.StandardInput.WriteAsync('q').ConfigureAwait(false);
-            await p.StandardInput.FlushAsync().ConfigureAwait(false);
+            if (_command.InputFromStdin)
+            {
+                // stdin carries the video: end of input makes FFmpeg flush every output and exit.
+                p.StandardInput.Close();
+            }
+            else
+            {
+                await p.StandardInput.WriteAsync('q').ConfigureAwait(false);
+                await p.StandardInput.FlushAsync().ConfigureAwait(false);
+            }
         }
-        catch (IOException) { /* already closing */ }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException) { /* already closing */ }
 
         using var cts = new CancellationTokenSource(timeout ?? TimeSpan.FromSeconds(15));
         try

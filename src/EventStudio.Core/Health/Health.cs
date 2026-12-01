@@ -50,6 +50,10 @@ public static class HealthRules
 
         items.Add(i.Source == SourceKind.TestPattern
             ? new("Camera", CheckStatus.Warning, "Test pattern selected — guests will see colour bars, not your camera.")
+            : i.Source == SourceKind.Phone
+                ? i.VideoDevicePresent
+                    ? new("Camera", CheckStatus.Ok, "Phone camera connected and sending.")
+                    : new("Camera", CheckStatus.Fail, "No phone is sending video. Pair a phone and press Start camera on it.", Critical: true)
             : i.VideoDevicePresent
                 ? new("Camera", CheckStatus.Ok, "Camera found.")
                 : new("Camera", CheckStatus.Fail, "The selected camera is not connected. Plug it in and press Refresh.", Critical: true));

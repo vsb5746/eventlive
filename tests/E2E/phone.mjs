@@ -1,0 +1,130 @@
+// Phone camera end to end (FR-PHONE-01…06) against the real desktop app.
+// Plays the phone in Microsoft Edge with Chromium's fake camera + microphone, and a guest in a second browser context.
+// Usage: node phone.mjs <pairUrl> <guestUrl> <outDir> [msedge|chromium]
+// Writes phone-result.json and touches phone-live.flag / phone-ended.flag so the PowerShell wrapper can screenshot the app.
+import { chromium } from 'playwright';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const [pairUrl, guestUrl, outDir = '.', channel = 'msedge'] = process.argv.slice(2);
+const flag = name => writeFileSync(join(outDir, name), String(Date.now()));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const result = { pairUrl, guestUrl, channel, ok: false, steps: [] };
+const step = s => { result.steps.push(s); console.log('[phone]', s); };
+const logs = [];
+
+const browser = await chromium.launch({
+  ...(channel === 'chromium' ? {} : { channel }),
+  args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required'],
+});
+try {
+  const phoneCtx = await browser.newContext({
+    viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, permissions: ['camera', 'microphone'],
+  });
+  const phone = await phoneCtx.newPage();
+  phone.on('console', m => logs.push(`[phone ${m.type()}] ${m.text()}`));
+  phone.on('pageerror', e => logs.push(`[phone pageerror] ${e.message}`));
+  phone.on('dialog', d => d.accept()); // consent (PRIV-04) and End confirmations
+  const pill = () => phone.textContent('#state-pill');
+  const waitPill = (text, timeout = 30_000) =>
+    phone.waitForFunction(t => document.querySelector('#state-pill').textContent === t, text, { timeout });
+
+  // 1. Scan the QR → paired camera page.
+  await phone.goto(pairUrl);
+  await phone.waitForSelector('#view-camera:not([hidden])', { timeout: 15_000 });
+  result.landedOn = new URL(phone.url()).pathname;
+  step('paired');
+
+  // 2. Start camera → video flows to the PC.
+  await phone.click('#camera-toggle');
+  await phone.waitForSelector('#send-badge:not([hidden])', { timeout: 20_000 });
+  result.sending = await phone.textContent('#status');
+  await phone.waitForFunction(() => document.querySelector('#pc-status').textContent.includes('ready to go live'), null, { timeout: 20_000 })
+    .then(() => { result.pcSeesCamera = true; }, () => { result.pcSeesCamera = false; });
+  step('camera started');
+  // Real use: the camera runs for a while before the operator goes live, so the PC's encoder starts mid-recording.
+  await sleep(10_000);
+
+  // 3. Go live from the phone (consent dialog accepted).
+  await phone.click('#go-live');
+  await waitPill('Live', 45_000);
+  flag('phone-live.flag');
+  await phone.waitForFunction(() => document.querySelector('#pc-status').textContent.includes('receiving'), null, { timeout: 20_000 })
+    .then(() => { result.pcReceiving = true; }, () => { result.pcReceiving = false; });
+  step('live');
+  await sleep(2_000);
+  await phone.screenshot({ path: join(outDir, 'phone-live.png') });
+
+  // 4. Guest watches; measure first frame and delay (HLS program-date-time; excludes the phone's own ~1 s chunking).
+  const guestCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const guest = await guestCtx.newPage();
+  guest.on('pageerror', e => logs.push(`[guest pageerror] ${e.message}`));
+  const t0 = Date.now();
+  await guest.goto(guestUrl);
+  await guest.waitForFunction(() => { const v = document.querySelector('video'); return v && v.readyState >= 3 && v.currentTime > 0.2; },
+    null, { timeout: 45_000, polling: 100 });
+  result.guestFirstFrameMs = Date.now() - t0;
+  await sleep(6_000);
+  result.guestLatencyMs = await guest.evaluate(async () => {
+    const v = document.querySelector('video');
+    const h = window.esHls;
+    try {
+      const text = await (await fetch(h ? h.url : v.currentSrc, { cache: 'no-store' })).text();
+      const m = text.match(/#EXT-X-PROGRAM-DATE-TIME:(\S+)/);
+      return m ? Math.round(Date.now() - (Date.parse(m[1]) + v.currentTime * 1000)) : null;
+    } catch { return null; }
+  });
+  result.guestVideo = await guest.evaluate(() => { const v = document.querySelector('video'); return `${v.videoWidth}x${v.videoHeight}`; });
+  step('guest playing');
+
+  // 5. Host message from the phone reaches the guest.
+  await phone.click('#chat-panel summary');
+  await phone.fill('#host-input', 'Hello from the phone camera!');
+  await phone.click('#host-form button');
+  await guest.waitForFunction(() => document.body.textContent.includes('Hello from the phone camera!'), null, { timeout: 15_000 });
+  result.hostChatToGuest = true;
+  await guest.screenshot({ path: join(outDir, 'guest-live.png') });
+  await phone.screenshot({ path: join(outDir, 'phone-chat.png') });
+  step('host chat');
+
+  // 6. Be right back from the phone, and back.
+  await phone.click('#pause');
+  await waitPill('Be right back');
+  await guest.waitForSelector('#paused-overlay:not([hidden])', { timeout: 15_000 });
+  await phone.click('#pause');
+  await waitPill('Live');
+  result.pauseFromPhone = true;
+  step('pause and resume');
+
+  // 7. Phone stops sending (app switched, signal lost): guests get "We'll be right back" by themselves,
+  //    and the stream comes back when the camera restarts (FR-PHONE-05, D-035).
+  await phone.click('#camera-toggle');
+  await guest.waitForSelector('#paused-overlay:not([hidden])', { timeout: 90_000 });
+  result.autoPausedWhenPhoneStopped = true;
+  await phone.click('#camera-toggle');
+  await waitPill('Live', 90_000);
+  await guest.waitForSelector('#paused-overlay[hidden]', { state: 'attached', timeout: 30_000 });
+  result.recoveredAfterPhoneReturned = true;
+  step('recovered');
+  await sleep(4_000);
+
+  // 8. End from the phone → guest page switches to the replay without reloading.
+  await phone.click('#end');
+  await waitPill('Ended', 60_000);
+  flag('phone-ended.flag');
+  await guest.waitForSelector('#replay-badge:not([hidden])', { timeout: 60_000 });
+  result.guestReplay = true;
+  result.cameraOffAfterEnd = await phone.evaluate(() => !document.querySelector('#preview').srcObject);
+  await phone.screenshot({ path: join(outDir, 'phone-ended.png') });
+  await guest.screenshot({ path: join(outDir, 'guest-replay.png') });
+  step('ended');
+  result.ok = Boolean(result.pcSeesCamera && result.pcReceiving && result.cameraOffAfterEnd);
+} catch (e) {
+  result.error = String(e && e.message || e).split('\n')[0];
+} finally {
+  result.logs = logs.filter(l => /error|warn/i.test(l)).slice(-20);
+  writeFileSync(join(outDir, 'phone-result.json'), JSON.stringify(result, null, 2));
+  console.log(JSON.stringify(result, null, 2));
+  await browser.close();
+  process.exit(result.ok ? 0 : 1);
+}

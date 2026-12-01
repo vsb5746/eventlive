@@ -99,6 +99,42 @@ public sealed partial class ShellViewModel : ObservableObject
     /// Unattended end-to-end check: creates a test event, goes live, writes <c>selftest.json</c> (guest link) to the
     /// data folder, and optionally ends after <paramref name="endAfterSeconds"/>.
     /// </summary>
+    /// <summary>
+    /// Phone camera self-test (FR-PHONE): a test event, the phone source selected and a pairing link written to
+    /// <c>selftest-phone.json</c>. The E2E script opens it in a browser with a fake camera, starts the camera and goes live
+    /// from the phone page; the app reacts exactly as it does to a real phone.
+    /// </summary>
+    public async Task PreparePhoneSelfTestAsync(Services.WebHostController web)
+    {
+        var e = await _events.CreateAsync(new LiveEvent
+        {
+            Title = $"Phone self-test {DateTime.Now:yyyy-MM-dd HH:mm}",
+            Type = EventType.Other,
+            StartsAtUtc = DateTime.UtcNow,
+            TimeZoneId = EventText.SystemIanaZoneId(),
+            HostMessage = "This is an automatic EventStudio phone camera self-test.",
+        });
+        var access = (await _events.GetActiveAccessAsync(e.Id))!;
+        var link = _events.LinkUrl(_links.BaseUrl, e, access);
+        await Events.LoadAsync();
+        await Studio.RefreshEventsAsync();
+        Studio.Select(e.Id);
+        Studio.UsePhoneSource();
+        SelectedTab = StudioTab;
+        Studio.PairPhoneCommand.Execute(null); // shows the QR like the operator would
+        var code = web.Cameras?.CreatePairingCode(e.Id);
+        string Local(string url) => url.Replace(new Uri(url).Authority, $"localhost:{new Uri(url).Port}", StringComparison.Ordinal);
+        var lan = _links.LanBaseUrl;
+        await File.WriteAllTextAsync(Path.Combine(_paths.DataRoot, "selftest-phone.json"), JsonSerializer.Serialize(new
+        {
+            eventId = e.Id,
+            localPairUrl = code is null ? null : Local($"{lan}/camera/pair/{code}"),
+            localGuestUrl = Local(link),
+            error = code is null ? "web server not running" : null,
+        }));
+        _logger.LogInformation("Phone self-test ready for {Event}", e.Id);
+    }
+
     public async Task RunSelfTestAsync(bool useCamera, int? endAfterSeconds)
     {
         var e = await _events.CreateAsync(new LiveEvent

@@ -87,6 +87,9 @@ public partial class App : Application
         builder.Services.AddSingleton(new FfmpegLocator(settings.FfmpegPath));
         builder.Services.AddSingleton<IDeviceService, DshowDeviceService>();
         builder.Services.AddSingleton<IEncoderProbe, EncoderProbe>();
+        builder.Services.AddSingleton<EventStudio.Media.Phone.PhoneFeed>(); // phone camera video (FR-PHONE-03)
+        builder.Services.AddSingleton<EventStudio.Core.Phone.IPhoneVideoSink>(sp => sp.GetRequiredService<EventStudio.Media.Phone.PhoneFeed>());
+        builder.Services.AddSingleton<EventStudio.Core.Phone.IPhoneCameraController, PhoneCameraController>();
         builder.Services.AddSingleton<LivePipelineRunner>();
         builder.Services.AddSingleton<LiveSessionService>();
         builder.Services.AddSingleton<AcmeChallengeStore>();
@@ -154,6 +157,7 @@ public partial class App : Application
         await shell.InitializeAsync();
 
         // Automation: "--self-test" (test pattern) or "--self-test=camera" creates a test event and goes live on its own;
+        // "--self-test=phone" creates one and a phone pairing link for the E2E script (FR-PHONE);
         // "--self-test-end-after=N" ends it after N seconds. Used by the Windows E2E workflow.
         var selfTest = e.Args.FirstOrDefault(a => a.StartsWith("--self-test", StringComparison.OrdinalIgnoreCase) && !a.Contains("-end-after"));
         if (selfTest is not null)
@@ -161,7 +165,15 @@ public partial class App : Application
             var endAfter = e.Args.Select(a => a.StartsWith("--self-test-end-after=", StringComparison.OrdinalIgnoreCase)
                 && int.TryParse(a.Split('=')[1], out var n) ? n : (int?)null).FirstOrDefault(x => x is not null);
             Log.Information("Self-test requested: {Arg} (end after {EndAfter}s)", selfTest, endAfter);
-            await shell.RunSelfTestAsync(selfTest.EndsWith("=camera", StringComparison.OrdinalIgnoreCase), endAfter);
+            if (selfTest.EndsWith("=phone", StringComparison.OrdinalIgnoreCase))
+            {
+                // The E2E script plays the phone: it opens the pairing link with a fake camera and presses Go Live.
+                await shell.PreparePhoneSelfTestAsync(_host.Services.GetRequiredService<WebHostController>());
+            }
+            else
+            {
+                await shell.RunSelfTestAsync(selfTest.EndsWith("=camera", StringComparison.OrdinalIgnoreCase), endAfter);
+            }
         }
         else if (LiveSessionService.ReadMarker(paths) is { ClosedByOperator: false } marker && shell.Studio.InterruptedEvent?.Id == marker.EventId)
         {

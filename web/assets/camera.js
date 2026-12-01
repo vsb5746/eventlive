@@ -1,0 +1,474 @@
+// EventStudio phone camera page (FR-PHONE-02/04/05, docs/proposals/phone-camera.md).
+// Captures camera + mic, records 1-second MediaRecorder chunks and streams them to the PC over a WebSocket;
+// live controls and chat go over the /hubs/camera SignalR hub. No external requests; strict CSP (no inline script).
+// All text from the server is inserted with textContent (SEC-07).
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var CHUNK_MS = 1000;
+  var BACKLOG_WARN = 4 * 1024 * 1024;   // ~4 s of 1080p waiting to be sent
+  var BACKLOG_DROP = 10 * 1024 * 1024;  // give up on 1080p and fall back to 720p
+  // WebM first: Chromium delivers WebM every timeslice but holds MP4 back until the recording stops (measured,
+  // Chromium 2026). Safari only records MP4 and delivers it per timeslice.
+  var MIME_PREFERENCE = [
+    'video/webm;codecs=h264,opus',           // Android Chrome, usually hardware-encoded
+    'video/webm;codecs=vp8,opus',
+    'video/webm',
+    'video/mp4;codecs=avc1.42E01E,mp4a.40.2', // iPhone Safari
+    'video/mp4'
+  ];
+  var STALL_MS = 3500;          // no chunk this long after starting → this format doesn't stream here
+  var badMimes = {};
+  var QUALITY = {
+    '720': { width: 1280, height: 720, bps: 3000000 },
+    '1080': { width: 1920, height: 1080, bps: 6000000 }
+  };
+
+  var state = 'scheduled', facing = 'environment', micMuted = false;
+  var stream = null, recorder = null, socket = null, hub = null, wakeLock = null;
+  var wantCamera = false, retryTimer = null, retryDelay = 2000, backlogTimer = null, silentCtx = null;
+
+  // ---------------------------------------------------------------- start-up
+  function showMessage(title, html) {
+    $('view-camera').hidden = true;
+    $('view-message').hidden = false;
+    $('msg-title').textContent = title;
+    if (html) { $('msg-text').textContent = ''; html.forEach(function (n) { $('msg-text').appendChild(n); }); }
+  }
+  function text(t) { return document.createTextNode(t); }
+  function bold(t) { var b = document.createElement('b'); b.textContent = t; return b; }
+
+  function start() {
+    var failed = new URLSearchParams(location.search).get('pair') === 'failed';
+    if (failed) history.replaceState(null, '', '/camera');
+    fetch('/camera/api/session', { cache: 'no-store', credentials: 'same-origin' }).then(function (r) {
+      return r.json().then(function (j) { return { ok: r.ok, body: j }; });
+    }).then(function (res) {
+      if (!res.ok) {
+        showMessage(failed ? 'That QR code has expired' : 'Use this phone as a camera', failed
+          ? [text('QR codes work once and for 10 minutes. On the PC, click '), bold('Use a phone as camera'), text(' again and scan the new code.')]
+          : null);
+        return;
+      }
+      if (!window.isSecureContext || !navigator.mediaDevices || !window.MediaRecorder) {
+        showMessage('This page needs a secure address', [
+          text('Phones only allow the camera on '), bold('https://'), text(' pages. In EventStudio on the PC, set up '),
+          bold('Settings → Internet access'), text(' (your domain), then scan the QR code again.')]);
+        return;
+      }
+      $('view-message').hidden = true;
+      $('view-camera').hidden = false;
+      $('event-title').textContent = res.body.title;
+      setState(res.body.state);
+      connectHub();
+      watchBattery();
+      watchOrientation();
+    }).catch(function () {
+      showMessage('Can\'t reach EventStudio', [text('Check that the PC is on and EventStudio is open, then reload this page.')]);
+    });
+  }
+
+  // ---------------------------------------------------------------- camera + mic
+  function constraints(withAudio) {
+    var q = QUALITY[$('quality').value];
+    return {
+      video: { facingMode: { ideal: facing }, width: { ideal: q.width }, height: { ideal: q.height }, frameRate: { ideal: 30, max: 30 } },
+      audio: withAudio ? { echoCancellation: false, noiseSuppression: false, autoGainControl: true } : false
+    };
+  }
+
+  function openCamera() {
+    return navigator.mediaDevices.getUserMedia(constraints(true)).catch(function (err) {
+      if (err && (err.name === 'NotAllowedError' || err.name === 'NotFoundError')) {
+        // Mic refused or missing: carry on with video and a silent track (the PC's pipeline expects audio).
+        return navigator.mediaDevices.getUserMedia(constraints(false)).then(function (s) {
+          warn('No microphone access — guests will hear silence. Allow the microphone in the browser settings to fix this.');
+          return s;
+        });
+      }
+      throw err;
+    }).then(function (s) {
+      if (s.getAudioTracks().length === 0) s.addTrack(silentTrack());
+      s.getAudioTracks().forEach(function (t) { t.enabled = !micMuted; });
+      return s;
+    });
+  }
+
+  function silentTrack() {
+    var Ctx = window.AudioContext || window.webkitAudioContext;
+    silentCtx = silentCtx || new Ctx();
+    var dest = silentCtx.createMediaStreamDestination();
+    var osc = silentCtx.createOscillator();
+    var gain = silentCtx.createGain();
+    gain.gain.value = 0;
+    osc.connect(gain).connect(dest);
+    osc.start();
+    return dest.stream.getAudioTracks()[0];
+  }
+
+  function stopTracks() {
+    if (stream) stream.getTracks().forEach(function (t) { t.stop(); });
+    stream = null;
+    $('preview').srcObject = null;
+  }
+
+  function pickMime() {
+    for (var i = 0; i < MIME_PREFERENCE.length; i++) {
+      var m = MIME_PREFERENCE[i];
+      if (!badMimes[m] && MediaRecorder.isTypeSupported(m)) return m;
+    }
+    return '';
+  }
+
+  // ---------------------------------------------------------------- streaming (FR-PHONE-02/05)
+  function startCamera() {
+    wantCamera = true;
+    clearTimeout(retryTimer);
+    setStatus('Starting camera…');
+    var p = stream ? Promise.resolve(stream) : openCamera();
+    p.then(function (s) {
+      stream = s;
+      $('preview').srcObject = s;
+      var v = s.getVideoTracks()[0];
+      v.onended = function () { if (wantCamera) { warn('The camera stopped (another app may be using it).'); reconnectSoon(); } };
+      openSocket();
+      requestWakeLock();
+      updateButtons();
+    }).catch(function (err) {
+      wantCamera = false;
+      updateButtons();
+      setStatus('Camera is off.');
+      warn(err && err.name === 'NotAllowedError'
+        ? 'Camera access was refused. Allow the camera for this site in the browser settings, then try again.'
+        : 'Could not start the camera: ' + (err && err.message ? err.message : err));
+    });
+  }
+
+  function openSocket() {
+    var mime = pickMime();
+    if (!mime) { warn('This browser can\'t record video. Use Safari on iPhone or Chrome on Android.'); return; }
+    var url = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/camera/ingest?mime=' + encodeURIComponent(mime);
+    var ws = new WebSocket(url);
+    ws.binaryType = 'arraybuffer';
+    socket = ws;
+    setStatus('Connecting to EventStudio…');
+    ws.onopen = function () {
+      if (socket !== ws) return;
+      retryDelay = 2000;
+      startRecorder(mime);
+    };
+    ws.onclose = function () {
+      if (socket !== ws) return;
+      socket = null;
+      stopRecorder();
+      if (wantCamera) reconnectSoon();
+    };
+    ws.onerror = function () { /* onclose follows */ };
+  }
+
+  function startRecorder(mime) {
+    var q = QUALITY[$('quality').value];
+    try {
+      recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: q.bps, audioBitsPerSecond: 128000 });
+    } catch (e) {
+      recorder = new MediaRecorder(stream);
+    }
+    var r = recorder;
+    var chunks = 0;
+    r.ondataavailable = function (e) {
+      if (e.data && e.data.size > 0) chunks++;
+      if (e.data && e.data.size > 0 && socket && socket.readyState === WebSocket.OPEN) socket.send(e.data);
+    };
+    // Safety net: a format that doesn't deliver chunks while recording can't stream live — try the next one.
+    setTimeout(function () {
+      if (recorder !== r || chunks >= 2) return;
+      badMimes[mime] = true;
+      if (pickMime()) { warn('Switching video format for live streaming…'); newRecording(); }
+      else warn('This browser holds the video back while recording, so live streaming may lag. Try Chrome or Safari.');
+    }, STALL_MS + CHUNK_MS);
+    r.onerror = function () { warn('Recording stopped unexpectedly — restarting.'); reconnectSoon(); };
+    r.start(CHUNK_MS);
+    var t = stream.getVideoTracks()[0].getSettings();
+    setStatus('Sending ' + (t.width && t.height ? t.width + '×' + t.height : '') + (t.frameRate ? ' @ ' + Math.round(t.frameRate) + ' fps' : '') + ' to EventStudio.');
+    clearWarn();
+    $('send-badge').hidden = false;
+    watchBacklog();
+  }
+
+  function stopRecorder() {
+    clearInterval(backlogTimer);
+    if (recorder && recorder.state !== 'inactive') { try { recorder.stop(); } catch (e) { /* already stopped */ } }
+    recorder = null;
+    $('send-badge').hidden = true;
+  }
+
+  function stopCamera() {
+    wantCamera = false;
+    clearTimeout(retryTimer);
+    var ws = socket;
+    socket = null;
+    if (recorder && recorder.state !== 'inactive') {
+      // Send the last chunk, then close cleanly.
+      var r = recorder;
+      r.onstop = function () { setTimeout(function () { if (ws) ws.close(1000); }, 300); };
+      r.ondataavailable = function (e) { if (e.data && e.data.size > 0 && ws && ws.readyState === WebSocket.OPEN) ws.send(e.data); };
+      try { r.stop(); } catch (e) { if (ws) ws.close(1000); }
+    } else if (ws) {
+      ws.close(1000);
+    }
+    recorder = null;
+    clearInterval(backlogTimer);
+    $('send-badge').hidden = true;
+    stopTracks();
+    releaseWakeLock();
+    setStatus('Camera is off.');
+    updateButtons();
+  }
+
+  function reconnectSoon() {
+    stopRecorder();
+    if (socket) { var ws = socket; socket = null; try { ws.close(); } catch (e) { /* ignore */ } }
+    if (!wantCamera) return;
+    setStatus('Connection lost — reconnecting in ' + Math.round(retryDelay / 1000) + ' s…');
+    clearTimeout(retryTimer);
+    retryTimer = setTimeout(function () {
+      if (!wantCamera) return;
+      if (stream && stream.getVideoTracks()[0].readyState === 'ended') stopTracks();
+      startCamera();
+    }, retryDelay);
+    retryDelay = Math.min(retryDelay * 2, 10000);
+  }
+
+  function newRecording() {
+    // The PC started its encoder mid-stream and needs the start of a recording (a keyframe): same camera, new recording.
+    if (!wantCamera || !stream) return;
+    stopRecorder();
+    if (socket) { var ws = socket; socket = null; ws.onclose = null; ws.close(1000); }
+    openSocket();
+  }
+
+  function restartRecording() {
+    // New quality or camera: a new recording (new container) is sent; the PC switches over by itself.
+    if (!wantCamera) return;
+    stopRecorder();
+    if (socket) { var ws = socket; socket = null; ws.onclose = null; ws.close(1000); }
+    stopTracks();
+    startCamera();
+  }
+
+  function watchBacklog() {
+    clearInterval(backlogTimer);
+    backlogTimer = setInterval(function () {
+      if (!socket) return;
+      var b = socket.bufferedAmount;
+      var badge = $('send-badge');
+      badge.classList.toggle('weak', b > BACKLOG_WARN);
+      $('send-text').textContent = b > BACKLOG_WARN ? 'Weak connection' : (state === 'live' ? 'LIVE' : 'Sending');
+      if (b > BACKLOG_DROP && $('quality').value === '1080') {
+        $('quality').value = '720';
+        warn('Connection too slow for 1080p — switched to 720p.');
+        restartRecording();
+      } else if (b > BACKLOG_WARN) {
+        warn('Weak connection: video is arriving late. Move closer to the Wi-Fi or use 720p.');
+      }
+    }, 1000);
+  }
+
+  // ---------------------------------------------------------------- screen + battery + orientation
+  function requestWakeLock() {
+    if (!('wakeLock' in navigator) || wakeLock) return;
+    navigator.wakeLock.request('screen').then(function (l) {
+      wakeLock = l;
+      l.addEventListener('release', function () { wakeLock = null; });
+    }).catch(function () { /* not allowed now; asked again when visible */ });
+  }
+  function releaseWakeLock() { if (wakeLock) { wakeLock.release(); wakeLock = null; } }
+
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible' && wantCamera) {
+      requestWakeLock();
+      if (!socket || !stream || stream.getVideoTracks()[0].readyState === 'ended') {
+        warn('The page was in the background, so the camera paused. Reconnecting…');
+        reconnectSoon();
+      }
+    }
+  });
+
+  function watchBattery() {
+    if (!navigator.getBattery) return;
+    navigator.getBattery().then(function (b) {
+      function show() {
+        var pct = Math.round(b.level * 100);
+        var chip = $('battery');
+        chip.hidden = false;
+        chip.textContent = (b.charging ? '⚡ ' : '🔋 ') + pct + '%';
+        chip.classList.toggle('low', pct <= 20 && !b.charging);
+        if (pct <= 20 && !b.charging && wantCamera) warn('Battery low (' + pct + '%) — plug in a charger or power bank.');
+      }
+      show();
+      b.addEventListener('levelchange', show);
+      b.addEventListener('chargingchange', show);
+    });
+  }
+
+  function watchOrientation() {
+    var mq = window.matchMedia('(orientation: portrait)');
+    function show() { $('rotate-hint').hidden = !mq.matches || !wantCamera; }
+    if (mq.addEventListener) mq.addEventListener('change', show);
+    show();
+    setInterval(show, 2000);
+  }
+
+  // ---------------------------------------------------------------- controls (FR-PHONE-04)
+  function setState(s) {
+    state = s;
+    var pill = $('state-pill');
+    pill.className = 'pill' + (s === 'live' ? ' live' : s === 'paused' ? ' paused' : s === 'ended' ? ' ended' : '');
+    pill.textContent = s === 'live' ? 'Live' : s === 'paused' ? 'Be right back' : s === 'ended' ? 'Ended' : 'Not live yet';
+    $('send-badge').classList.toggle('live', s === 'live');
+    if (s === 'ended') {
+      stopCamera();
+      setStatus('The event has ended. Thank you!');
+    }
+    updateButtons();
+  }
+
+  function updateButtons() {
+    var onAir = state === 'live' || state === 'paused';
+    $('camera-toggle').textContent = wantCamera ? 'Stop camera' : 'Start camera';
+    $('camera-toggle').className = 'btn big ' + (wantCamera ? 'ghost' : 'primary');
+    $('camera-toggle').hidden = state === 'ended';
+    $('go-live').hidden = onAir || state === 'ended';
+    $('go-live').disabled = !wantCamera;
+    $('pause').hidden = !onAir;
+    $('pause').textContent = state === 'paused' ? 'Back live' : 'Be right back';
+    $('end').hidden = !onAir;
+    $('quality').disabled = false;
+  }
+
+  function call(method, arg) {
+    if (!hub) return;
+    var p = arg === undefined ? hub.invoke(method) : hub.invoke(method, arg);
+    p.then(function (msg) { if (msg) warn(msg); }).catch(function (e) { warn(e && e.message ? e.message.replace(/^.*HubException: /, '') : 'Not connected to EventStudio.'); });
+  }
+
+  $('camera-toggle').addEventListener('click', function () { if (wantCamera) stopCamera(); else { clearWarn(); startCamera(); } });
+  $('go-live').addEventListener('click', function () {
+    if (!wantCamera) { warn('Start the camera first.'); return; }
+    // PRIV-04: the same consent confirmation the PC's pre-flight checklist asks for, every time.
+    if (!window.confirm('Go live now?\n\nI confirm the hosts know this event is being streamed and recorded, ' +
+        'and guests have been told (consent).')) return;
+    call('GoLive');
+  });
+  $('pause').addEventListener('click', function () { call('SetPaused', state !== 'paused'); });
+  $('end').addEventListener('click', function () {
+    if (window.confirm('End the event for everyone? Guests will see the replay (if enabled). This can\'t be undone.')) call('End');
+  });
+  $('flip').addEventListener('click', function () {
+    facing = facing === 'environment' ? 'user' : 'environment';
+    if (wantCamera) restartRecording();
+  });
+  $('mute').addEventListener('click', function () {
+    micMuted = !micMuted;
+    $('mute').classList.toggle('off', micMuted);
+    $('mute').setAttribute('aria-label', micMuted ? 'Unmute microphone' : 'Mute microphone');
+    if (stream) stream.getAudioTracks().forEach(function (t) { t.enabled = !micMuted; });
+  });
+  $('quality').addEventListener('change', function () { if (wantCamera) restartRecording(); });
+
+  // ---------------------------------------------------------------- hub: state, viewers, chat, PC status
+  function connectHub() {
+    hub = new signalR.HubConnectionBuilder().withUrl('/hubs/camera').withAutomaticReconnect([0, 2000, 5000, 10000, 10000]).build();
+    hub.on('State', setState);
+    hub.on('Viewers', function (n) { $('viewers').textContent = '👀 ' + n; });
+    hub.on('Chat', addMessage);
+    hub.on('ChatDeleted', function (id) { var li = document.querySelector('[data-id="' + Number(id) + '"]'); if (li) li.remove(); updateCount(); });
+    hub.on('Pinned', setPinned);
+    hub.on('Feed', showFeed);
+    hub.on('NewRecording', newRecording);
+    hub.on('Unpaired', function () {
+      stopCamera();
+      showMessage('This phone was disconnected', [text('The camera was disconnected from EventStudio on the PC. To use it again, click '),
+        bold('Use a phone as camera'), text(' on the PC and scan the new QR code.')]);
+    });
+    hub.onreconnected(loadSnapshot);
+    hub.start().then(loadSnapshot).catch(function () { warn('Live controls are not connected — reload the page.'); });
+  }
+
+  function loadSnapshot() {
+    hub.invoke('Snapshot').then(function (s) {
+      if (!s) return;
+      $('event-title').textContent = s.title;
+      setState(s.state);
+      $('viewers').textContent = '👀 ' + s.viewers;
+      $('messages').textContent = '';
+      s.chat.forEach(addMessage);
+      setPinned(s.pinned);
+      showFeed(s.feed);
+    }).catch(function () { /* the next reconnect tries again */ });
+  }
+
+  function showFeed(f) {
+    $('pc-status').textContent = !f ? ''
+      : f.feedingPipeline ? 'EventStudio is receiving your video ✓'
+      : f.connected ? 'EventStudio sees this camera — ready to go live.' : '';
+  }
+
+  function addMessage(m) {
+    var li = document.createElement('li');
+    li.dataset.id = String(m.id);
+    if (m.isHost) li.className = 'host';
+    var body = document.createElement('span');
+    body.className = 'text';
+    var who = document.createElement('span');
+    who.className = 'who';
+    who.textContent = m.author;
+    body.appendChild(who);
+    body.appendChild(document.createTextNode(m.text));
+    var pin = document.createElement('button');
+    pin.type = 'button'; pin.className = 'act'; pin.textContent = '📌'; pin.setAttribute('aria-label', 'Pin message');
+    pin.addEventListener('click', function () { call('PinChat', m.id); });
+    var del = document.createElement('button');
+    del.type = 'button'; del.className = 'act'; del.textContent = '🗑'; del.setAttribute('aria-label', 'Delete for everyone');
+    del.addEventListener('click', function () { if (window.confirm('Delete this message for everyone?')) call('DeleteChat', m.id); });
+    li.appendChild(body); li.appendChild(pin); li.appendChild(del);
+    var list = $('messages');
+    var atBottom = list.scrollTop + list.clientHeight >= list.scrollHeight - 30;
+    list.appendChild(li);
+    while (list.children.length > 200) list.removeChild(list.firstChild);
+    if (atBottom) list.scrollTop = list.scrollHeight;
+    updateCount();
+  }
+
+  function setPinned(m) {
+    var p = $('pinned');
+    p.hidden = !m;
+    p.textContent = m ? m.author + ': ' + m.text : '';
+  }
+
+  function updateCount() { $('chat-count').textContent = String($('messages').children.length); }
+
+  $('host-form').addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    var t = $('host-input').value.trim();
+    if (!t) return;
+    call('SendAsHost', t);
+    $('host-input').value = '';
+  });
+
+  // ---------------------------------------------------------------- messages
+  var warnTimer = null;
+  function setStatus(t) { $('status').textContent = t; }
+  function warn(t) {
+    var w = $('warning');
+    w.textContent = t;
+    w.hidden = false;
+    clearTimeout(warnTimer);
+    warnTimer = setTimeout(clearWarn, 12000);
+  }
+  function clearWarn() { $('warning').hidden = true; }
+
+  window.addEventListener('pagehide', function () { if (wantCamera) stopCamera(); });
+
+  start();
+})();

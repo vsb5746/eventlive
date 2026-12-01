@@ -65,4 +65,13 @@ public class HealthRulesTests
         w.Select(x => x.Key).Should().BeEquivalentTo(["battery", "update", "cpu"]);
         HealthRules.Live(Good with { OnBattery = true }, isLive: false, 0).Should().BeEmpty("battery only matters while live");
     }
+
+    [Fact]
+    public void Phone_source_needs_a_phone_that_is_sending()
+    {
+        var off = HealthRules.Preflight(Input(source: SourceKind.Phone, device: false));
+        HealthRules.CanStart(off).Should().BeFalse();
+        off.Should().Contain(x => x.Name == "Camera" && x.Message.Contains("phone"));
+        HealthRules.CanStart(HealthRules.Preflight(Input(source: SourceKind.Phone))).Should().BeTrue();
+    }
 }

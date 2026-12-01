@@ -1,0 +1,149 @@
+using EventStudio.Media.Phone;
+
+namespace EventStudio.Media.Tests;
+
+/// <summary>FR-PHONE-03/05: header detection and routing of phone chunks to FFmpeg's stdin.</summary>
+public class PhoneFeedTests
+{
+    private static byte[] Box(string type, int payload) =>
+        [.. BitConverter.GetBytes(System.Buffers.Binary.BinaryPrimitives.ReverseEndianness(8 + payload)),
+         .. System.Text.Encoding.ASCII.GetBytes(type), .. new byte[payload]];
+
+    [Fact]
+    public void Mp4_header_ends_before_first_moof()
+    {
+        byte[] chunk = [.. Box("ftyp", 8), .. Box("moov", 20), .. Box("moof", 4), .. Box("mdat", 10)];
+        PhoneStreamHeader.HeaderLength(chunk).Should().Be(16 + 28);
+    }
+
+    [Fact]
+    public void Mp4_chunk_without_media_is_all_header()
+    {
+        byte[] chunk = [.. Box("ftyp", 8), .. Box("moov", 20)];
+        PhoneStreamHeader.HeaderLength(chunk).Should().Be(chunk.Length);
+    }
+
+    [Fact]
+    public void Webm_header_ends_before_first_cluster_with_unknown_segment_size()
+    {
+        byte[] ebml = [0x1A, 0x45, 0xDF, 0xA3, 0x84, 1, 2, 3, 4];
+        byte[] segment = [0x18, 0x53, 0x80, 0x67, 0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF];
+        byte[] info = [0x15, 0x49, 0xA9, 0x66, 0x82, 9, 9];
+        byte[] tracks = [0x16, 0x54, 0xAE, 0x6B, 0x83, 7, 7, 7];
+        byte[] cluster = [0x1F, 0x43, 0xB6, 0x75, 0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xE7, 0x81, 0x00];
+        byte[] chunk = [.. ebml, .. segment, .. info, .. tracks, .. cluster];
+        PhoneStreamHeader.HeaderLength(chunk).Should().Be(ebml.Length + segment.Length + info.Length + tracks.Length);
+    }
+
+    [Fact]
+    public void Unknown_container_has_no_header() =>
+        PhoneStreamHeader.HeaderLength([1, 2, 3, 4, 5, 6, 7, 8, 9]).Should().Be(0);
+
+    private static byte[] Chunk0 => [.. Box("ftyp", 8), .. Box("moov", 4), .. Box("moof", 0), .. Box("mdat", 2)];
+    private static readonly byte[] Header = [.. Box("ftyp", 8), .. Box("moov", 4)];
+    private static byte[] Fragment(byte tag) => [.. Box("moof", 0), .. Box("mdat", 1)[..^1], tag];
+
+    [Fact]
+    public async Task Attached_before_the_phone_starts_gets_the_stream_unchanged()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var feed = new PhoneFeed();
+        var ffmpeg = new MemoryStream();
+        await feed.Attach(ffmpeg);
+        var gen = await feed.BeginStreamAsync("video/mp4", ct);
+        await feed.WriteAsync(gen, Chunk0, ct);
+        await feed.WriteAsync(gen, Fragment(7), ct);
+        ffmpeg.ToArray().Should().Equal([.. Chunk0, .. Fragment(7)]);
+        feed.Status.Connected.Should().BeTrue();
+        feed.Status.BytesReceived.Should().Be(Chunk0.Length + Fragment(7).Length);
+    }
+
+    [Fact]
+    public async Task Ffmpeg_started_mid_stream_asks_the_phone_for_a_new_recording_and_waits_for_it()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var feed = new PhoneFeed { FreshStreamWait = TimeSpan.FromMinutes(1) };
+        var requests = 0;
+        feed.FreshStreamRequested += () => requests++;
+        var gen1 = await feed.BeginStreamAsync("video/webm", ct);
+        await feed.WriteAsync(gen1, Chunk0, ct);   // camera on before Go Live: no FFmpeg yet
+        for (byte i = 1; i <= 8; i++) await feed.WriteAsync(gen1, Fragment(i), ct); // chunk 0 falls out of the queue
+
+        var ffmpeg = new MemoryStream();
+        await feed.Attach(ffmpeg);                 // Go Live
+        requests.Should().Be(1);
+        await feed.WriteAsync(gen1, Fragment(9), ct);
+        ffmpeg.Length.Should().Be(0, "browsers put a keyframe only at the start of a recording: don't start FFmpeg mid-stream");
+        requests.Should().Be(1, "asked once");
+
+        var gen2 = await feed.BeginStreamAsync("video/webm", ct); // the phone page starts a new recording
+        ffmpeg.CanWrite.Should().BeTrue("the waiting FFmpeg has no data yet, so it keeps its input");
+        await feed.WriteAsync(gen2, Chunk0, ct);
+        await feed.WriteAsync(gen2, Fragment(1), ct);
+        ffmpeg.ToArray().Should().Equal([.. Chunk0, .. Fragment(1)]);
+    }
+
+    [Fact]
+    public async Task Without_a_new_recording_ffmpeg_resumes_from_header_and_latest_fragment()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var feed = new PhoneFeed { FreshStreamWait = TimeSpan.Zero };
+        var first = new MemoryStream();
+        await feed.Attach(first);
+        var gen = await feed.BeginStreamAsync("video/mp4", ct);
+        await feed.WriteAsync(gen, Chunk0, ct);
+        feed.Detach(first); // FFmpeg crashed
+
+        await feed.WriteAsync(gen, Fragment(1), ct); // kept while no FFmpeg runs
+        var second = new MemoryStream();
+        await feed.Attach(second); // self-healing restarted FFmpeg
+        await feed.WriteAsync(gen, Fragment(2), ct);
+        second.ToArray().Should().Equal([.. Header, .. Fragment(1), .. Fragment(2)]);
+    }
+
+    [Fact]
+    public async Task New_phone_connection_ends_the_input_of_an_ffmpeg_that_has_old_data()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var feed = new PhoneFeed();
+        var ffmpeg = new MemoryStream();
+        await feed.Attach(ffmpeg);
+        var gen1 = await feed.BeginStreamAsync("video/mp4", ct);
+        await feed.WriteAsync(gen1, Chunk0, ct);
+
+        var gen2 = await feed.BeginStreamAsync("video/webm", ct);
+        ffmpeg.CanWrite.Should().BeFalse("a new container needs a fresh FFmpeg (end-of-input → self-healing restart)");
+        await feed.WriteAsync(gen1, Fragment(9), ct); // late write from the old connection is ignored
+        feed.Status.FeedingPipeline.Should().BeFalse();
+        gen2.Should().BeGreaterThan(gen1);
+    }
+
+    [Fact]
+    public async Task Phone_disconnect_ends_ffmpeg_input_so_the_last_segment_is_flushed()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var feed = new PhoneFeed();
+        var ffmpeg = new MemoryStream();
+        await feed.Attach(ffmpeg);
+        var gen = await feed.BeginStreamAsync("video/mp4", ct);
+        await feed.WriteAsync(gen, Chunk0, ct);
+        feed.EndStream(gen);
+        ffmpeg.CanWrite.Should().BeFalse();
+        feed.Status.Connected.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Only_the_latest_chunks_are_kept_while_no_ffmpeg_runs()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var feed = new PhoneFeed { FreshStreamWait = TimeSpan.Zero };
+        var gen = await feed.BeginStreamAsync("video/mp4", ct);
+        await feed.WriteAsync(gen, Chunk0, ct);
+        for (byte i = 1; i <= 10; i++) await feed.WriteAsync(gen, Fragment(i), ct);
+        var ffmpeg = new MemoryStream();
+        await feed.Attach(ffmpeg);
+        byte[] expected = [.. Header];
+        for (byte i = 10 - PhoneFeed.MaxPending + 1; i <= 10; i++) expected = [.. expected, .. Fragment(i)];
+        ffmpeg.ToArray().Should().Equal(expected);
+    }
+}

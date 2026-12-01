@@ -184,6 +184,29 @@ public class LiveSessionServiceTests
         _ = a;
     }
 
+    [Fact]
+    public async Task Empty_masters_from_runs_without_video_are_removed_not_reported_as_failed()
+    {
+        Assert.SkipWhen(Locator.FindFfmpeg() is null, "FFmpeg not installed");
+        var ct = TestContext.Current.CancellationToken;
+        var paths = new AppPaths(Directory.CreateTempSubdirectory("es-empty").FullName);
+        var store = new FakeStore();
+        var ev = store.Add(new LiveEvent { Title = "Phone away", State = EventState.Ended });
+        var dir = Directory.CreateDirectory(paths.EventMasterDir(ev.Id)).FullName;
+        var empty = Path.Combine(dir, "master_20261201_221524.mp4");
+        await File.WriteAllBytesAsync(empty, [], ct);
+        await using var runner = new LivePipelineRunner(Locator, paths, NullLoggerFactory.Instance);
+        var live = new LiveSessionService(store, runner, Locator, paths, NullLogger<LiveSessionService>.Instance);
+        bool? ok = null;
+        live.MasterFinalised += (_, success) => ok = success;
+
+        await live.FinaliseMastersAsync(ev.Id, ct);
+
+        File.Exists(empty).Should().BeFalse();
+        ok.Should().BeTrue("an FFmpeg run that never got video is not a failed recording");
+        (await store.GetRecordingsAsync(ev.Id, ct)).Should().BeEmpty();
+    }
+
     private static int GetPid(LivePipelineRunner runner)
     {
         var field = typeof(LivePipelineRunner).GetField("_process", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;

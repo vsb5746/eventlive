@@ -1,0 +1,151 @@
+using SysProcess = System.Diagnostics.Process;
+using ProcessStartInfo = System.Diagnostics.ProcessStartInfo;
+using EventStudio.Core;
+using EventStudio.Core.Media;
+using EventStudio.Media.Phone;
+using EventStudio.Media.Pipeline;
+using EventStudio.Media.Process;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace EventStudio.Media.Tests;
+
+/// <summary>
+/// FR-PHONE-03/05 with a real FFmpeg: phone-style MediaRecorder chunks (fragmented MP4 like iPhone Safari, WebM like
+/// Android Chrome) are written to FFmpeg's stdin and become HLS segments, across a disconnect, a reconnect with a
+/// different container, and an FFmpeg crash in the middle of a phone stream.
+/// </summary>
+public class PhonePipelineTests
+{
+    private static readonly FfmpegLocator Locator = new();
+
+    private static StreamProfile Profile => new()
+    {
+        Source = new SourceSpec { Kind = SourceKind.Phone },
+        Preset = QualityPreset.Weak,
+        Encoder = EncoderKind.X264,
+        MasterVideoKbps = 1000,
+        EmitPreview = false,
+    };
+
+    [Fact]
+    public async Task Phone_chunks_become_hls_across_disconnect_reconnect_and_crash()
+    {
+        Assert.SkipWhen(Locator.FindFfmpeg() is null, "FFmpeg not installed");
+        Assert.SkipWhen(!HasEncoder("libvpx") || !HasEncoder("libopus"), "FFmpeg build without libvpx/libopus (needed to make a WebM sample)");
+        var ct = TestContext.Current.CancellationToken;
+        var work = Directory.CreateTempSubdirectory("es-phone").FullName;
+        var paths = new AppPaths(Path.Combine(work, "data"));
+        var mp4 = await MakeSampleAsync(work, "phone.mp4", ["-c:v", "libx264", "-preset", "veryfast", "-g", "30", "-c:a", "aac",
+            "-f", "mp4", "-movflags", "+frag_keyframe+empty_moov+default_base_moof", "-frag_duration", "1000000"], ct);
+        var webm = await MakeSampleAsync(work, "phone.webm", ["-c:v", "libvpx", "-deadline", "realtime", "-b:v", "1M", "-g", "30",
+            "-c:a", "libopus", "-cluster_time_limit", "1000", "-f", "webm"], ct);
+        var mp4Chunks = SplitBefore(mp4, "moof"u8.ToArray(), offset: -4);
+        var webmChunks = SplitBefore(webm, [0x1F, 0x43, 0xB6, 0x75], offset: 0);
+        mp4Chunks.Count.Should().BeGreaterThan(6);
+        webmChunks.Count.Should().BeGreaterThan(6);
+
+        var feed = new PhoneFeed();
+        await using var runner = new LivePipelineRunner(Locator, paths, NullLoggerFactory.Instance, feed);
+        var exited = 0;
+        runner.Exited += (_, _) => Interlocked.Increment(ref exited);
+        var cmd = runner.Start("phone", Profile, freshPlaylist: true, continuePlaylist: false);
+        cmd.InputFromStdin.Should().BeTrue();
+        cmd.Arguments.Should().ContainInOrder("-i", "pipe:0");
+        int Segments() => File.Exists(cmd.HlsPlaylistPath) ? File.ReadAllLines(cmd.HlsPlaylistPath!).Count(l => l.StartsWith("seg_")) : 0;
+
+        // 1. iPhone-style fragmented MP4.
+        var gen1 = await feed.BeginStreamAsync("video/mp4", ct);
+        foreach (var c in mp4Chunks) await WriteAsync(feed, gen1, c, ct);
+        await WaitForAsync(() => Segments() >= 3, ct);
+
+        // 2. Phone disconnects: FFmpeg gets end-of-input, flushes and exits (self-healing would restart it).
+        feed.EndStream(gen1);
+        await WaitForAsync(() => exited == 1 && !runner.IsRunning, ct);
+        var afterMp4 = Segments();
+
+        // 3. Reconnect as Android-style WebM into the same playlist.
+        runner.Start("phone", Profile, freshPlaylist: false, continuePlaylist: true);
+        var gen2 = await feed.BeginStreamAsync("video/webm", ct);
+        var half = webmChunks.Count / 2;
+        foreach (var c in webmChunks.Take(half)) await WriteAsync(feed, gen2, c, ct);
+        await WaitForAsync(() => Segments() > afterMp4, ct, because: () => $"segments {Segments()} (before {afterMp4}); ffmpeg: {string.Join(" | ", runner.RecentLog)}");
+        var beforeCrash = Segments();
+
+        // 4. FFmpeg dies mid-stream. The restarted FFmpeg asks for a new recording (it can't join mid-stream: browsers
+        //    put a keyframe only at the start of a recording) and the phone starts one, as the phone page does.
+        var requested = 0;
+        feed.FreshStreamRequested += () => Interlocked.Increment(ref requested);
+        SysProcess.GetProcessById(GetPid(runner)).Kill();
+        await WaitForAsync(() => exited == 2 && !runner.IsRunning, ct);
+        runner.Start("phone", Profile, freshPlaylist: false, continuePlaylist: true);
+        await WriteAsync(feed, gen2, webmChunks[half], ct);
+        await WaitForAsync(() => requested == 1, ct);
+        var gen3 = await feed.BeginStreamAsync("video/webm", ct);
+        foreach (var c in webmChunks) await WriteAsync(feed, gen3, c, ct);
+        await WaitForAsync(() => Segments() > beforeCrash, ct, because: () => $"segments {Segments()} (before crash {beforeCrash}); ffmpeg: {string.Join(" | ", runner.RecentLog)}");
+        feed.Status.FeedingPipeline.Should().BeTrue();
+
+        await runner.StopAsync(endPlaylist: true);
+        var playlist = await File.ReadAllTextAsync(cmd.HlsPlaylistPath!, ct);
+        playlist.Should().Contain("#EXT-X-ENDLIST");
+        var seconds = playlist.Split('\n').Where(l => l.StartsWith("#EXTINF:"))
+            .Sum(l => double.Parse(l[8..].TrimEnd(','), System.Globalization.CultureInfo.InvariantCulture));
+        seconds.Should().BeInRange(14, 40, "about 8 s of MP4 + 4 s + 8 s of WebM (a restart may skip a moment, never minutes)");
+    }
+
+    private static async Task WriteAsync(PhoneFeed feed, long gen, byte[] chunk, CancellationToken ct)
+    {
+        await feed.WriteAsync(gen, chunk, ct);
+        await Task.Delay(120, ct); // a phone sends about one chunk per second; faster keeps the test short
+    }
+
+    private static async Task<byte[]> MakeSampleAsync(string dir, string name, string[] codecArgs, CancellationToken ct)
+    {
+        var path = Path.Combine(dir, name);
+        string[] args = ["-hide_banner", "-loglevel", "error", "-y",
+            "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
+            "-t", "8", .. codecArgs, path];
+        var psi = new ProcessStartInfo(Locator.RequireFfmpeg()) { RedirectStandardError = true };
+        foreach (var a in args) psi.ArgumentList.Add(a);
+        using var p = SysProcess.Start(psi)!;
+        var err = await p.StandardError.ReadToEndAsync(ct);
+        await p.WaitForExitAsync(ct);
+        p.ExitCode.Should().Be(0, err);
+        return await File.ReadAllBytesAsync(path, ct);
+    }
+
+    private static bool HasEncoder(string name)
+    {
+        var psi = new ProcessStartInfo(Locator.RequireFfmpeg(), "-hide_banner -encoders") { RedirectStandardOutput = true };
+        using var p = SysProcess.Start(psi)!;
+        var text = p.StandardOutput.ReadToEnd();
+        p.WaitForExit();
+        return text.Contains($" {name} ", StringComparison.Ordinal);
+    }
+
+    /// <summary>Cuts a file into chunks starting at each occurrence of <paramref name="marker"/> (+ offset), like MediaRecorder timeslices.</summary>
+    private static List<byte[]> SplitBefore(byte[] data, byte[] marker, int offset)
+    {
+        var cuts = new List<int> { 0 };
+        for (var i = 1; i + marker.Length <= data.Length; i++)
+        {
+            if (data.AsSpan(i, marker.Length).SequenceEqual(marker) && i + offset > cuts[^1]) cuts.Add(i + offset);
+        }
+        // The first chunk carries the header and the first fragment, as MediaRecorder's first blob does.
+        if (cuts.Count > 2) cuts.RemoveAt(1);
+        cuts.Add(data.Length);
+        return [.. cuts.Zip(cuts.Skip(1), (a, b) => data[a..b]).Where(c => c.Length > 0)];
+    }
+
+    private static int GetPid(LivePipelineRunner runner)
+    {
+        var field = typeof(LivePipelineRunner).GetField("_process", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        return ((FfmpegProcess)field.GetValue(runner)!).ProcessId!.Value;
+    }
+
+    private static async Task WaitForAsync(Func<bool> condition, CancellationToken ct, int seconds = 30, Func<string>? because = null)
+    {
+        for (var i = 0; i < seconds * 5 && !condition(); i++) await Task.Delay(200, ct);
+        condition().Should().BeTrue(because?.Invoke() ?? "");
+    }
+}

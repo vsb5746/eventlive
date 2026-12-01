@@ -223,6 +223,19 @@ public sealed class EventService(
         return fresh;
     }
 
+    /// <summary>Revokes every active access of one kind (e.g. "Disconnect phone", FR-PHONE-06). Returns how many.</summary>
+    public async Task<int> RevokeAccessAsync(Guid eventId, AccessKind kind, CancellationToken ct = default)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var active = await db.EventAccess.Where(a => a.EventId == eventId && a.Kind == kind && a.RevokedAtUtc == null).ToListAsync(ct);
+        if (active.Count == 0) return 0;
+        foreach (var a in active) a.RevokedAtUtc = Now;
+        Audit(db, "AccessRevoked", eventId, kind.ToString());
+        await db.SaveChangesAsync(ct);
+        foreach (var a in active) AccessRevoked?.Invoke(a.Id);
+        return active.Count;
+    }
+
     /// <summary>Sets or clears (null) the PIN on the active view link. Guests must enter the new PIN (FR-EVT-04).</summary>
     public async Task SetPinAsync(Guid eventId, string? pin, CancellationToken ct = default)
     {

@@ -100,7 +100,7 @@ public static class PipelineBuilder
         string? masterPath = null;
         if (recordMaster)
         {
-            masterPath = Path.Combine(outputs.MasterDir!, $"master_{outputs.StartedAt.UtcDateTime:yyyyMMdd_HHmmss}.mp4");
+            masterPath = Path.Combine(outputs.MasterDir!, MasterFileName(outputs.StartedAt));
             args.AddRange(["-map", "[vmaster]", "-map", "[amaster]"]);
             AddVideoEncoder(args, profile.Encoder, profile.MasterVideoKbps, profile.Fps, live: false);
             args.AddRange(["-c:a", "aac", "-b:a", $"{I(profile.MasterAudioKbps)}k", "-ar", "48000", "-ac", "2"]);
@@ -113,8 +113,13 @@ public static class PipelineBuilder
             args.AddRange(["-map", "[vprev]", "-c:v", "mjpeg", "-q:v", "6", "-f", "mjpeg", "pipe:1"]);
         }
 
-        return new FfmpegCommand(args, Path.Combine(outputs.HlsDir, PlaylistName), masterPath, profile.EmitPreview);
+        return new FfmpegCommand(args, Path.Combine(outputs.HlsDir, PlaylistName), masterPath, profile.EmitPreview,
+            InputFromStdin: profile.Source.Kind == SourceKind.Phone);
     }
+
+    /// <summary>One master file per pipeline start; names sort in time order (finalising joins them in that order).</summary>
+    public static string MasterFileName(DateTimeOffset startedAt) =>
+        $"master_{startedAt.UtcDateTime.ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture)}.mp4";
 
     /// <summary>Command that finalises a fragmented master into a normal MP4 (FR-REC-02).</summary>
     public static FfmpegCommand BuildFinaliseMaster(string fragmentedPath, string finalPath) => new(
@@ -170,6 +175,14 @@ public static class PipelineBuilder
                 AddSilence(args);
                 return ("0:v", "1:a");
             }
+            case SourceKind.Phone:
+                // FR-PHONE-03: MediaRecorder chunks arrive on stdin (fragmented MP4 from Safari, WebM from Chrome); the
+                // container is probed. genpts/discardcorrupt: a resumed stream starts mid-way (header + later fragment).
+                // FFmpeg turns off its 'q'-to-quit keyboard handling by itself when an input is pipe:0.
+                args.AddRange(["-thread_queue_size", "1024", "-fflags", "+genpts+discardcorrupt", "-i", "pipe:0"]);
+                if (src.NetworkHasAudio) return ("0:v", "0:a");
+                AddSilence(args);
+                return ("0:v", "1:a");
             case SourceKind.TestPattern:
                 args.AddRange(["-re", "-f", "lavfi", "-i", $"testsrc2=size={I(profile.CaptureWidth)}x{I(profile.CaptureHeight)}:rate={I(profile.Fps)}"]);
                 args.AddRange(["-re", "-f", "lavfi", "-i", "sine=frequency=1000:sample_rate=48000"]);
