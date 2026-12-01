@@ -1,0 +1,106 @@
+using EventStudio.Core.Phone;
+using EventStudio.Web.Engagement;
+using Microsoft.AspNetCore.SignalR;
+
+namespace EventStudio.Web.Camera;
+
+/// <summary>What the phone page shows when it (re)connects.</summary>
+public sealed record CameraSnapshot(
+    string Title,
+    string State,
+    int Viewers,
+    IReadOnlyList<ChatDto> Chat,
+    ChatDto? Pinned,
+    PhoneFeedStatus? Feed,
+    string? BusinessName);
+
+/// <summary>
+/// FR-PHONE-04 control channel (<c>/hubs/camera</c>). Only a paired phone (camera cookie) may connect, and every
+/// method acts on that phone's own event only. No event creation, settings or other events (SEC-01).
+/// </summary>
+public sealed class CameraHub(
+    CameraAccessService cameras,
+    ChatService chat,
+    ViewerTracker viewers,
+    IPhoneCameraController controller,
+    IServiceProvider services,
+    WebServerOptions options) : Hub
+{
+    public static string Group(Guid eventId) => "cam:" + eventId.ToString("N");
+
+    public override async Task OnConnectedAsync()
+    {
+        var ticket = await AuthenticateAsync();
+        if (ticket is null)
+        {
+            Context.Abort();
+            return;
+        }
+        await Groups.AddToGroupAsync(Context.ConnectionId, Group(ticket.EventId));
+        await base.OnConnectedAsync();
+    }
+
+    public async Task<CameraSnapshot?> Snapshot()
+    {
+        var t = await RequireAsync();
+        var recent = await chat.RecentAsync(t.EventId, Context.ConnectionAborted);
+        var pinned = await chat.PinnedAsync(t.EventId, Context.ConnectionAborted);
+        return new CameraSnapshot(t.Event.Title, t.Event.State.ToString().ToLowerInvariant(), viewers.Count(t.EventId),
+            [.. recent.Select(ChatDto.From)], pinned is null ? null : ChatDto.From(pinned),
+            services.GetService<IPhoneVideoSink>()?.Status, options.BusinessName);
+    }
+
+    public async Task<string?> GoLive() => await controller.GoLiveAsync((await RequireAsync()).EventId, Context.ConnectionAborted);
+
+    public async Task<string?> SetPaused(bool paused) =>
+        await controller.SetPausedAsync((await RequireAsync()).EventId, paused, Context.ConnectionAborted);
+
+    public async Task<string?> End() => await controller.EndAsync((await RequireAsync()).EventId, Context.ConnectionAborted);
+
+    public async Task DeleteChat(long messageId) => await chat.DeleteAsync((await RequireAsync()).EventId, messageId, Context.ConnectionAborted);
+
+    public async Task PinChat(long? messageId) => await chat.PinAsync((await RequireAsync()).EventId, messageId, Context.ConnectionAborted);
+
+    public async Task<string?> SendAsHost(string text)
+    {
+        var t = await RequireAsync();
+        var r = await chat.PostHostAsync(t.EventId, string.IsNullOrWhiteSpace(options.BusinessName) ? "Host" : options.BusinessName, text,
+            Context.ConnectionAborted);
+        return r.Ok ? null : r.Error;
+    }
+
+    private async Task<CameraTicket?> AuthenticateAsync()
+    {
+        var http = Context.GetHttpContext();
+        if (http is null || !CameraEndpoints.IsSameOrigin(http)) return null;
+        return await cameras.AuthenticateAsync(http, Context.ConnectionAborted);
+    }
+
+    /// <summary>Re-checked on every call: a disconnected phone or an ended event loses access at once (FR-PHONE-06).</summary>
+    private async Task<CameraTicket> RequireAsync() =>
+        await AuthenticateAsync() ?? throw new HubException("This phone is no longer connected to the event. Scan the QR code in EventStudio again.");
+}
+
+/// <summary>Pushes event state, viewers, chat and phone-feed status to the paired phone page.</summary>
+public sealed class CameraNotifier
+{
+    public CameraNotifier(IHubContext<CameraHub> hub, CameraAccessService cameras, ChatService chat, ViewerTracker viewers,
+        EventStudio.Data.EventService events, IServiceProvider services)
+    {
+        Task G(Guid eventId, string method, object? arg) => hub.Clients.Group(CameraHub.Group(eventId)).SendAsync(method, arg);
+        chat.MessagePosted += m => _ = G(m.EventId, "Chat", ChatDto.From(m));
+        chat.MessageDeleted += (e, id) => _ = G(e, "ChatDeleted", id);
+        chat.PinnedChanged += (e, m) => _ = G(e, "Pinned", m is null ? null : ChatDto.From(m));
+        viewers.CountChanged += (e, n) => _ = G(e, "Viewers", n);
+        cameras.Disconnected += e => _ = G(e, "Unpaired", null);
+        events.EventChanged += e => _ = Task.Run(async () =>
+        {
+            var ev = await events.GetAsync(e);
+            if (ev is not null) await G(e, "State", ev.State.ToString().ToLowerInvariant());
+        });
+        if (services.GetService<IPhoneVideoSink>() is { } sink)
+        {
+            sink.StatusChanged += () => _ = hub.Clients.All.SendAsync("Feed", sink.Status);
+        }
+    }
+}

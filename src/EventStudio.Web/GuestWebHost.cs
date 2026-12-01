@@ -2,17 +2,20 @@ using System.Security.Authentication;
 using System.Threading.RateLimiting;
 using EventStudio.Core.Events;
 using EventStudio.Core.Networking;
+using EventStudio.Core.Phone;
 using EventStudio.Core.Security;
+using EventStudio.Web.Camera;
 using EventStudio.Web.Engagement;
 using EventStudio.Web.Guest;
 using Microsoft.AspNetCore.ResponseCompression;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.FileProviders;
 
 namespace EventStudio.Web;
 
 /// <summary>
 /// Builds the Kestrel web server hosted inside the desktop app (§10.1). Exposes ONLY guest routes,
-/// media files and the guest hub — never admin functions (SEC-01).
+/// media files, the guest hub and the paired phone camera (event-scoped live controls) — never admin functions (SEC-01).
 /// The caller must register <c>EventService</c>, <c>AppPaths</c> (via <paramref name="configure"/>).
 /// </summary>
 public static class GuestWebHost
@@ -72,17 +75,23 @@ public static class GuestWebHost
         builder.Services.AddSingleton<ViewerTracker>();
         builder.Services.AddSingleton<AcmeChallengeStore>();
         builder.Services.AddSingleton<ReachabilityProbe>();
+        builder.Services.AddSingleton<CameraAccessService>();
+        builder.Services.AddSingleton<CameraNotifier>();
         configure?.Invoke(builder);
+        // The desktop app registers the real controller and the phone video sink (FR-PHONE-03/04).
+        builder.Services.TryAddSingleton<IPhoneCameraController>(NullPhoneCameraController.Instance);
 
         var app = builder.Build();
         // Chat/viewer services may be shared with the desktop app: point them at this server's SignalR hub.
         var broadcaster = app.Services.GetRequiredService<IGuestBroadcaster>();
         app.Services.GetRequiredService<ChatService>().Broadcaster = broadcaster;
         app.Services.GetRequiredService<ViewerTracker>().Broadcaster = broadcaster;
+        app.Services.GetRequiredService<CameraNotifier>(); // subscribes to chat/viewers/state for the phone page
         app.UseSecurityHeaders();
         if (options.InternetMode) app.UsePublicHttpRules(options);
         app.UseRateLimiter();
         app.UseResponseCompression();
+        app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(15) }); // phone camera video
 
         if (Directory.Exists(options.WebRoot))
         {
@@ -104,6 +113,8 @@ public static class GuestWebHost
         app.MapInfrastructureEndpoints();
         app.MapGuestEndpoints(options);
         app.MapHub<GuestHub>("/hubs/guest");
+        app.MapCameraEndpoints(options);
+        app.MapHub<CameraHub>("/hubs/camera");
         return app;
     }
 }

@@ -1,16 +1,8 @@
+using EventStudio.Core.Phone;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace EventStudio.Media.Phone;
-
-/// <summary>Snapshot of the phone camera connection for the Studio and the phone page (FR-PHONE-04/05).</summary>
-public sealed record PhoneFeedStatus(
-    bool Connected,
-    string? MimeType,
-    DateTimeOffset? ConnectedAt,
-    DateTimeOffset? LastDataAt,
-    long BytesReceived,
-    bool FeedingPipeline);
 
 /// <summary>
 /// Hands the phone's MediaRecorder chunks to whichever FFmpeg is currently running (FR-PHONE-03/05).
@@ -24,7 +16,7 @@ public sealed record PhoneFeedStatus(
 /// given end-of-input; the live session's self-healing (D-035) then starts a fresh FFmpeg, which attaches here.</item>
 /// </list>
 /// </summary>
-public sealed class PhoneFeed(ILogger<PhoneFeed>? logger = null)
+public sealed class PhoneFeed(ILogger<PhoneFeed>? logger = null) : IPhoneVideoSink
 {
     /// <summary>Chunks kept while no FFmpeg is attached (≈ seconds of video at 1 chunk/s).</summary>
     public const int MaxPending = 6;

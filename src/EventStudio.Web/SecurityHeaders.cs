@@ -8,6 +8,9 @@ internal static class SecurityHeaders
         "media-src 'self' blob:; connect-src 'self'; worker-src 'self' blob:; font-src 'self'; " +
         "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
 
+    internal static bool IsCameraPath(PathString path) =>
+        path.Equals("/camera", StringComparison.OrdinalIgnoreCase) || path.StartsWithSegments("/camera", StringComparison.OrdinalIgnoreCase);
+
     public static IApplicationBuilder UseSecurityHeaders(this IApplicationBuilder app) => app.Use(async (ctx, next) =>
     {
         ctx.Response.OnStarting(() =>
@@ -17,7 +20,10 @@ internal static class SecurityHeaders
             h.XFrameOptions = "DENY";
             h.XContentTypeOptions = "nosniff";
             h["Referrer-Policy"] = "no-referrer";
-            h["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()";
+            // Only the phone camera page may ask for the camera and microphone (FR-PHONE-02); guest pages never can.
+            h["Permissions-Policy"] = IsCameraPath(ctx.Request.Path)
+                ? "camera=(self), microphone=(self), geolocation=()"
+                : "camera=(), microphone=(), geolocation=()";
             return Task.CompletedTask;
         });
         await next();

@@ -2,7 +2,8 @@ namespace EventStudio.Core.Events;
 
 public enum EventType { Birthday, Wedding, Anniversary, Corporate, Other }
 
-public enum AccessKind { View, Download }
+/// <summary>View = guest link; Download = replay download; Camera = paired phone camera (FR-PHONE-01, stored as text).</summary>
+public enum AccessKind { View, Download, Camera }
 
 public enum ReplayExpiry { Never = 0, Days7 = 7, Days30 = 30, Days90 = 90 }
 
