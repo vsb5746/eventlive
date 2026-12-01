@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#0b0c1a">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>EventStudio Camera</title>
+  <link rel="manifest" href="/camera/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/assets/camera-icon-192.png">
+  <link rel="stylesheet" href="/assets/camera.css">
+</head>
+<body>
+  <!-- Not paired / problems (FR-PHONE-01) -->
+  <section id="view-message" class="screen center" hidden>
+    <div class="card">
+      <div class="logo" aria-hidden="true">●</div>
+      <h1 id="msg-title">Use this phone as a camera</h1>
+      <p id="msg-text">On the PC, open EventStudio → <b>Studio</b> → <b>Use a phone as camera</b>, then scan the QR code with this phone's camera.</p>
+    </div>
+  </section>
+
+  <!-- Paired: camera + controls (FR-PHONE-02/04) -->
+  <section id="view-camera" class="screen" hidden>
+    <header class="topbar">
+      <div class="title">
+        <span id="event-title">Event</span>
+        <span id="state-pill" class="pill">Scheduled</span>
+      </div>
+      <div class="stats">
+        <span id="viewers" class="chip" title="Watching now">👀 0</span>
+        <span id="battery" class="chip" hidden></span>
+      </div>
+    </header>
+
+    <div class="stage">
+      <video id="preview" playsinline muted autoplay></video>
+      <div id="rotate-hint" class="hint" hidden>Turn the phone sideways for a wide picture</div>
+      <div id="send-badge" class="badge" hidden><span class="dot"></span><span id="send-text">Sending</span></div>
+      <div class="stage-tools">
+        <button id="flip" type="button" class="round" aria-label="Switch front/back camera">⟲</button>
+        <button id="mute" type="button" class="round" aria-label="Mute microphone">🎙</button>
+        <select id="quality" aria-label="Video quality">
+          <option value="720">720p HD</option>
+          <option value="1080">1080p Full HD</option>
+        </select>
+      </div>
+    </div>
+
+    <p id="status" class="status" role="status" aria-live="polite">Camera is off.</p>
+    <p id="warning" class="warning" role="alert" hidden></p>
+
+    <div class="controls">
+      <button id="camera-toggle" type="button" class="btn primary big">Start camera</button>
+      <button id="go-live" type="button" class="btn go big">● Go live</button>
+      <button id="pause" type="button" class="btn warn" hidden>Be right back</button>
+      <button id="end" type="button" class="btn danger" hidden>End event</button>
+    </div>
+
+    <details class="chat" id="chat-panel">
+      <summary>Chat <span id="chat-count" class="count">0</span></summary>
+      <div id="pinned" class="pinned" hidden></div>
+      <ol id="messages" class="messages"></ol>
+      <form id="host-form" class="host-form" autocomplete="off">
+        <input id="host-input" maxlength="300" placeholder="Message everyone as host…" aria-label="Message as host">
+        <button type="submit" class="btn small primary">Send</button>
+      </form>
+    </details>
+
+    <p class="foot">Keep this page open and the screen on while streaming. <span id="pc-status"></span></p>
+  </section>
+
+  <script src="/vendor/signalr/signalr.min.js"></script>
+  <script src="/assets/camera.js"></script>
+</body>
+</html>

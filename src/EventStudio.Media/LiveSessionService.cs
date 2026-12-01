@@ -335,6 +335,9 @@ public sealed class LiveSessionService
     }
 
     /// <summary>FR-REC-02: remux each fragmented master into a normal MP4 with <c>+faststart</c>.</summary>
+    /// <summary>Smaller than this, a fragmented master holds at most its header (no video).</summary>
+    public const long EmptyMasterBytes = 4096;
+
     public async Task FinaliseMastersAsync(Guid eventId, CancellationToken ct)
     {
         var ok = true;
@@ -347,6 +350,14 @@ public sealed class LiveSessionService
         {
             if (file.EndsWith(".finalising.mp4", StringComparison.Ordinal)) continue;
             if (known.TryGetValue(file, out var rec) && rec.Finalized) continue;
+            if (!known.ContainsKey(file) && new FileInfo(file).Length < EmptyMasterBytes)
+            {
+                // A run that never received video (camera/phone away while self-healing retried): nothing to keep,
+                // and not a failed recording.
+                File.Delete(file);
+                _logger.LogInformation("Removed empty master {File}", file);
+                continue;
+            }
 
             var tmp = Path.ChangeExtension(file, ".finalising.mp4");
             var cmd = PipelineBuilder.BuildFinaliseMaster(file, tmp);
