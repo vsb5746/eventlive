@@ -151,6 +151,22 @@ Phone browsers capture HD. The real limits are the **phone's upload** (phone →
   capacity planner).
 - Auto-fallback: if the phone's send queue grows (weak signal), the page drops to 720p and warns the operator.
 
+## 6c. Cloudflare Pages / Workers / Tunnel — considered (2026-12-01)
+
+Owner asked whether the phone page can be hosted on Cloudflare Pages/Workers. Findings (Cloudflare docs, 2026-12):
+
+| Use | Supported? | Verdict |
+|---|---|---|
+| **Phone page static files on Cloudflare Pages** | Yes (free, automatic HTTPS, custom domain) | Possible, but little gain: the page still has to send video to the PC, and an `https://` page can only connect to a **secure** `wss://` address, so the PC still needs its domain + certificate. Adds a second deployment that must stay in step with the PC version. |
+| **Video through a Worker / Durable Object relay** (phone → Cloudflare → PC) | Technically (WebSockets) | Not on free plans: Cloudflare's terms require a paid video product (e.g. Stream) to carry video. Workers cannot run FFmpeg, so the PC still does the conversion. |
+| **Cloudflare Tunnel** (no router port forwarding, works behind CGNAT) | Yes for normal web traffic | Public-hostname routes on Free/Pro/Business are bound by the same terms: **video needs a paid Cloudflare video service** (docs: Tunnel routing note, "Delivering videos with Cloudflare"). Guests' HLS video through a free tunnel risks redirects/suspension. Private-network routes are exempt but need the Cloudflare One client on every guest device — not practical. |
+| **Cloudflare DNS only** ("grey cloud", DNS-only record pointing to the home IP) | Yes, free | **Fine and recommended if the domain is on Cloudflare.** Traffic goes straight to the PC; Cloudflare only answers DNS. |
+
+Also: §3.2 excludes third-party streaming/CDN services, and with Cloudflare proxying, video would be decrypted at
+Cloudflare (privacy). **Decision for now:** keep the phone page served by the PC (§6a); Cloudflare only as DNS.
+Revisit only if the owner accepts a paid Cloudflare video service (e.g. Stream) — that would be a different
+architecture (Cloudflare delivers video to guests, PC upload no longer limits viewers) and needs its own proposal.
+
 ## 7. Path from web page to app
 
 1. **PWA now:** manifest + service worker → "Add to Home Screen", full-screen, own icon. Free, no store.
