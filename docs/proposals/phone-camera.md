@@ -121,6 +121,36 @@ Everything uses **one HTTPS connection to port 443** (already needed for guests)
 | Battery and heat | Power bank; warn at 20 % battery. |
 | Extra delay | ~2–4 s more than USB; total must stay < 15 s (NFR-01). |
 
+## 6a. Where the phone page is deployed
+
+**Nowhere separate.** The phone page is part of EventStudio, exactly like the guest page: its files live in
+`/web/camera/`, are copied to `wwwroot` at build time and are served by the **home PC's own web server** (Kestrel).
+
+- No web hosting, no cloud, no app store, nothing to install on the phone.
+- The phone opens it by scanning the pairing QR: `https://<domain>/camera/pair/<code>` (e.g.
+  `https://live.pureheartevents.com.au/camera/pair/…`).
+- Updating EventStudio on the PC updates the phone page automatically (the browser loads the new version).
+- Optional "Add to Home Screen" (PWA) gives it an icon — still served from the PC.
+- Requirement: domain + HTTPS certificate set up (phones only allow camera access on `https://`).
+
+## 6b. Video quality (HD)
+
+Phone browsers capture HD. The real limits are the **phone's upload** (phone → PC) and the **home upload** (PC → guests).
+
+| Quality | Phone browser support | Phone upload needed | Notes |
+|---|---|---|---|
+| **720p HD, 25/30 fps** (default) | All current iPhones (Safari) and Android phones (Chrome) | ~3–4 Mbps | Recommended: reliable on venue Wi-Fi/4G, cooler phone, longer battery. |
+| **1080p Full HD, 25/30 fps** | Most phones from the last ~5 years, back camera | ~6–8 Mbps | Needs good Wi-Fi or 5G. More heat/battery. |
+| 4K | Some phones | 20+ Mbps | Not offered: guests receive at most 1080p and 4K uploads are unreliable. |
+
+- The page requests the chosen resolution with `getUserMedia` constraints and sets `MediaRecorder.videoBitsPerSecond`;
+  it shows what the phone actually delivered (e.g. "1920×1080 @ 30 fps").
+- The PC re-encodes to the event's preset (Normal 720p / Strong 1080p, §9.4), so guests get a steady stream even if
+  the phone's bitrate varies. Re-encoding costs PC CPU similar to a USB camera today.
+- Guest count is still set by the **home upload**: about 2.75 Mbps per viewer at 720p, 4.9 Mbps at 1080p (§9.4
+  capacity planner).
+- Auto-fallback: if the phone's send queue grows (weak signal), the page drops to 720p and warns the operator.
+
 ## 7. Path from web page to app
 
 1. **PWA now:** manifest + service worker → "Add to Home Screen", full-screen, own icon. Free, no store.
@@ -145,7 +175,8 @@ Everything uses **one HTTPS connection to port 443** (already needed for guests)
 1. Pairing: codes, camera keys (hashed), QR in Events/Studio, revoke. Unit tests.
 2. Ingest endpoint (WebSocket, auth, limits) → FFmpeg stdin pipeline variant in `PipelineBuilder`; integration test
    feeding recorded MP4/WebM chunks through real FFmpeg.
-3. Phone page (`/web/camera/`): preview, camera switch, quality, Start/Stop, wake lock, reconnect queue, battery/signal.
+3. Phone page (`/web/camera/`, served by the PC like the guest page): preview, camera switch, 720p/1080p quality with
+   auto-fallback, Start/Stop, wake lock, reconnect queue, battery/signal.
 4. Control hub + phone controls (Go Live / Pause / End, viewers, chat moderation).
 5. Studio: "Phone camera" source, connection status, "Disconnect phone".
 6. Windows E2E: Playwright (Chromium with fake camera `--use-fake-device-for-media-stream`) pairs, streams, guest
