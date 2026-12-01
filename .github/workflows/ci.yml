@@ -16,9 +16,19 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           global-json-file: global.json
-      - name: Install FFmpeg (integration tests)
+      # Same FFmpeg release line as the Windows build the app ships (tools/ffmpeg/get-ffmpeg.ps1), so FFmpeg flags are
+      # tested against the version guests' streams really go through (the distro's FFmpeg is older).
+      - name: Install FFmpeg (integration tests, newest BtbN release build)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          name=$(gh api repos/BtbN/FFmpeg-Builds/releases/tags/latest --jq '.assets[].name' \
+            | grep -E '^ffmpeg-n[0-9]+\.[0-9]+-latest-linux64-gpl-[0-9.]+\.tar\.xz$' | sort -V | tail -1)
+          curl -sSL -o /tmp/ff.tar.xz "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/$name"
+          mkdir -p /tmp/ff && tar -xf /tmp/ff.tar.xz -C /tmp/ff --strip-components=1
+          echo "/tmp/ff/bin" >> "$GITHUB_PATH"
+          /tmp/ff/bin/ffmpeg -hide_banner -version | head -1
       - name: Build
         run: dotnet build EventStudio.sln -c Release
       - name: Test

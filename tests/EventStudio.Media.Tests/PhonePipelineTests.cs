@@ -56,7 +56,7 @@ public class PhonePipelineTests
         // 1. iPhone-style fragmented MP4.
         var gen1 = await feed.BeginStreamAsync("video/mp4", ct);
         foreach (var c in mp4Chunks) await WriteAsync(feed, gen1, c, ct);
-        await WaitForAsync(() => Segments() >= 3, ct);
+        await WaitForAsync(() => Segments() >= 3, ct, because: () => $"segments {Segments()}; ffmpeg: {string.Join(" | ", runner.RecentLog)}");
 
         // 2. Phone disconnects: FFmpeg gets end-of-input, flushes and exits (self-healing would restart it).
         feed.EndStream(gen1);

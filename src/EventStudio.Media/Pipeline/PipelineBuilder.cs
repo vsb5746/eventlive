@@ -179,7 +179,8 @@ public static class PipelineBuilder
                 // FR-PHONE-03: MediaRecorder chunks arrive on stdin (fragmented MP4 from Safari, WebM from Chrome); the
                 // container is probed. genpts/discardcorrupt: a resumed stream starts mid-way (header + later fragment).
                 // FFmpeg turns off its 'q'-to-quit keyboard handling by itself when an input is pipe:0.
-                args.AddRange(["-thread_queue_size", "1024", "-fflags", "+genpts+discardcorrupt", "-i", "pipe:0"]);
+                // (No -thread_queue_size: FFmpeg 9 accepts it only on outputs — validated with the shipped 9.1 build.)
+                args.AddRange(["-fflags", "+genpts+discardcorrupt", "-i", "pipe:0"]);
                 if (src.NetworkHasAudio) return ("0:v", "0:a");
                 AddSilence(args);
                 return ("0:v", "1:a");
