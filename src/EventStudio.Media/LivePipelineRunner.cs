@@ -54,11 +54,16 @@ public sealed class LivePipelineRunner(FfmpegLocator locator, AppPaths paths, IL
         var playlistPath = Path.Combine(liveDir, PipelineBuilder.PlaylistName);
         var append = continuePlaylist && File.Exists(playlistPath) && File.ReadAllText(playlistPath).Contains(".ts", StringComparison.Ordinal);
 
+        // Two starts within the same second (quick restart, phone reconnect) would reuse the master file name and
+        // FFmpeg refuses to overwrite it: move to the next free second so names stay unique and in time order.
+        var startedAt = DateTimeOffset.UtcNow;
+        while (File.Exists(Path.Combine(masterDir, PipelineBuilder.MasterFileName(startedAt)))) startedAt = startedAt.AddSeconds(1);
+
         var command = PipelineBuilder.BuildLive(profile, new LiveOutputs
         {
             HlsDir = liveDir,
             MasterDir = masterDir,
-            StartedAt = DateTimeOffset.UtcNow,
+            StartedAt = startedAt,
             AppendToPlaylist = append,
         });
 

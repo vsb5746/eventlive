@@ -100,7 +100,7 @@ public static class PipelineBuilder
         string? masterPath = null;
         if (recordMaster)
         {
-            masterPath = Path.Combine(outputs.MasterDir!, $"master_{outputs.StartedAt.UtcDateTime:yyyyMMdd_HHmmss}.mp4");
+            masterPath = Path.Combine(outputs.MasterDir!, MasterFileName(outputs.StartedAt));
             args.AddRange(["-map", "[vmaster]", "-map", "[amaster]"]);
             AddVideoEncoder(args, profile.Encoder, profile.MasterVideoKbps, profile.Fps, live: false);
             args.AddRange(["-c:a", "aac", "-b:a", $"{I(profile.MasterAudioKbps)}k", "-ar", "48000", "-ac", "2"]);
@@ -116,6 +116,10 @@ public static class PipelineBuilder
         return new FfmpegCommand(args, Path.Combine(outputs.HlsDir, PlaylistName), masterPath, profile.EmitPreview,
             InputFromStdin: profile.Source.Kind == SourceKind.Phone);
     }
+
+    /// <summary>One master file per pipeline start; names sort in time order (finalising joins them in that order).</summary>
+    public static string MasterFileName(DateTimeOffset startedAt) =>
+        $"master_{startedAt.UtcDateTime.ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture)}.mp4";
 
     /// <summary>Command that finalises a fragmented master into a normal MP4 (FR-REC-02).</summary>
     public static FfmpegCommand BuildFinaliseMaster(string fragmentedPath, string finalPath) => new(
