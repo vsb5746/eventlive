@@ -69,7 +69,7 @@ On Linux/macOS everything except running the WPF app builds and tests (the FFmpe
 
 ## Install
 
-Download **EventStudio-Setup** from the latest "Windows E2E" run (Actions tab) and run it. Windows SmartScreen may warn
+Download **EventStudio-Setup** from the latest "Installer test" run on `main` (Actions tab) and run it. Windows SmartScreen may warn
 because the installer isn't code-signed: **More info → Run anyway**. Upgrading = run a newer setup; your events stay.
 Uninstalling keeps events and recordings unless you choose to delete them.
 

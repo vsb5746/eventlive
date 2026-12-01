@@ -13,3 +13,6 @@
 - Guest web assets live in `/web` and are copied to `wwwroot`. No external CDNs, fonts or scripts (NFR-08, FR-WEB-09).
   Strict CSP: no inline scripts or styles.
 - Admin features never go on the web server (SEC-01).
+- CI (D-044): `ci.yml` on every push (build + tests, Linux + Windows, with the shipped FFmpeg line — validate new FFmpeg
+  flags against that version, not the distro's). `windows-e2e.yml` and `installer.yml` run on PRs to main and on main
+  (or manually); docs-only changes run nothing. The downloadable installer comes from `installer.yml` on main.
