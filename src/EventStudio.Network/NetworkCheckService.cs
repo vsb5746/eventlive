@@ -44,7 +44,9 @@ public sealed class NetworkCheckService(
 
     public const string MappingDescription = "EventStudio";
 
-    public async Task<NetworkReport> RunAsync(string? domain, IReadOnlyList<int> tcpPorts, bool mapPorts, CancellationToken ct)
+    /// <param name="phoneMediaPort">The phone camera's WebRTC media port (D-050): forwarded as UDP and TCP.</param>
+    public async Task<NetworkReport> RunAsync(string? domain, IReadOnlyList<int> tcpPorts, bool mapPorts, CancellationToken ct,
+        int? phoneMediaPort = null)
     {
         var checks = new List<NetworkCheck>();
 
@@ -102,20 +104,23 @@ public sealed class NetworkCheckService(
         if (gw is not null && lan is not null && !cgnat && mapPorts)
         {
             var failed = new List<string>();
-            foreach (var port in tcpPorts)
+            var wanted = tcpPorts.Select(p => (Port: p, Protocol: "TCP")).ToList();
+            if (phoneMediaPort is { } media) wanted.AddRange([(media, "UDP"), (media, "TCP")]);
+            foreach (var (port, protocol) in wanted)
             {
                 try
                 {
-                    await upnp.AddPortMappingAsync(gw, port, port, lan, "TCP", MappingDescription, ct);
+                    await upnp.AddPortMappingAsync(gw, port, port, lan, protocol, MappingDescription, ct);
                 }
                 catch (Exception ex) when (ex is UpnpException or HttpRequestException)
                 {
-                    failed.Add($"{port} ({ex.Message})");
+                    failed.Add($"{protocol} {port} ({ex.Message})");
                 }
             }
             mapped = failed.Count == 0;
             checks.Add(mapped
-                ? new("Port forwarding", CheckLevel.Ok, $"The router now forwards TCP {string.Join(", ", tcpPorts)} to this PC.")
+                ? new("Port forwarding", CheckLevel.Ok, $"The router now forwards TCP {string.Join(", ", tcpPorts)}" +
+                    (phoneMediaPort is { } m ? $" and UDP/TCP {m} (phone camera)" : "") + " to this PC.")
                 : new("Port forwarding", CheckLevel.Warning, "Automatic port forwarding failed for " + string.Join("; ", failed),
                     "Set up port forwarding by hand — see the steps below."));
         }
@@ -153,16 +158,16 @@ public sealed class NetworkCheckService(
             }
         }
 
-        var manual = ManualInstructions(lan, tcpPorts);
+        var manual = ManualInstructions(lan, tcpPorts, phoneMediaPort);
         return new NetworkReport(lan, wan, gw?.FriendlyName, gw is not null, cgnat, mapped, checks, manual);
     }
 
     /// <summary>FR-NET-03 fallback: step-by-step manual port forwarding.</summary>
-    public static string ManualInstructions(IPAddress? lan, IReadOnlyList<int> tcpPorts) =>
+    public static string ManualInstructions(IPAddress? lan, IReadOnlyList<int> tcpPorts, int? phoneMediaPort = null) =>
         $"""
         1. Open your router's settings page in a browser (often http://192.168.1.1 or http://10.0.0.138 — it's printed on the router).
         2. Find "Port forwarding" (sometimes "Virtual server" or "NAT").
-        3. Add a rule for each port: {string.Join(" and ", tcpPorts.Select(p => $"TCP {p} → {lan?.ToString() ?? "this PC"} port {p}"))}.
+        3. Add a rule for each port: {string.Join(" and ", tcpPorts.Select(p => $"TCP {p} → {lan?.ToString() ?? "this PC"} port {p}"))}{(phoneMediaPort is { } m ? $", and for the phone camera UDP and TCP {m} → {lan?.ToString() ?? "this PC"} port {m}" : "")}.
         4. Give this PC a fixed local address (often "DHCP reservation") so the rules keep working.
         5. Save, then run the checks again and do the phone test.
         """;

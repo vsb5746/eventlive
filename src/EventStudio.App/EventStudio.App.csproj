@@ -28,5 +28,7 @@
   <ItemGroup>
     <!-- Bundled FFmpeg (fetched by tools/ffmpeg/get-ffmpeg.ps1) goes to .\ffmpeg\ next to the exe. -->
     <None Include="..\..\tools\ffmpeg\*.exe;..\..\tools\ffmpeg\LICENSE*;..\..\tools\ffmpeg\SOURCE*.txt;..\..\tools\ffmpeg\SHA256*" LinkBase="ffmpeg" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <!-- Bundled MediaMTX, the phone camera's WebRTC relay (fetched by tools/mediamtx/get-mediamtx.ps1, D-050) goes to .\mediamtx\. -->
+    <None Include="..\..\tools\mediamtx\*.exe;..\..\tools\mediamtx\LICENSE*" LinkBase="mediamtx" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

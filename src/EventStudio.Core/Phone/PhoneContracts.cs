@@ -1,6 +1,9 @@
 namespace EventStudio.Core.Phone;
 
 /// <summary>Snapshot of the phone camera connection for the Studio and the phone page (FR-PHONE-04/05).</summary>
+/// <param name="Connected">A phone is publishing video (WebRTC session up and tracks known).</param>
+/// <param name="MimeType">The phone's tracks, e.g. "H264 + Opus".</param>
+/// <param name="FeedingPipeline">FFmpeg is reading the phone's video (the live pipeline or the Studio's test).</param>
 public sealed record PhoneFeedStatus(
     bool Connected,
     string? MimeType,
@@ -9,24 +12,33 @@ public sealed record PhoneFeedStatus(
     long BytesReceived,
     bool FeedingPipeline);
 
+/// <summary>Answer to a WHIP publish request (RFC 9725), relayed to the phone page.</summary>
+/// <param name="StatusCode">HTTP status for the phone (201 on success).</param>
+/// <param name="AnswerSdp">The relay's SDP answer (on success).</param>
+/// <param name="SessionId">Id for ending the session later (DELETE).</param>
+public sealed record WhipResult(int StatusCode, string? AnswerSdp, string? SessionId, string? Error);
+
 /// <summary>
-/// Receives the phone's MediaRecorder chunks (FR-PHONE-03). Implemented by the media layer's PhoneFeed;
-/// the web server's ingest WebSocket writes to it.
+/// The phone camera's WebRTC relay (FR-PHONE-03, D-050): the phone publishes over WebRTC (WHIP) to the bundled
+/// MediaMTX, and FFmpeg reads the stream from it locally. The web server only relays the signalling (offer/answer),
+/// after checking the phone is paired; the video goes straight to MediaMTX's media port.
 /// </summary>
-public interface IPhoneVideoSink
+public interface IPhoneRelay
 {
     PhoneFeedStatus Status { get; }
     event Action? StatusChanged;
 
-    /// <summary>A pipeline needs the start of a recording (keyframe): the phone page should begin a new one.</summary>
-    event Action? FreshStreamRequested;
+    /// <summary>Null when the relay is running; otherwise why the phone camera can't be used now.</summary>
+    string? UnavailableReason { get; }
 
-    /// <summary>A phone started a new recording (new container). Returns the id its writes must carry.</summary>
-    Task<long> BeginStreamAsync(string mimeType, CancellationToken ct = default);
+    /// <summary>WHIP publish: the phone's SDP offer in, the relay's answer out. A new phone replaces the previous one.</summary>
+    Task<WhipResult> PublishAsync(string offerSdp, string? userAgent, CancellationToken ct = default);
 
-    Task WriteAsync(long generation, ReadOnlyMemory<byte> data, CancellationToken ct = default);
+    /// <summary>WHIP session end (the phone stopped the camera).</summary>
+    Task EndPublishAsync(string sessionId, CancellationToken ct = default);
 
-    void EndStream(long generation);
+    /// <summary>Drops the phone's video at once (FR-PHONE-06 Disconnect phone, event ended).</summary>
+    Task DisconnectAsync(CancellationToken ct = default);
 }
 
 /// <summary>

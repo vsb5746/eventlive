@@ -10,6 +10,8 @@
   The WPF app compiles on Linux (EnableWindowsTargeting) but only runs on Windows.
 - FFmpeg arguments are built only in `src/EventStudio.Media/Pipeline/PipelineBuilder.cs` (pure, unit-tested). Validate any
   new FFmpeg flag by actually running it (the Media integration tests use the test-pattern source).
+- MediaMTX (phone camera WebRTC relay, D-050) is pinned in `tools/mediamtx/get-mediamtx.*` and configured only in
+  `src/EventStudio.Media/Phone/MediaMtxConfig.cs`; run `PhonePipelineTests` before changing its version.
 - Guest web assets live in `/web` and are copied to `wwwroot`. No external CDNs, fonts or scripts (NFR-08, FR-WEB-09).
   Strict CSP: no inline scripts or styles.
 - Admin features never go on the web server (SEC-01).

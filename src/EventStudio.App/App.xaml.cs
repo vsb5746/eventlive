@@ -95,8 +95,10 @@ public partial class App : Application
         builder.Services.AddSingleton(new FfmpegLocator(settings.FfmpegPath));
         builder.Services.AddSingleton<IDeviceService, DshowDeviceService>();
         builder.Services.AddSingleton<IEncoderProbe, EncoderProbe>();
-        builder.Services.AddSingleton<EventStudio.Media.Phone.PhoneFeed>(); // phone camera video (FR-PHONE-03)
-        builder.Services.AddSingleton<EventStudio.Core.Phone.IPhoneVideoSink>(sp => sp.GetRequiredService<EventStudio.Media.Phone.PhoneFeed>());
+        // Phone camera video over WebRTC via the bundled MediaMTX (FR-PHONE-03, D-050).
+        builder.Services.AddSingleton(new EventStudio.Media.Phone.MediaMtxLocator());
+        builder.Services.AddSingleton<EventStudio.Media.Phone.PhoneRelay>();
+        builder.Services.AddSingleton<EventStudio.Core.Phone.IPhoneRelay>(sp => sp.GetRequiredService<EventStudio.Media.Phone.PhoneRelay>());
         builder.Services.AddSingleton<EventStudio.Core.Phone.IPhoneCameraController, PhoneCameraController>();
         builder.Services.AddSingleton<LivePipelineRunner>();
         builder.Services.AddSingleton<LiveSessionService>();

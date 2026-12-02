@@ -77,6 +77,7 @@ public static class GuestWebHost
         builder.Services.AddSingleton<ReachabilityProbe>();
         builder.Services.AddSingleton<CameraAccessService>();
         builder.Services.AddSingleton<CameraNotifier>();
+        builder.Services.AddSingleton<PhonePublisher>();
         configure?.Invoke(builder);
         // The desktop app registers the real controller and the phone video sink (FR-PHONE-03/04).
         builder.Services.TryAddSingleton<IPhoneCameraController>(NullPhoneCameraController.Instance);
@@ -91,7 +92,7 @@ public static class GuestWebHost
         if (options.InternetMode) app.UsePublicHttpRules(options);
         app.UseRateLimiter();
         app.UseResponseCompression();
-        app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(15) }); // phone camera video
+        app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(15) }); // SignalR (guests, phone controls)
 
         if (Directory.Exists(options.WebRoot))
         {

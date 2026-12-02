@@ -1,5 +1,5 @@
 // EventStudio phone camera page (FR-PHONE-02/04/05, docs/proposals/phone-camera.md).
-// Captures camera + mic, records 1-second MediaRecorder chunks and streams them to the PC over a WebSocket;
+// Captures camera + mic and sends them to the PC over WebRTC (WHIP via /camera/whip, D-050);
 // live controls and chat go over the /hubs/camera SignalR hub. No external requests; strict CSP (no inline script).
 // All text from the server is inserted with textContent (SEC-07).
 (function () {
@@ -19,29 +19,14 @@
       (e.error && e.error.stack ? ' ' + String(e.error.stack).slice(0, 300) : ''));
   });
   window.addEventListener('unhandledrejection', function (e) { report('promise: ' + (e.reason && e.reason.message || e.reason)); });
-  var CHUNK_MS = 1000;
-  var BACKLOG_WARN = 4 * 1024 * 1024;   // ~4 s of 1080p waiting to be sent
-  var BACKLOG_DROP = 10 * 1024 * 1024;  // give up on 1080p and fall back to 720p
-  // Apple WebKit (every iPhone browser, Mac Safari) runs only one MediaRecorder at a time in practice: a second one
-  // started while the first still records delivers nothing (seen on iOS 18.7, D-049). It also encodes MP4/H.264 in
-  // hardware, while its WebM/VP8 is software (hot phone, flat battery).
-  var APPLE = navigator.vendor === 'Apple Computer, Inc.' || /iP(hone|ad|od)/.test(navigator.userAgent);
-  // Chromium: WebM first — it delivers WebM every timeslice but holds MP4 back until the recording stops (measured,
-  // Chromium 2026). Apple: MP4 first (hardware H.264, delivered per timeslice); the stall check falls back to WebM.
-  var WEBM = ['video/webm;codecs=h264,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
-  var MP4 = ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4'];
-  var MIME_PREFERENCE = APPLE ? MP4.concat(WEBM) : WEBM.concat(MP4);
-  var STALL_MS = 3500;          // no chunk this long after starting → this format doesn't stream here
-  var STALL_STRIKES = 2;        // a format is given up only after stalling twice (one stall can be a hiccup)
-  var badMimes = {}, stalls = {};
   var QUALITY = {
     '720': { width: 1280, height: 720, bps: 3000000 },
     '1080': { width: 1920, height: 1080, bps: 6000000 }
   };
 
   var state = 'scheduled', facing = 'environment', micMuted = false;
-  var stream = null, recorder = null, socket = null, hub = null, wakeLock = null, active = [], chunksTold = 0;
-  var wantCamera = false, retryTimer = null, retryDelay = 2000, backlogTimer = null, silentCtx = null;
+  var stream = null, pc = null, videoSender = null, sessionUrl = null, hub = null, wakeLock = null, changing = false;
+  var wantCamera = false, retryTimer = null, retryDelay = 2000, connectTimer = null, lostTimer = null, qualityTimer = null, silentCtx = null;
 
   // ---------------------------------------------------------------- start-up
   function showMessage(title, html) {
@@ -65,8 +50,8 @@
           : null);
         return;
       }
-      if (!window.isSecureContext || !navigator.mediaDevices || !window.MediaRecorder) {
-        report('unsupported: secure=' + window.isSecureContext + ' media=' + !!navigator.mediaDevices + ' recorder=' + !!window.MediaRecorder);
+      if (!window.isSecureContext || !navigator.mediaDevices || !window.RTCPeerConnection) {
+        report('unsupported: secure=' + window.isSecureContext + ' media=' + !!navigator.mediaDevices + ' webrtc=' + !!window.RTCPeerConnection);
         showMessage('This page needs a secure address', [
           text('Phones only allow the camera on '), bold('https://'), text(' pages. In EventStudio on the PC, set up '),
           bold('Settings → Internet access'), text(' (your domain), then scan the QR code again.')]);
@@ -129,15 +114,10 @@
     $('preview').srcObject = null;
   }
 
-  function pickMime() {
-    for (var i = 0; i < MIME_PREFERENCE.length; i++) {
-      var m = MIME_PREFERENCE[i];
-      if (!badMimes[m] && MediaRecorder.isTypeSupported(m)) return m;
-    }
-    return '';
-  }
-
-  // ---------------------------------------------------------------- streaming (FR-PHONE-02/05)
+  // ---------------------------------------------------------------- streaming over WebRTC (FR-PHONE-02/05, D-050)
+  // The phone sends H.264 + Opus over WebRTC to the PC's relay (MediaMTX). The offer/answer goes through this web
+  // server (/camera/whip, checks pairing); the video itself goes to the PC's media port. WebRTC adapts the quality to
+  // the connection by itself, and the relay asks for a keyframe every 2 s, so the PC can start its encoder any time.
   function startCamera() {
     wantCamera = true;
     clearTimeout(retryTimer);
@@ -146,9 +126,8 @@
     p.then(function (s) {
       stream = s;
       $('preview').srcObject = s;
-      var v = s.getVideoTracks()[0];
-      v.onended = function () { if (wantCamera) { warn('The camera stopped (another app may be using it).'); reconnectSoon(); } };
-      openSocket();
+      watchTrack(s.getVideoTracks()[0]);
+      connect();
       requestWakeLock();
       updateButtons();
     }).catch(function (err) {
@@ -161,238 +140,195 @@
     });
   }
 
-  // onReady (optional): called once the new connection is sending — used to retire the previous one (D-048).
-  // onFail (optional): the new connection closed before it was ready — used to keep the previous one instead.
-  function openSocket(onReady, onFail) {
-    var mime = pickMime();
-    if (!mime) { warn('This browser can\'t record video. Use Safari on iPhone or Chrome on Android.'); return; }
-    var url = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/camera/ingest?mime=' + encodeURIComponent(mime);
-    var ws = new WebSocket(url);
-    ws.binaryType = 'arraybuffer';
-    socket = ws;
-    if (!onReady) setStatus('Connecting to EventStudio…');
-    ws.onopen = function () {
-      if (socket !== ws) return;
-      retryDelay = 2000;
-      startRecorder(mime, ws);
-      ready = true;
-      if (onReady) onReady();
-    };
-    var ready = false;
-    ws.onclose = function () {
-      if (socket !== ws) return;
-      socket = null;
-      stopRecorder();
-      if (!ready && onFail && onFail()) return; // the previous recording carries on
-      if (onReady) onReady();                   // don't leave the previous recording running
-      if (wantCamera) reconnectSoon();
-    };
-    ws.onerror = function () { /* onclose follows */ };
+  function watchTrack(t) {
+    t.onended = function () { if (wantCamera && t === currentVideo()) { warn('The camera stopped (another app may be using it).'); reconnectSoon(true); } };
   }
-  function startRecorder(mime, ws) {
-    var q = QUALITY[$('quality').value];
-    try {
-      recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: q.bps, audioBitsPerSecond: 128000 });
-    } catch (e) {
-      recorder = new MediaRecorder(stream);
-    }
-    var r = recorder;
-    var chunks = 0;
-    setSwitching(false);
-    if (APPLE) {
-      // Safety net: never leave another recorder running next to this one (see APPLE above).
-      active.forEach(function (o) { if (o !== r && o.state !== 'inactive') { try { o.stop(); } catch (e) { /* stopped */ } } });
-      active = [];
-    }
-    active.push(r);
-    r.addEventListener('stop', function () { active = active.filter(function (o) { return o !== r; }); });
-    r.ondataavailable = function (e) {
-      if (e.data && e.data.size > 0) chunks++;
-      // Each recorder sends only to its own connection: during a switch the old one still flushes its last chunk.
-      if (e.data && e.data.size > 0 && ws.readyState === WebSocket.OPEN) ws.send(e.data);
-    };
-    // Safety net: a format that doesn't deliver chunks while recording can't stream live — try the next one.
-    setTimeout(function () {
-      if (recorder !== r || chunks >= 2) return;
-      stalls[mime] = (stalls[mime] || 0) + 1;
-      report('stall: ' + mime + ' sent ' + chunks + ' chunk(s) in ' + (STALL_MS + CHUNK_MS) + ' ms (strike ' + stalls[mime] + ')');
-      if (stalls[mime] < STALL_STRIKES) { newRecording(); return; } // try the same format once more
-      badMimes[mime] = true;
-      if (pickMime()) { warn('Switching video format for live streaming…'); newRecording(); }
-      else warn('This browser holds the video back while recording, so live streaming may lag. Try Chrome or Safari.');
-    }, STALL_MS + CHUNK_MS);
-    r.onerror = function () { warn('Recording stopped unexpectedly — restarting.'); reconnectSoon(); };
-    r.start(CHUNK_MS);
-    if (chunksTold < 3) { chunksTold++; report('recording ' + (r.mimeType || mime) + ' (' + (APPLE ? 'apple' : 'other') + ')'); }
-    recordingStartedAt = Date.now();
-    var t = stream.getVideoTracks()[0].getSettings();
-    setStatus('Sending ' + (t.width && t.height ? t.width + '×' + t.height : '') + (t.frameRate ? ' @ ' + Math.round(t.frameRate) + ' fps' : '') + ' to EventStudio.');
-    clearWarn();
-    $('send-badge').hidden = false;
-    watchBacklog();
+  function currentVideo() { return stream && stream.getVideoTracks()[0]; }
+
+  // H.264 only: the PC copies the phone's video into the recording as is (MP4), and every phone browser has it.
+  function preferH264(transceiver) {
+    if (!transceiver.setCodecPreferences || !window.RTCRtpSender || !RTCRtpSender.getCapabilities) return true;
+    var codecs = RTCRtpSender.getCapabilities('video').codecs;
+    var h264 = codecs.filter(function (c) { return /h264/i.test(c.mimeType) && /packetization-mode=1/.test(c.sdpFmtpLine || ''); });
+    if (!h264.length) h264 = codecs.filter(function (c) { return /h264/i.test(c.mimeType); });
+    if (!h264.length) return false;
+    var extras = codecs.filter(function (c) { return /rtx|red|ulpfec/i.test(c.mimeType); });
+    try { transceiver.setCodecPreferences(h264.concat(extras)); } catch (e) { return true; } // let the PC choose
+    return true;
   }
 
-  function stopRecorder() {
-    clearInterval(backlogTimer);
-    if (recorder && recorder.state !== 'inactive') { try { recorder.stop(); } catch (e) { /* already stopped */ } }
-    recorder = null;
+  function connect() {
+    closePeer();
+    var q = QUALITY[$('quality').value];
+    var peer = new RTCPeerConnection({ bundlePolicy: 'max-bundle' }); // no outside STUN/TURN servers (NFR-08)
+    pc = peer;
+    setStatus('Connecting to EventStudio…');
+    var video = peer.addTransceiver(currentVideo(), { direction: 'sendonly', streams: [stream],
+      sendEncodings: [{ maxBitrate: q.bps, maxFramerate: 30 }] });
+    peer.addTransceiver(stream.getAudioTracks()[0], { direction: 'sendonly', streams: [stream] });
+    videoSender = video.sender;
+    if (!preferH264(video)) { warn('This browser can\'t send H.264 video. Use Safari on iPhone or Chrome on Android.'); return; }
+
+    peer.onconnectionstatechange = function () {
+      if (pc !== peer) return;
+      var s = peer.connectionState;
+      if (s === 'connected') onConnected(peer);
+      else if (s === 'failed') { report('webrtc failed'); reconnectSoon(); }
+      else if (s === 'disconnected') {
+        // Often recovers by itself (Wi-Fi hiccup); give it a few seconds before starting over.
+        clearTimeout(lostTimer);
+        lostTimer = setTimeout(function () { if (pc === peer && peer.connectionState !== 'connected') reconnectSoon(); }, 5000);
+      }
+    };
+
+    peer.createOffer().then(function (offer) {
+      return peer.setLocalDescription(offer);
+    }).then(function () {
+      return gathered(peer);
+    }).then(function () {
+      return fetch('/camera/whip', { method: 'POST', credentials: 'same-origin', cache: 'no-store',
+        headers: { 'Content-Type': 'application/sdp' }, body: peer.localDescription.sdp });
+    }).then(function (r) {
+      return r.text().then(function (body) {
+        if (r.status !== 201) throw new Error(r.status === 401 ? 'unpaired' : body || ('HTTP ' + r.status));
+        if (pc !== peer) return null;
+        sessionUrl = r.headers.get('Location');
+        return peer.setRemoteDescription({ type: 'answer', sdp: body });
+      });
+    }).then(function () {
+      if (pc !== peer) return;
+      // The PC answered but no video path opened: on mobile data the router must forward the media port.
+      clearTimeout(connectTimer);
+      connectTimer = setTimeout(function () {
+        if (pc !== peer || peer.connectionState === 'connected') return;
+        report('webrtc: no connection after the answer (' + peer.iceConnectionState + ')');
+        warn('The PC answered, but the video can\'t get through. On mobile data the PC\'s router must forward port 8189 ' +
+          '(UDP and TCP) — see EventStudio Settings → Internet access. On the same Wi-Fi as the PC it works without.');
+        reconnectSoon();
+      }, 15000);
+    }).catch(function (err) {
+      if (pc !== peer) return;
+      var msg = err && err.message ? err.message : String(err);
+      if (msg === 'unpaired') { warn('This phone is no longer connected to the event. Scan the QR code in EventStudio again.'); stopCamera(); return; }
+      report('webrtc offer: ' + msg);
+      warn('Could not connect to EventStudio: ' + msg);
+      reconnectSoon();
+    });
+  }
+
+  // Send the complete offer (no trickle ICE); with no outside servers gathering is quick.
+  function gathered(peer) {
+    return new Promise(function (resolve) {
+      if (peer.iceGatheringState === 'complete') { resolve(); return; }
+      var t = setTimeout(resolve, 2000);
+      peer.addEventListener('icegatheringstatechange', function () {
+        if (peer.iceGatheringState === 'complete') { clearTimeout(t); resolve(); }
+      });
+    });
+  }
+
+  function onConnected(peer) {
+    clearTimeout(connectTimer);
+    clearTimeout(lostTimer);
+    retryDelay = 2000;
+    clearWarn();
+    var t = currentVideo().getSettings();
+    setStatus('Sending ' + (t.width && t.height ? t.width + '×' + t.height : '') + (t.frameRate ? ' @ ' + Math.round(t.frameRate) + ' fps' : '') + ' to EventStudio.');
+    $('send-badge').hidden = false;
+    watchQuality();
+    // Diagnosis for the PC's log: Wi-Fi or internet, UDP or TCP.
+    peer.getStats().then(function (stats) {
+      var pair = null, local = {}, remote = {};
+      stats.forEach(function (s) {
+        if (s.type === 'candidate-pair' && (s.selected || s.nominated) && s.state === 'succeeded') pair = s;
+        if (s.type === 'local-candidate') local[s.id] = s;
+        if (s.type === 'remote-candidate') remote[s.id] = s;
+      });
+      var l = pair && local[pair.localCandidateId], r = pair && remote[pair.remoteCandidateId];
+      report('info: connected over WebRTC' + (r ? ' to ' + (r.address || r.ip) + ':' + r.port + ' ' + (r.protocol || '') : '') +
+        (l ? ' from a ' + l.candidateType + ' address' : ''));
+    }).catch(function () { report('info: connected over WebRTC'); });
+  }
+
+  function closePeer() {
+    clearTimeout(connectTimer);
+    clearTimeout(lostTimer);
+    clearInterval(qualityTimer);
+    var peer = pc, url = sessionUrl;
+    pc = null; videoSender = null; sessionUrl = null;
     $('send-badge').hidden = true;
+    if (url) fetch(url, { method: 'DELETE', credentials: 'same-origin', keepalive: true }).catch(function () { /* gone */ });
+    if (peer) { try { peer.close(); } catch (e) { /* closed */ } }
   }
 
   function stopCamera() {
     wantCamera = false;
-    setSwitching(false);
     clearTimeout(retryTimer);
-    var ws = socket;
-    socket = null;
-    if (recorder && recorder.state !== 'inactive') {
-      // Send the last chunk, then close cleanly.
-      var r = recorder;
-      r.onstop = function () { setTimeout(function () { if (ws) ws.close(1000); }, 300); };
-      r.ondataavailable = function (e) { if (e.data && e.data.size > 0 && ws && ws.readyState === WebSocket.OPEN) ws.send(e.data); };
-      try { r.stop(); } catch (e) { if (ws) ws.close(1000); }
-    } else if (ws) {
-      ws.close(1000);
-    }
-    recorder = null;
-    clearInterval(backlogTimer);
-    $('send-badge').hidden = true;
+    closePeer();
     stopTracks();
     releaseWakeLock();
     setStatus('Camera is off.');
     updateButtons();
   }
 
-  function reconnectSoon() {
-    setSwitching(false);
-    stopRecorder();
-    if (socket) { var ws = socket; socket = null; try { ws.close(); } catch (e) { /* ignore */ } }
+  // withNewCamera: the camera itself stopped, open it again too.
+  function reconnectSoon(withNewCamera) {
+    closePeer();
     if (!wantCamera) return;
+    if (withNewCamera) stopTracks();
     setStatus('Connection lost — reconnecting in ' + Math.round(retryDelay / 1000) + ' s…');
     clearTimeout(retryTimer);
     retryTimer = setTimeout(function () {
       if (!wantCamera) return;
-      if (stream && stream.getVideoTracks()[0].readyState === 'ended') stopTracks();
+      if (stream && currentVideo().readyState === 'ended') stopTracks();
       startCamera();
     }, retryDelay);
     retryDelay = Math.min(retryDelay * 2, 10000);
   }
 
-  var recordingStartedAt = 0, switching = false, switchTimer = null;
-  function newRecording() {
-    // The PC started its encoder mid-stream and needs the start of a recording (a keyframe): same camera, new recording.
-    if (!wantCamera || !stream) return;
-    // One switch at a time: the encoder and the recording may both ask at Go Live (two at once broke iPhone, D-049).
-    if (switching || Date.now() - recordingStartedAt < 3000) return;
-    recordingStartedAt = Date.now();
-    switchRecording(stream);
-  }
-  function setSwitching(on) {
-    switching = on;
-    clearTimeout(switchTimer);
-    if (on) switchTimer = setTimeout(function () { switching = false; }, 10000); // never stuck
-  }
-
-  // Start a new recording on a new connection, and retire the old recording only once the new one is sending: the PC
-  // sees a planned switch and changes over at once (D-048).
-  function switchRecording(fresh) {
-    if (APPLE) { switchRecordingInTurn(fresh); return; }
-    setSwitching(true);
-    var oldWs = socket, oldRec = recorder, oldStream = stream;
-    var oldOnClose = oldWs && oldWs.onclose, oldOnError = oldRec && oldRec.onerror;
-    if (oldWs) oldWs.onclose = null;
-    if (oldRec) oldRec.onerror = null;
-    recorder = null;
-    stream = fresh;
-    if ($('preview').srcObject !== fresh) $('preview').srcObject = fresh;
-    var retired = false;
-    openSocket(function () {
-      if (retired) return;
-      retired = true;
-      if (oldRec && oldRec.state !== 'inactive') { try { oldRec.stop(); } catch (e) { /* already stopped */ } }
-      setTimeout(function () { if (oldWs) oldWs.close(1000); }, 300); // let the last chunk go first
-      if (oldStream && oldStream !== fresh) oldStream.getTracks().forEach(function (t) { t.stop(); });
-    }, function () {
-      // New connection failed: keep the recording that was working, if it still is.
-      setSwitching(false);
-      if (retired || !oldWs || oldWs.readyState !== WebSocket.OPEN || !oldRec || oldRec.state !== 'recording') return false;
-      retired = true;
-      socket = oldWs; recorder = oldRec; stream = oldStream;
-      oldWs.onclose = oldOnClose; oldRec.onerror = oldOnError;
-      $('preview').srcObject = oldStream;
-      if (fresh !== oldStream) fresh.getTracks().forEach(function (t) { t.stop(); });
-      $('send-badge').hidden = false;
-      watchBacklog();
-      return true;
-    });
+  // Front/Back or quality: swap the camera picture on the open connection — no reconnect, the PC keeps going.
+  // The old camera stops first (iPhone can't run two), so the picture pauses for a moment.
+  function changeCamera() {
+    if (!wantCamera || !stream || changing) return;
+    changing = true;
+    var old = currentVideo();
+    if (old) { old.onended = null; old.stop(); }
+    navigator.mediaDevices.getUserMedia({ video: constraints(false).video }).then(function (s) {
+      var t = s.getVideoTracks()[0];
+      if (old) stream.removeTrack(old);
+      stream.addTrack(t);
+      $('preview').srcObject = stream;
+      watchTrack(t);
+      if (!videoSender) return null;
+      var q = QUALITY[$('quality').value];
+      return videoSender.replaceTrack(t).then(function () {
+        var prm = videoSender.getParameters();
+        if (prm.encodings && prm.encodings[0]) { prm.encodings[0].maxBitrate = q.bps; return videoSender.setParameters(prm); }
+        return null;
+      });
+    }).then(function () {
+      if (pc && pc.connectionState === 'connected') onConnected(pc);
+    }).catch(function (err) {
+      report('camera change: ' + (err && err.message || err));
+      warn('Could not switch the camera — restarting it.');
+      reconnectSoon(true);
+    }).then(function () { changing = false; });
   }
 
-  // Apple: stop the old recording first (its last chunk still goes out), then start the new one. The PC waits up to
-  // 2 s for the next recording (SwitchGrace), so this is still a planned switch, just with a short pause (D-049).
-  function switchRecordingInTurn(fresh) {
-    setSwitching(true);
-    var oldWs = socket, oldRec = recorder, oldStream = stream;
-    if (oldWs) oldWs.onclose = null;
-    if (oldRec) oldRec.onerror = null;
-    recorder = null;
-    socket = null;
-    clearInterval(backlogTimer);
-    var done = false;
-    function next() {
-      if (done) return;
-      done = true;
-      if (oldStream && oldStream !== fresh) oldStream.getTracks().forEach(function (t) { t.stop(); });
-      stream = fresh;
-      if ($('preview').srcObject !== fresh) $('preview').srcObject = fresh;
-      if (!wantCamera) { setSwitching(false); if (oldWs) oldWs.close(1000); return; }
-      // The new connection opens before the old one closes, so the PC sees a switch, not a lost phone.
-      openSocket(function () { setTimeout(function () { if (oldWs) oldWs.close(1000); }, 300); });
-    }
-    if (oldRec && oldRec.state !== 'inactive') {
-      oldRec.onstop = function () { setTimeout(next, 100); }; // after the final chunk was handed to the socket
-      try { oldRec.stop(); } catch (e) { next(); }
-      setTimeout(next, 1500); // in case onstop never comes
-    } else {
-      next();
-    }
-  }
-
-  function restartRecording() {
-    // New quality or camera: a new recording (new container) is sent; the PC switches over by itself (D-048).
-    // Open the new camera first and swap only when it's ready, so the gap is just the switch itself.
-    if (!wantCamera || switching) return;
-    // iPhone can't open a second camera next to the first (opening it ends the first one): go the slow way at once.
-    if (APPLE) { restartSlowly(); return; }
-    openCamera().then(function (fresh) {
-      if (!wantCamera) { fresh.getTracks().forEach(function (t) { t.stop(); }); return; }
-      fresh.getVideoTracks()[0].onended = function () { if (wantCamera) { warn('The camera stopped (another app may be using it).'); reconnectSoon(); } };
-      switchRecording(fresh);
-    }).catch(restartSlowly); // some phones can't open a second camera while one is in use
-  }
-  function restartSlowly() {
-    stopRecorder();
-    if (socket) { var ws = socket; socket = null; ws.onclose = null; ws.close(1000); }
-    if (stream) stream.getVideoTracks().forEach(function (t) { t.onended = null; });
-    stopTracks();
-    startCamera();
-  }
-
-  function watchBacklog() {
-    clearInterval(backlogTimer);
-    backlogTimer = setInterval(function () {
-      if (!socket) return;
-      var b = socket.bufferedAmount;
-      var badge = $('send-badge');
-      badge.classList.toggle('weak', b > BACKLOG_WARN);
-      $('send-text').textContent = b > BACKLOG_WARN ? 'Weak connection' : (state === 'live' ? 'LIVE' : 'Sending');
-      if (b > BACKLOG_DROP && $('quality').value === '1080') {
-        $('quality').value = '720';
-        warn('Connection too slow for 1080p — switched to 720p.');
-        restartRecording();
-      } else if (b > BACKLOG_WARN) {
-        warn('Weak connection: video is arriving late. Move closer to the Wi-Fi or use 720p.');
-      }
-    }, 1000);
+  // WebRTC lowers quality on a weak connection by itself; tell the operator when it does.
+  function watchQuality() {
+    clearInterval(qualityTimer);
+    qualityTimer = setInterval(function () {
+      if (!pc || !videoSender) return;
+      videoSender.getStats().then(function (stats) {
+        var weak = false;
+        stats.forEach(function (s) {
+          if (s.type === 'outbound-rtp' && s.kind === 'video' && s.qualityLimitationReason === 'bandwidth') weak = true;
+        });
+        $('send-badge').classList.toggle('weak', weak);
+        $('send-text').textContent = weak ? 'Weak connection' : (state === 'live' ? 'LIVE' : 'Sending');
+      }).catch(function () { /* closed */ });
+    }, 2000);
   }
 
   // ---------------------------------------------------------------- screen + battery + orientation
@@ -408,9 +344,9 @@
   document.addEventListener('visibilitychange', function () {
     if (document.visibilityState === 'visible' && wantCamera) {
       requestWakeLock();
-      if (!socket || !stream || stream.getVideoTracks()[0].readyState === 'ended') {
+      if (!pc || !stream || currentVideo().readyState === 'ended') {
         warn('The page was in the background, so the camera paused. Reconnecting…');
-        reconnectSoon();
+        reconnectSoon(true);
       }
     }
   });
@@ -490,7 +426,7 @@
   });
   $('flip').addEventListener('click', function () {
     facing = facing === 'environment' ? 'user' : 'environment';
-    if (wantCamera) restartRecording();
+    if (wantCamera) changeCamera();
   });
   $('mute').addEventListener('click', function () {
     micMuted = !micMuted;
@@ -498,7 +434,7 @@
     $('mute').setAttribute('aria-label', micMuted ? 'Unmute microphone' : 'Mute microphone');
     if (stream) stream.getAudioTracks().forEach(function (t) { t.enabled = !micMuted; });
   });
-  $('quality').addEventListener('change', function () { if (wantCamera) restartRecording(); });
+  $('quality').addEventListener('change', function () { if (wantCamera) changeCamera(); });
 
   // ---------------------------------------------------------------- hub: state, viewers, chat, PC status
   function connectHub() {
@@ -509,7 +445,6 @@
     hub.on('ChatDeleted', function (id) { var li = document.querySelector('[data-id="' + Number(id) + '"]'); if (li) li.remove(); updateCount(); });
     hub.on('Pinned', setPinned);
     hub.on('Feed', showFeed);
-    hub.on('NewRecording', newRecording);
     hub.on('Unpaired', function () {
       stopCamera();
       showMessage('This phone was disconnected', [text('The camera was disconnected from EventStudio on the PC. To use it again, click '),

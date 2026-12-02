@@ -41,6 +41,21 @@ public sealed class NetworkCheckTests
             .And.Contain("<NewProtocol>TCP</NewProtocol>").And.Contain("<NewPortMappingDescription>EventStudio</NewPortMappingDescription>");
     }
 
+    [Fact]
+    public async Task Phone_camera_port_is_forwarded_as_udp_and_tcp()
+    {
+        // D-050: phones on mobile data send WebRTC video to the relay's media port.
+        await using var router = new FakeRouter();
+        var report = await Service(router, _ => [IPAddress.Parse("203.0.113.7")])
+            .RunAsync("events.pureheart.test", [443], mapPorts: true, CancellationToken.None, phoneMediaPort: 8189);
+        report.PortsMapped.Should().BeTrue();
+        router.Bodies.Should().Contain(b => b.Contains("<NewExternalPort>8189</NewExternalPort>") && b.Contains("<NewProtocol>UDP</NewProtocol>"));
+        router.Bodies.Should().Contain(b => b.Contains("<NewExternalPort>8189</NewExternalPort>") && b.Contains("<NewProtocol>TCP</NewProtocol>"));
+        report.Checks.Single(c => c.Title == "Port forwarding").Detail.Should().Contain("UDP/TCP 8189 (phone camera)");
+        NetworkCheckService.ManualInstructions(IPAddress.Parse("192.168.1.20"), [443], 8189)
+            .Should().Contain("UDP and TCP 8189 → 192.168.1.20 port 8189");
+    }
+
     [Theory]
     [InlineData("100.70.1.2")]   // carrier-grade NAT range
     [InlineData("10.20.30.40")]  // private address handed out by the ISP

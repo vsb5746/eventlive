@@ -1,6 +1,7 @@
 # Proposal: Phone as camera (web-based) — "M3.5 Phone Camera"
 
-**Status:** **built in 0.6.0** (D-043). Differences from this proposal: WebM is preferred over MP4 (Chromium holds MP4
+**Status:** **built in 0.6.0** (D-043); **since 0.8.0 the video goes over WebRTC to a bundled MediaMTX (D-050)** —
+§4.3 below describes the original MediaRecorder design. Differences from this proposal: WebM is preferred over MP4 (Chromium holds MP4
 back until the recording stops); an FFmpeg that starts mid-stream asks the phone for a new recording; no service
 worker (FR-PHONE-07 offline shell dropped). Not yet tested on a real iPhone/Android phone.
 **Date:** 2026-11-27 · **Owner request:** use a phone to stream an event, without third-party or subscription apps,

@@ -26,7 +26,7 @@ public internet address from your provider (steps 3–6).
 
 1. On GitHub: **Actions → Installer test →** the newest run on **main** with a green tick → **Artifacts →
    EventStudio-Setup**. Unzip it.
-2. Run `EventStudio-Setup-0.6.0.exe`. Windows SmartScreen warns because the installer isn't signed yet:
+2. Run `EventStudio-Setup-x.y.z.exe` (the newest version). Windows SmartScreen warns because the installer isn't signed yet:
    **More info → Run anyway**.
 3. Choose **Install for all users (recommended)** — this needs an administrator once and also opens the Windows
    Firewall for guests. ("Install for me only" works without admin, but then an administrator must allow the
@@ -84,15 +84,18 @@ Guests on the internet must be able to reach your PC, so your connection needs i
 1. **Fixed local address for the PC:** in the router, find **DHCP reservation** (or "static lease") and reserve the
    PC's current address (EventStudio's network check shows it, e.g. `192.168.1.20`). This stops the forwarding
    breaking after a restart.
-2. **Port forwarding** (sometimes "Virtual servers" or "NAT"): add two rules to the PC's address:
+2. **Port forwarding** (sometimes "Virtual servers" or "NAT"): add these rules to the PC's address:
 
    | Name | External port | Internal port | Protocol | Device / IP |
    |---|---|---|---|---|
    | EventStudio HTTP | 80 | 80 | TCP | the PC |
    | EventStudio HTTPS | 443 | 443 | TCP | the PC |
+   | EventStudio phone camera | 8189 | 8189 | **UDP and TCP** (or "Both") | the PC |
 
    Port 80 is needed for the free certificate (Let's Encrypt checks it) and redirects guests to the secure address.
-3. **Tip:** many routers support "UPnP"; EventStudio's network check tries to open the ports automatically. If it
+   Port 8189 carries the phone camera's video (WebRTC) when the phone uses **mobile data**; a phone on the same Wi-Fi
+   as the PC doesn't need it. On a cloud PC (e.g. Azure), allow the same ports in its network security group.
+3. **Tip:** many routers support "UPnP"; EventStudio's network check tries to open the ports (including 8189) automatically. If it
    reports the ports open, you can skip the manual rules (manual rules are more reliable).
 4. If something else on your network already uses ports 80/443 (another web server, a NAS), it must be moved.
 
@@ -128,7 +131,7 @@ Links you sent **before** this step pointed to your Wi-Fi address — use **Copy
    for 10 minutes).
 2. Scan the QR with the phone's camera app → the EventStudio camera page opens (Safari on iPhone, Chrome on
    Android) → allow camera and microphone.
-3. **Start camera** on the phone; the Studio shows "Phone sending video". Then **Go live** (on the phone — it asks
+3. **Start camera** on the phone; the Studio shows "Phone sending video" and the phone's picture. Then **Go live** (on the phone — it asks
    you to confirm consent — or on the PC).
 4. During the event the phone has **Be right back**, **End event**, the viewer count and the chat.
 5. Turn the phone **sideways** (an upright phone shows as a narrow strip with black sides). If the picture doesn't turn,
@@ -158,5 +161,6 @@ Create a test event and stream for 20–30 minutes:
 | Guests on your Wi-Fi can't open the link but mobile data works | Some routers can't "loop back". Guests at home can use the Wi-Fi address EventStudio shows; everyone else is fine. |
 | **Phone camera page says it needs a secure address** | Finish steps 3–6; the phone must open the `https://` address. |
 | Phone camera stops during the event | Keep the page open with the screen on and the phone charging; it reconnects by itself when reopened. |
+| Phone camera page says **"the video can't get through"** | The page reached the PC but the video port didn't. On mobile data, forward **UDP and TCP 8189** to the PC (step 5) and press **Allow through firewall** in Settings. On the same Wi-Fi as the PC it works without. |
 | Video stutters for guests | Lower **Stream quality** (Normal 720p or Weak 480p) or cap viewers; check your upload speed. |
 | Anything else | **Settings → Backup and support → Diagnostics bundle** and send the file to your support person. |

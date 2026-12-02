@@ -18,11 +18,11 @@ using Microsoft.Extensions.Time.Testing;
 
 namespace EventStudio.Web.Tests;
 
-/// <summary>FR-PHONE-01…06: pairing, camera cookie, video WebSocket, control hub, revocation (docs/proposals/phone-camera.md).</summary>
+/// <summary>FR-PHONE-01…06: pairing, camera cookie, WebRTC (WHIP) relay, control hub, revocation (docs/proposals/phone-camera.md).</summary>
 public sealed class CameraTests : IAsyncLifetime
 {
     private readonly FakeTimeProvider _time = new(new DateTimeOffset(2026, 12, 5, 6, 0, 0, TimeSpan.Zero));
-    private readonly FakeSink _sink = new();
+    private readonly FakeRelay _relay = new();
     private readonly FakeController _controller = new();
     private EventService _events = null!;
     private WebApplication _app = null!;
@@ -47,7 +47,7 @@ public sealed class CameraTests : IAsyncLifetime
             b.Services.AddSingleton(_events);
             b.Services.AddSingleton(paths);
             b.Services.AddSingleton<TimeProvider>(_time);
-            b.Services.AddSingleton<IPhoneVideoSink>(_sink);
+            b.Services.AddSingleton<IPhoneRelay>(_relay);
             b.Services.AddSingleton<IPhoneCameraController>(_controller);
         });
         await _app.StartAsync();
@@ -173,58 +173,72 @@ public sealed class CameraTests : IAsyncLifetime
         lookalike.Headers.GetValues("Permissions-Policy").Single().Should().Contain("camera=()");
     }
 
-    private WebSocketClient Ws(CookieContainer? jar, string? origin = "http://localhost")
-    {
-        var c = Server.CreateWebSocketClient();
-        c.ConfigureRequest = r =>
-        {
-            if (jar is not null) r.Headers.Cookie = jar.GetCookieHeader(new Uri("http://localhost/"));
-            if (origin is not null) r.Headers.Origin = origin;
-        };
-        return c;
-    }
+    private const string Offer = "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\n";
 
-    private static Uri IngestUri(string mime = "video/mp4") => new($"ws://localhost/camera/ingest?mime={Uri.EscapeDataString(mime)}");
-
-    [Fact]
-    public async Task Ingest_rejects_unpaired_cross_site_and_unknown_formats()
+    private static HttpRequestMessage Whip(string? origin = "http://localhost", string body = Offer, string type = "application/sdp")
     {
-        var ct = TestContext.Current.CancellationToken;
-        var phone = await PairedPhoneAsync();
-        await FluentActions.Awaiting(() => Ws(null).ConnectAsync(IngestUri(), ct)).Should().ThrowAsync<Exception>("no camera cookie");
-        await FluentActions.Awaiting(() => Ws(phone.Jar, "https://evil.example").ConnectAsync(IngestUri(), ct)).Should().ThrowAsync<Exception>("cross-site");
-        await FluentActions.Awaiting(() => Ws(phone.Jar).ConnectAsync(IngestUri("text/html"), ct)).Should().ThrowAsync<Exception>("only video/mp4 or video/webm");
-        _sink.Begun.Should().BeEmpty();
+        var r = new HttpRequestMessage(HttpMethod.Post, "/camera/whip") { Content = new StringContent(body) };
+        r.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(type);
+        if (origin is not null) r.Headers.Add("Origin", origin);
+        return r;
     }
 
     [Fact]
-    public async Task Ingest_passes_binary_chunks_to_the_pipeline_and_ends_the_stream_on_close()
+    public async Task Whip_rejects_unpaired_cross_site_and_non_sdp_requests()
     {
         var ct = TestContext.Current.CancellationToken;
+        (await NewPhone().Client.SendAsync(Whip(), ct)).StatusCode.Should().Be(HttpStatusCode.Unauthorized, "no camera cookie");
         var phone = await PairedPhoneAsync();
-        using var ws = await Ws(phone.Jar).ConnectAsync(IngestUri("video/webm;codecs=vp8,opus"), ct);
-        await ws.SendAsync(new byte[] { 1, 2, 3 }, WebSocketMessageType.Binary, true, ct);
-        await ws.SendAsync(new byte[] { 4, 5 }, WebSocketMessageType.Binary, false, ct); // one chunk in two frames
-        await ws.SendAsync(new byte[] { 6 }, WebSocketMessageType.Binary, true, ct);
-        await ws.SendAsync("ping"u8.ToArray(), WebSocketMessageType.Text, true, ct); // ignored
-        await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "", ct);
-        await WaitForAsync(() => _sink.Ended.Count == 1, ct);
-        _sink.Begun.Should().Equal("video/webm;codecs=vp8,opus");
-        _sink.Chunks.Select(c => c.Data).Should().BeEquivalentTo(new[] { new byte[] { 1, 2, 3 }, new byte[] { 4, 5, 6 } }, o => o.WithStrictOrdering());
-        _sink.Chunks.Should().OnlyContain(c => c.Gen == _sink.Ended[0]);
+        (await phone.Client.SendAsync(Whip("https://evil.example"), ct)).StatusCode.Should().Be(HttpStatusCode.Forbidden, "cross-site");
+        (await phone.Client.SendAsync(Whip(type: "text/plain"), ct)).StatusCode.Should().Be(HttpStatusCode.UnsupportedMediaType);
+        (await phone.Client.SendAsync(Whip(body: "hello"), ct)).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await phone.Client.SendAsync(Whip(body: "v=0" + new string('a', 64 * 1024)), ct)).StatusCode
+            .Should().Be(HttpStatusCode.RequestEntityTooLarge);
+        _relay.Offers.Should().BeEmpty();
     }
 
     [Fact]
-    public async Task Disconnect_phone_closes_the_open_video_connection()
+    public async Task Whip_relays_the_offer_and_answer_and_only_the_owner_ends_the_session()
     {
         var ct = TestContext.Current.CancellationToken;
         var phone = await PairedPhoneAsync();
-        using var ws = await Ws(phone.Jar).ConnectAsync(IngestUri(), ct);
+        var r = await phone.Client.SendAsync(Whip(), ct);
+        r.StatusCode.Should().Be(HttpStatusCode.Created);
+        r.Content.Headers.ContentType!.MediaType.Should().Be("application/sdp");
+        (await r.Content.ReadAsStringAsync(ct)).Should().Be(FakeRelay.Answer);
+        r.Headers.Location!.ToString().Should().Be($"/camera/whip/{FakeRelay.Session}");
+        _relay.Offers.Should().Equal(Offer);
+
+        var other = await PairedPhoneAsync(_other.Id);
+        (await other.Client.DeleteAsync($"/camera/whip/{FakeRelay.Session}", ct)).StatusCode.Should().Be(HttpStatusCode.NotFound,
+            "a phone paired to another event can't end this phone's video");
+        (await phone.Client.PatchAsync($"/camera/whip/{FakeRelay.Session}", new StringContent(""), ct)).StatusCode
+            .Should().Be(HttpStatusCode.MethodNotAllowed, "no trickle ICE");
+        (await phone.Client.DeleteAsync($"/camera/whip/{FakeRelay.Session}", ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+        _relay.Ended.Should().Equal(FakeRelay.Session);
+    }
+
+    [Fact]
+    public async Task Relay_errors_reach_the_phone_as_a_message()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        _relay.Unavailable = "The phone camera relay (MediaMTX) is missing. Reinstall EventStudio.";
+        var phone = await PairedPhoneAsync();
+        var r = await phone.Client.SendAsync(Whip(), ct);
+        r.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await r.Content.ReadAsStringAsync(ct)).Should().Contain("Reinstall EventStudio");
+    }
+
+    [Fact]
+    public async Task Disconnect_phone_stops_its_video_at_once()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var phone = await PairedPhoneAsync();
+        (await phone.Client.SendAsync(Whip(), ct)).StatusCode.Should().Be(HttpStatusCode.Created);
+        await _cameras.DisconnectAsync(_other.Id, ct);
+        _relay.Disconnects.Should().Be(0, "another event's phone was disconnected");
         await _cameras.DisconnectAsync(_event.Id, ct);
-        await WaitForAsync(() => _sink.Ended.Count == 1, ct);
-        var buffer = new byte[16];
-        var r = await ws.ReceiveAsync(buffer, ct);
-        r.MessageType.Should().Be(WebSocketMessageType.Close);
+        await WaitForAsync(() => _relay.Disconnects == 1, ct);
     }
 
     private HubConnection CameraHub(CookieContainer jar) => new HubConnectionBuilder()
@@ -284,18 +298,25 @@ public sealed class CameraTests : IAsyncLifetime
         condition().Should().BeTrue();
     }
 
-    private sealed class FakeSink : IPhoneVideoSink
+    private sealed class FakeRelay : IPhoneRelay
     {
-        private long _gen;
-        public List<string> Begun { get; } = [];
-        public List<(long Gen, byte[] Data)> Chunks { get; } = [];
-        public List<long> Ended { get; } = [];
-        public PhoneFeedStatus Status => new(Begun.Count > Ended.Count, Begun.LastOrDefault(), null, null, 0, false);
+        public const string Answer = "v=0\r\no=- 3 4 IN IP4 127.0.0.1\r\n";
+        public const string Session = "8d1d4f4e-6c2f-4f45-9d56-6f0e1f6b2a10";
+        public List<string> Offers { get; } = [];
+        public List<string> Ended { get; } = [];
+        public int Disconnects;
+        public string? Unavailable { get; set; }
+        public PhoneFeedStatus Status => new(Offers.Count > Ended.Count, "H264 + Opus", null, null, 0, false);
+        public string? UnavailableReason => Unavailable;
         public event Action? StatusChanged { add { } remove { } }
-        public event Action? FreshStreamRequested { add { } remove { } }
-        public Task<long> BeginStreamAsync(string mimeType, CancellationToken ct = default) { lock (this) { Begun.Add(mimeType); return Task.FromResult(++_gen); } }
-        public Task WriteAsync(long generation, ReadOnlyMemory<byte> data, CancellationToken ct = default) { lock (this) Chunks.Add((generation, data.ToArray())); return Task.CompletedTask; }
-        public void EndStream(long generation) { lock (this) Ended.Add(generation); }
+        public Task<WhipResult> PublishAsync(string offerSdp, string? userAgent, CancellationToken ct = default)
+        {
+            if (Unavailable is { } why) return Task.FromResult(new WhipResult(503, null, null, why));
+            lock (this) Offers.Add(offerSdp);
+            return Task.FromResult(new WhipResult(201, Answer, Session, null));
+        }
+        public Task EndPublishAsync(string sessionId, CancellationToken ct = default) { lock (this) Ended.Add(sessionId); return Task.CompletedTask; }
+        public Task DisconnectAsync(CancellationToken ct = default) { Interlocked.Increment(ref Disconnects); return Task.CompletedTask; }
     }
 
     private sealed class FakeController : IPhoneCameraController

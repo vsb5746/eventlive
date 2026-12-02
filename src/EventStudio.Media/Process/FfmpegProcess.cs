@@ -41,8 +41,6 @@ public sealed class FfmpegProcess : IAsyncDisposable
 
     public FfmpegCommand Command => _command;
 
-    /// <summary>FFmpeg's stdin when the command reads its input from it (phone camera); otherwise null.</summary>
-    public Stream? InputStream => _command.InputFromStdin ? _process?.StandardInput.BaseStream : null;
     public bool IsRunning => _process is { HasExited: false };
     public int? ProcessId => _process?.Id;
 
@@ -121,7 +119,7 @@ public sealed class FfmpegProcess : IAsyncDisposable
         // Let the readers drain so the final log lines are captured before we report.
         try { Task.WaitAll([_stdoutTask, _stderrTask], TimeSpan.FromSeconds(2)); } catch (AggregateException) { }
         var unexpected = !_stopRequested;
-        // Information, not a warning: a phone switch also ends FFmpeg's input (D-048); the runner/session report real failures.
+        // Information, not a warning: the runner/session report real failures (with context).
         if (unexpected) _logger.LogInformation("FFmpeg exited without being asked to (code {Code})", code);
         else _logger.LogInformation("FFmpeg stopped (code {Code})", code);
         Exited?.Invoke(code, unexpected);
@@ -135,16 +133,8 @@ public sealed class FfmpegProcess : IAsyncDisposable
         _stopRequested = true;
         try
         {
-            if (_command.InputFromStdin)
-            {
-                // stdin carries the video: end of input makes FFmpeg flush every output and exit.
-                p.StandardInput.Close();
-            }
-            else
-            {
-                await p.StandardInput.WriteAsync('q').ConfigureAwait(false);
-                await p.StandardInput.FlushAsync().ConfigureAwait(false);
-            }
+            await p.StandardInput.WriteAsync('q').ConfigureAwait(false);
+            await p.StandardInput.FlushAsync().ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is IOException or ObjectDisposedException) { /* already closing */ }
 

@@ -1,3 +1,4 @@
+using System.Net;
 using SysProcess = System.Diagnostics.Process;
 using ProcessStartInfo = System.Diagnostics.ProcessStartInfo;
 using EventStudio.Core;
@@ -10,206 +11,245 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace EventStudio.Media.Tests;
 
 /// <summary>
-/// FR-PHONE-03/05 with a real FFmpeg: phone-style MediaRecorder chunks (fragmented MP4 like iPhone Safari, WebM like
-/// Android Chrome) are written to FFmpeg's stdin and become HLS segments, across a disconnect, a reconnect with a
-/// different container, and an FFmpeg crash in the middle of a phone stream.
+/// FR-PHONE-03/05, D-050 with the real MediaMTX and FFmpeg: a phone publishes over WebRTC (FFmpeg's WHIP muxer plays
+/// the phone), the relay reports it, the live pipeline reads it into HLS + a copied master, and a phone that leaves
+/// ends the pipeline by itself. Ports differ from the app's so a running EventStudio doesn't interfere.
 /// </summary>
-public class PhonePipelineTests
+public sealed class PhonePipelineTests : IAsyncLifetime
 {
     private static readonly FfmpegLocator Locator = new();
+    private static readonly MediaMtxOptions Ports = new() { MediaPort = 28189, RtspPort = 28554, WebRtcHttpPort = 28889, ApiPort = 29997 };
+    private readonly AppPaths _paths = new(Directory.CreateTempSubdirectory("es-phone").FullName);
+    private PhoneRelay? _relay;
+    private readonly ListLogger _log = new();
+    private string RelayLog => string.Join("\n", _log.Lines.TakeLast(60));
 
-    private static StreamProfile Profile => new()
+    private StreamProfile Profile => new()
     {
-        Source = new SourceSpec { Kind = SourceKind.Phone },
+        Source = new SourceSpec { Kind = SourceKind.Phone, Url = _relay!.ReadUrl, NetworkHasAudio = true },
         Preset = QualityPreset.Weak,
         Encoder = EncoderKind.X264,
-        MasterVideoKbps = 1000,
+        CaptureWidth = 1280,
+        CaptureHeight = 720,
         EmitPreview = false,
     };
 
-    [Fact]
-    public async Task Phone_chunks_become_hls_across_disconnect_reconnect_and_crash()
+    public ValueTask InitializeAsync() => ValueTask.CompletedTask;
+
+    public async ValueTask DisposeAsync()
     {
-        Assert.SkipWhen(Locator.FindFfmpeg() is null, "FFmpeg not installed");
-        Assert.SkipWhen(!HasEncoder("libvpx") || !HasEncoder("libopus"), "FFmpeg build without libvpx/libopus (needed to make a WebM sample)");
-        var ct = TestContext.Current.CancellationToken;
-        var work = Directory.CreateTempSubdirectory("es-phone").FullName;
-        var paths = new AppPaths(Path.Combine(work, "data"));
-        var mp4 = await MakeSampleAsync(work, "phone.mp4", ["-c:v", "libx264", "-preset", "veryfast", "-g", "30", "-c:a", "aac",
-            "-f", "mp4", "-movflags", "+frag_keyframe+empty_moov+default_base_moof", "-frag_duration", "1000000"], ct);
-        var webm = await MakeSampleAsync(work, "phone.webm", ["-c:v", "libvpx", "-deadline", "realtime", "-b:v", "1M", "-g", "30",
-            "-c:a", "libopus", "-cluster_time_limit", "1000", "-f", "webm"], ct);
-        var mp4Chunks = SplitBefore(mp4, "moof"u8.ToArray(), offset: -4);
-        var webmChunks = SplitBefore(webm, [0x1F, 0x43, 0xB6, 0x75], offset: 0);
-        mp4Chunks.Count.Should().BeGreaterThan(6);
-        webmChunks.Count.Should().BeGreaterThan(6);
-
-        var feed = new PhoneFeed { SwitchGrace = TimeSpan.Zero };
-        await using var runner = new LivePipelineRunner(Locator, paths, NullLoggerFactory.Instance, feed);
-        var exited = 0;
-        runner.Exited += (_, _) => Interlocked.Increment(ref exited);
-        var cmd = runner.Start("phone", Profile, freshPlaylist: true, continuePlaylist: false);
-        cmd.InputFromStdin.Should().BeTrue();
-        cmd.Arguments.Should().ContainInOrder("-i", "pipe:0");
-        int Segments() => File.Exists(cmd.HlsPlaylistPath) ? File.ReadAllLines(cmd.HlsPlaylistPath!).Count(l => l.StartsWith("seg_")) : 0;
-
-        // 1. iPhone-style fragmented MP4.
-        var gen1 = await feed.BeginStreamAsync("video/mp4", ct);
-        foreach (var c in mp4Chunks) await WriteAsync(feed, gen1, c, ct);
-        await WaitForAsync(() => Segments() >= 3, ct, because: () => $"segments {Segments()}; ffmpeg: {string.Join(" | ", runner.RecentLog)}");
-
-        // 2. Phone disconnects: FFmpeg gets end-of-input, flushes and exits (self-healing would restart it).
-        feed.EndStream(gen1);
-        await WaitForAsync(() => exited == 1 && !runner.IsRunning, ct);
-        var afterMp4 = Segments();
-
-        // 3. Reconnect as Android-style WebM into the same playlist.
-        runner.Start("phone", Profile, freshPlaylist: false, continuePlaylist: true);
-        var gen2 = await feed.BeginStreamAsync("video/webm", ct);
-        var half = webmChunks.Count / 2;
-        foreach (var c in webmChunks.Take(half)) await WriteAsync(feed, gen2, c, ct);
-        await WaitForAsync(() => Segments() > afterMp4, ct, because: () => $"segments {Segments()} (before {afterMp4}); ffmpeg: {string.Join(" | ", runner.RecentLog)}");
-        var beforeCrash = Segments();
-
-        // 4. FFmpeg dies mid-stream. The restarted FFmpeg asks for a new recording (it can't join mid-stream: browsers
-        //    put a keyframe only at the start of a recording) and the phone starts one, as the phone page does.
-        var requested = 0;
-        feed.FreshStreamRequested += () => Interlocked.Increment(ref requested);
-        SysProcess.GetProcessById(GetPid(runner)).Kill();
-        await WaitForAsync(() => exited == 2 && !runner.IsRunning, ct);
-        runner.Start("phone", Profile, freshPlaylist: false, continuePlaylist: true);
-        await WriteAsync(feed, gen2, webmChunks[half], ct);
-        await WaitForAsync(() => requested == 1, ct);
-        var gen3 = await feed.BeginStreamAsync("video/webm", ct);
-        foreach (var c in webmChunks) await WriteAsync(feed, gen3, c, ct);
-        await WaitForAsync(() => Segments() > beforeCrash, ct, because: () => $"segments {Segments()} (before crash {beforeCrash}); ffmpeg: {string.Join(" | ", runner.RecentLog)}");
-        feed.Status.FeedingPipeline.Should().BeTrue();
-
-        await runner.StopAsync(endPlaylist: true);
-        var playlist = await File.ReadAllTextAsync(cmd.HlsPlaylistPath!, ct);
-        playlist.Should().Contain("#EXT-X-ENDLIST");
-        var seconds = playlist.Split('\n').Where(l => l.StartsWith("#EXTINF:"))
-            .Sum(l => double.Parse(l[8..].TrimEnd(','), System.Globalization.CultureInfo.InvariantCulture));
-        seconds.Should().BeInRange(14, 40, "about 8 s of MP4 + 4 s + 8 s of WebM (a restart may skip a moment, never minutes)");
+        if (_relay is not null) await _relay.DisposeAsync();
     }
 
-    [Fact]
-    public async Task Phone_switching_recordings_restarts_at_once_without_a_failure()
+    private async Task<PhoneRelay> StartRelayAsync(CancellationToken ct)
     {
         Assert.SkipWhen(Locator.FindFfmpeg() is null, "FFmpeg not installed");
-        var ct = TestContext.Current.CancellationToken;
-        var work = Directory.CreateTempSubdirectory("es-switch").FullName;
-        var paths = new AppPaths(Path.Combine(work, "data"));
-        var sample = await File.ReadAllBytesAsync(Path.Combine(AppContext.BaseDirectory, "Assets", "phone-rotation.webm"), ct);
-        var store = new LiveSessionServiceTests.FakeStore();
-        var ev = store.Add(new EventStudio.Core.Events.LiveEvent { Title = "Switch", State = EventStudio.Core.Events.EventState.Scheduled });
-        var feed = new PhoneFeed { FreshStreamWait = TimeSpan.Zero };
-        await using var runner = new LivePipelineRunner(Locator, paths, NullLoggerFactory.Instance, feed);
-        var live = new LiveSessionService(store, runner, Locator, paths, NullLogger<LiveSessionService>.Instance);
-        var healing = 0;
-        live.Healing += (_, _, _, _) => Interlocked.Increment(ref healing);
-
-        var cmd = await live.GoLiveAsync(ev.Id, Profile, ct);
-        int Segments() => File.Exists(cmd.HlsPlaylistPath) ? File.ReadAllLines(cmd.HlsPlaylistPath!).Count(l => l.StartsWith("seg_")) : 0;
-        long lastGen = 0;
-        async Task SendRecordingAsync()
+        Assert.SkipWhen(new MediaMtxLocator().Find() is null, "MediaMTX not installed (tools/mediamtx)");
+        _relay = new PhoneRelay(new MediaMtxLocator(), _paths, _log, Ports);
+        _relay.Start();
+        using var http = new HttpClient();
+        await WaitForAsync(() =>
         {
-            if (lastGen != 0) feed.EndStream(lastGen); // the page closes the old connection, then opens the new one
-            var gen = lastGen = await feed.BeginStreamAsync("video/webm;codecs=h264,opus", ct);
-            for (var i = 0; i < sample.Length; i += 32 * 1024)
-            {
-                await feed.WriteAsync(gen, sample.AsMemory(i, Math.Min(32 * 1024, sample.Length - i)), ct);
-                await Task.Delay(40, ct);
-            }
-        }
-        await SendRecordingAsync();
-        await WaitForAsync(() => Segments() >= 1, ct);
-        var before = Segments();
-
-        var sw = System.Diagnostics.Stopwatch.StartNew();
-        var switching = SendRecordingAsync(); // Front/Back: a new phone recording
-        await WaitForAsync(() => runner.IsRunning && sw.Elapsed > TimeSpan.FromMilliseconds(200), ct);
-        await switching;
-        await WaitForAsync(() => Segments() > before, ct);
-        sw.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(10));
-
-        healing.Should().Be(0, "a planned switch is not a failure: no 'stream stopped' message");
-        store.Incidents.Should().BeEmpty("no crash recorded");
-        store.Events[ev.Id].State.Should().Be(EventStudio.Core.Events.EventState.Live);
-        await (await live.EndAsync(ct)).WaitAsync(TimeSpan.FromSeconds(60), ct);
+            try { return http.GetAsync($"http://127.0.0.1:{Ports.ApiPort}/v3/paths/list", ct).Result.IsSuccessStatusCode; }
+            catch (AggregateException) { return false; }
+        }, ct, because: () => _relay.UnavailableReason ?? "MediaMTX API not answering");
+        return _relay;
     }
 
     [Fact]
-    public async Task Phone_switch_while_not_live_restarts_the_pipeline_itself()
+    public async Task Phone_over_webrtc_goes_live_and_ends_when_the_phone_leaves()
     {
-        Assert.SkipWhen(Locator.FindFfmpeg() is null, "FFmpeg not installed");
         var ct = TestContext.Current.CancellationToken;
-        var paths = new AppPaths(Directory.CreateTempSubdirectory("es-testrec").FullName);
-        var sample = await File.ReadAllBytesAsync(Path.Combine(AppContext.BaseDirectory, "Assets", "phone-rotation.webm"), ct);
-        var feed = new PhoneFeed();
-        await using var runner = new LivePipelineRunner(Locator, paths, NullLoggerFactory.Instance, feed); // no live session: Studio test recording
-        var exited = 0;
-        runner.Exited += (_, _) => Interlocked.Increment(ref exited);
-        runner.Start("camera-test", Profile, freshPlaylist: true);
-        var gen1 = await feed.BeginStreamAsync("video/webm;codecs=h264,opus", ct);
-        await feed.WriteAsync(gen1, sample.AsMemory(0, 64 * 1024), ct);
-        await WaitForAsync(() => feed.Status.FeedingPipeline, ct);
-        var firstPid = GetPid(runner);
+        var relay = await StartRelayAsync(ct);
+        Assert.SkipWhen(!HasMuxer("whip"), "FFmpeg build without the WHIP muxer");
+        // The Windows FFmpeg's DTLS (Schannel) can't complete the handshake with MediaMTX (0x80090331). Only the test
+        // "phone" is affected: phones use their browser's WebRTC. Linux CI runs this; Windows E2E drives Edge.
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "FFmpeg's WHIP muxer on Windows can't do the DTLS handshake");
 
-        var gen2 = await feed.BeginStreamAsync("video/webm;codecs=h264,opus", ct); // Front/Back during the test
-        await WaitForAsync(() => runner.IsRunning && GetPid(runner) != firstPid, ct, seconds: 15);
-        await feed.WriteAsync(gen2, sample, ct);
-        await WaitForAsync(() => feed.Status.FeedingPipeline, ct);
-        exited.Should().Be(0, "a planned switch is not reported as a failure");
-        await runner.StopAsync();
+        // The web server's part (pairing check aside): relay the offer/answer, as /camera/whip does.
+        using var shim = new WhipShim(relay);
+        using var phone = StartFfmpeg(["-re", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30",
+            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-t", "14",
+            "-c:v", "libx264", "-profile:v", "baseline", "-preset", "veryfast", "-tune", "zerolatency", "-g", "60", "-bf", "0",
+            "-pix_fmt", "yuv420p", "-c:a", "libopus", "-ar", "48000", "-ac", "2", "-f", "whip", shim.Url]);
+        await WaitForAsync(() => relay.Status.Connected, ct, because: () => "phone not connected: " + phone.StandardError.ReadToEnd());
+        relay.Status.MimeType.Should().Contain("H264").And.Contain("Opus");
+
+        await using var runner = new LivePipelineRunner(Locator, _paths, NullLoggerFactory.Instance);
+        var exited = false;
+        runner.Exited += (_, unexpected) => exited = unexpected;
+        var cmd = runner.Start("phone", Profile, freshPlaylist: true, continuePlaylist: false);
+        cmd.Arguments.Should().ContainInOrder("-rtsp_transport", "tcp", "-i", relay.ReadUrl);
+        int Segments() => File.Exists(cmd.HlsPlaylistPath) ? File.ReadAllLines(cmd.HlsPlaylistPath!).Count(l => l.StartsWith("seg_")) : 0;
+        await WaitForAsync(() => Segments() >= 2, ct, because: () => $"segments {Segments()}; ffmpeg: {string.Join(" | ", runner.RecentLog)}\nrelay:\n{RelayLog}");
+        await WaitForAsync(() => relay.Status.FeedingPipeline, ct);
+
+        // The phone stops (WHIP DELETE): FFmpeg's input ends, it flushes and exits; self-healing takes it from there.
+        await phone.WaitForExitAsync(ct);
+        await WaitForAsync(() => exited && !runner.IsRunning, ct, because: () => string.Join(" | ", runner.RecentLog));
+        await WaitForAsync(() => !relay.Status.Connected, ct);
+        shim.Ended.Should().BeTrue("the phone ended its session (DELETE)");
+
+        // The master is the phone's own video, copied (D-050).
+        var final = Path.Combine(_paths.EventMasterDir("phone"), "final.mp4");
+        (await FfmpegRunner.RunAsync(Locator.RequireFfmpeg(), PipelineBuilder.BuildFinaliseMaster(cmd.MasterPath!, final).Arguments,
+            TimeSpan.FromMinutes(1), ct)).ExitCode.Should().Be(0);
+        (await ProbeSizeAsync(final, 2, ct)).Should().Be("640x360", "the phone's own picture, not re-encoded or resized");
     }
 
     [Fact]
     public async Task Rotated_phone_is_fitted_in_the_stream_and_kept_original_in_the_recording()
     {
-        Assert.SkipWhen(Locator.FindFfmpeg() is null, "FFmpeg not installed");
         var ct = TestContext.Current.CancellationToken;
-        var paths = new AppPaths(Directory.CreateTempSubdirectory("es-rotate").FullName);
-        var sample = await File.ReadAllBytesAsync(Path.Combine(AppContext.BaseDirectory, "Assets", "phone-rotation.webm"), ct);
-        var feed = new PhoneFeed { SwitchGrace = TimeSpan.Zero };
-        await using var runner = new LivePipelineRunner(Locator, paths, NullLoggerFactory.Instance, feed);
+        var relay = await StartRelayAsync(ct);
+        // A real Chromium recording of a phone turning upright (H.264 1280x720 → 720x1280 + Opus), published as is.
+        var sample = Path.Combine(AppContext.BaseDirectory, "Assets", "phone-rotation.webm");
+        using var phone = StartFfmpeg(["-re", "-stream_loop", "2", "-i", sample, "-c", "copy", "-f", "rtsp", "-rtsp_transport", "tcp", relay.LocalPublishUrl]);
+        await WaitForAsync(() => relay.Status.Connected, ct, because: () => "not publishing: " + phone.StandardError.ReadToEnd());
+
+        await using var runner = new LivePipelineRunner(Locator, _paths, NullLoggerFactory.Instance);
         var exited = false;
         runner.Exited += (_, _) => exited = true;
-        var profile = Profile with { CaptureWidth = 1280, CaptureHeight = 720 };
-        var cmd = runner.Start("rot", profile, freshPlaylist: true, continuePlaylist: false);
-        var gen = await feed.BeginStreamAsync("video/webm;codecs=h264", ct);
-        for (var i = 0; i < sample.Length; i += 64 * 1024) await feed.WriteAsync(gen, sample.AsMemory(i, Math.Min(64 * 1024, sample.Length - i)), ct);
-        feed.EndStream(gen); // end of input: FFmpeg flushes and exits
+        var cmd = runner.Start("rot", Profile, freshPlaylist: true, continuePlaylist: false);
+        await phone.WaitForExitAsync(ct);
         await WaitForAsync(() => exited, ct);
-        File.Exists(cmd.HlsPlaylistPath).Should().BeTrue("FFmpeg: " + string.Join(" | ", runner.RecentLog));
+        File.Exists(cmd.HlsPlaylistPath).Should().BeTrue($"FFmpeg: {string.Join(" | ", runner.RecentLog)}\nrelay:\n{RelayLog}");
 
-        // The recording is the phone's original video (D-047), repackaged losslessly; it keeps the rotation.
-        cmd.MasterPath.Should().BeNull();
-        var store = new LiveSessionServiceTests.FakeStore();
-        var ev = store.Add(new EventStudio.Core.Events.LiveEvent { Title = "Rotation", State = EventStudio.Core.Events.EventState.Ended });
-        var masterDir = paths.EventMasterDir("rot");
-        var phoneFile = Directory.GetFiles(masterDir, "*.phone.webm").Single();
-        var eventDir = Directory.CreateDirectory(paths.EventMasterDir(ev.Id)).FullName;
-        File.Copy(phoneFile, Path.Combine(eventDir, Path.GetFileName(phoneFile)));
-        var live = new LiveSessionService(store, runner, Locator, paths, NullLogger<LiveSessionService>.Instance);
-        bool? finalised = null;
-        live.MasterFinalised += (_, okay) => finalised = okay;
-        await live.FinaliseMastersAsync(ev.Id, ct);
-        finalised.Should().BeTrue();
-        var mp4 = Directory.GetFiles(eventDir, "*.phone.mp4").Single();
-        (await GrabAsync(mp4, 1.5, ct)).Length.Should().Be(32 * 18 * 3);
-        (await ProbeSizeAsync(mp4, 4.5, ct)).Should().Be("720x1280", "original orientation kept, not stretched");
+        // Recording: the phone's original video, copied — it keeps the rotation (D-047/D-050).
+        var final = Path.Combine(_paths.EventMasterDir("rot"), "final.mp4");
+        (await FfmpegRunner.RunAsync(Locator.RequireFfmpeg(), PipelineBuilder.BuildFinaliseMaster(cmd.MasterPath!, final).Arguments,
+            TimeSpan.FromMinutes(1), ct)).ExitCode.Should().Be(0);
+        // FFmpeg joins the (looped) clip somewhere: look at the whole recording and stream, not a fixed moment.
+        var sizes = await FrameSizesAsync(final, ct);
+        sizes.Should().Contain("1280x720").And.Contain("720x1280", "original orientation kept, not stretched");
 
-        // The guest stream: 4.5 s is after the phone turned upright — black bars left and right, picture in the middle.
-        foreach (var file in new[] { cmd.HlsPlaylistPath! })
+        // Guests: upright → black bars left and right, picture in the middle; landscape fills the frame.
+        var hls = cmd.HlsPlaylistPath!;
+        var frames = new List<byte[]>();
+        for (var t = 0.5; t < 9; t += 1) frames.Add(await GrabAsync(hls, t, ct));
+        frames.Should().Contain(px => Brightness(px, 1, 9) < 30 && Brightness(px, 30, 9) < 30 && Brightness(px, 16, 12) > 40,
+            "an upright moment: picture fitted between black bars");
+        frames.Should().Contain(px => Brightness(px, 1, 9) > 40, "a landscape moment fills the frame");
+    }
+
+    private static async Task<HashSet<string>> FrameSizesAsync(string file, CancellationToken ct)
+    {
+        var psi = new ProcessStartInfo(Locator.RequireFfmpeg()) { RedirectStandardError = true };
+        foreach (var a in new[] { "-hide_banner", "-i", file, "-vf", "showinfo", "-f", "null", "-" }) psi.ArgumentList.Add(a);
+        using var p = SysProcess.Start(psi)!;
+        var err = await p.StandardError.ReadToEndAsync(ct);
+        await p.WaitForExitAsync(ct);
+        return [.. System.Text.RegularExpressions.Regex.Matches(err, @" s:(\d+x\d+) ").Select(m => m.Groups[1].Value)];
+    }
+
+    private sealed class ListLogger : Microsoft.Extensions.Logging.ILogger<PhoneRelay>
+    {
+        public System.Collections.Concurrent.ConcurrentQueue<string> Lines { get; } = new();
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+        public void Log<TState>(Microsoft.Extensions.Logging.LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId, TState state,
+            Exception? exception, Func<TState, Exception?, string> formatter) => Lines.Enqueue(formatter(state, exception));
+    }
+
+    [Fact]
+    public async Task Studio_previews_the_phone_before_going_live()
+    {
+        // D-051: a connected phone shows in the Studio before Go Live (small MJPEG picture from the relay).
+        var ct = TestContext.Current.CancellationToken;
+        var relay = await StartRelayAsync(ct);
+        var sample = Path.Combine(AppContext.BaseDirectory, "Assets", "phone-rotation.webm");
+        using var phone = StartFfmpeg(["-re", "-stream_loop", "3", "-i", sample, "-c", "copy", "-f", "rtsp", "-rtsp_transport", "tcp", relay.LocalPublishUrl]);
+        await WaitForAsync(() => relay.Status.Connected, ct);
+
+        await using var preview = new PhonePreview(Locator);
+        var frames = new System.Collections.Concurrent.ConcurrentBag<byte[]>();
+        preview.Frame += frames.Add;
+        preview.Start(relay.ReadUrl);
+        await WaitForAsync(() => frames.Count >= 5, ct, because: () => $"{frames.Count} frames");
+        frames.Should().OnlyContain(f => f.Length > 1000 && f[0] == 0xFF && f[1] == 0xD8, "JPEG pictures");
+        await WaitForAsync(() => relay.Status.FeedingPipeline, ct);
+        await preview.StopAsync();
+        preview.IsRunning.Should().BeFalse();
+        phone.Kill();
+    }
+
+    private static SysProcess StartFfmpeg(string[] args)
+    {
+        var psi = new ProcessStartInfo(Locator.RequireFfmpeg()) { RedirectStandardError = true, RedirectStandardInput = true };
+        foreach (var a in new[] { "-hide_banner", "-loglevel", "error" }.Concat(args)) psi.ArgumentList.Add(a);
+        return SysProcess.Start(psi)!;
+    }
+
+    private static bool HasMuxer(string name)
+    {
+        var psi = new ProcessStartInfo(Locator.RequireFfmpeg(), "-hide_banner -muxers") { RedirectStandardOutput = true };
+        using var p = SysProcess.Start(psi)!;
+        var text = p.StandardOutput.ReadToEnd();
+        p.WaitForExit();
+        return text.Contains($" {name} ", StringComparison.Ordinal);
+    }
+
+    /// <summary>Plays the web server's WHIP relay for FFmpeg's WHIP muxer: POST → offer/answer, DELETE → end.</summary>
+    private sealed class WhipShim : IDisposable
+    {
+        private readonly HttpListener _listener = new();
+        private readonly PhoneRelay _relay;
+        public string Url { get; }
+        public bool Ended { get; private set; }
+
+        public WhipShim(PhoneRelay relay)
         {
-            var px = await GrabAsync(file, 4.5, ct);
-            Brightness(px, 1, 9).Should().BeLessThan(30, $"{Path.GetFileName(file)}: side bar is black (picture fitted)");
-            Brightness(px, 30, 9).Should().BeLessThan(30, $"{Path.GetFileName(file)}: side bar is black (picture fitted)");
-            Brightness(px, 16, 12).Should().BeGreaterThan(40, $"{Path.GetFileName(file)}: the picture is in the middle");
-            var early = await GrabAsync(file, 1.5, ct);
-            Brightness(early, 1, 9).Should().BeGreaterThan(40, $"{Path.GetFileName(file)}: landscape fills the frame");
+            _relay = relay;
+            var port = FreePort();
+            Url = $"http://127.0.0.1:{port}/whip";
+            _listener.Prefixes.Add($"http://127.0.0.1:{port}/");
+            _listener.Start();
+            _ = Task.Run(LoopAsync);
         }
+
+        private static int FreePort()
+        {
+            var l = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+            l.Start();
+            var port = ((IPEndPoint)l.LocalEndpoint).Port;
+            l.Stop();
+            return port;
+        }
+
+        private async Task LoopAsync()
+        {
+            while (_listener.IsListening)
+            {
+                HttpListenerContext ctx;
+                try { ctx = await _listener.GetContextAsync(); }
+                catch (Exception ex) when (ex is HttpListenerException or ObjectDisposedException) { return; }
+                if (ctx.Request.HttpMethod == "POST")
+                {
+                    using var reader = new StreamReader(ctx.Request.InputStream);
+                    var r = await _relay.PublishAsync(await reader.ReadToEndAsync(), "ffmpeg-test");
+                    ctx.Response.StatusCode = r.StatusCode;
+                    if (r.AnswerSdp is not null)
+                    {
+                        ctx.Response.ContentType = "application/sdp";
+                        ctx.Response.Headers["Location"] = $"/whip/{r.SessionId}";
+                        // FFmpeg's WHIP muxer uses the first candidate and supports only UDP; browsers take either.
+                        var answer = string.Join("\r\n", r.AnswerSdp.Split("\r\n").Where(l => !(l.StartsWith("a=candidate:") && l.Contains(" tcp "))));
+                        var bytes = System.Text.Encoding.UTF8.GetBytes(answer);
+                        await ctx.Response.OutputStream.WriteAsync(bytes);
+                    }
+                }
+                else if (ctx.Request.HttpMethod == "DELETE")
+                {
+                    await _relay.EndPublishAsync(ctx.Request.Url!.Segments[^1]);
+                    Ended = true;
+                    ctx.Response.StatusCode = 200;
+                }
+                else ctx.Response.StatusCode = 405;
+                ctx.Response.Close();
+            }
+        }
+
+        public void Dispose() => _listener.Close();
     }
 
     private static async Task<string> ProbeSizeAsync(string file, double at, CancellationToken ct)
@@ -244,27 +284,6 @@ public class PhonePipelineTests
         return (rgb[i] + rgb[i + 1] + rgb[i + 2]) / 3;
     }
 
-    private static async Task WriteAsync(PhoneFeed feed, long gen, byte[] chunk, CancellationToken ct)
-    {
-        await feed.WriteAsync(gen, chunk, ct);
-        await Task.Delay(120, ct); // a phone sends about one chunk per second; faster keeps the test short
-    }
-
-    private static async Task<byte[]> MakeSampleAsync(string dir, string name, string[] codecArgs, CancellationToken ct)
-    {
-        var path = Path.Combine(dir, name);
-        string[] args = ["-hide_banner", "-loglevel", "error", "-y",
-            "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
-            "-t", "8", .. codecArgs, path];
-        var psi = new ProcessStartInfo(Locator.RequireFfmpeg()) { RedirectStandardError = true };
-        foreach (var a in args) psi.ArgumentList.Add(a);
-        using var p = SysProcess.Start(psi)!;
-        var err = await p.StandardError.ReadToEndAsync(ct);
-        await p.WaitForExitAsync(ct);
-        p.ExitCode.Should().Be(0, err);
-        return await File.ReadAllBytesAsync(path, ct);
-    }
-
     private static bool HasEncoder(string name)
     {
         var psi = new ProcessStartInfo(Locator.RequireFfmpeg(), "-hide_banner -encoders") { RedirectStandardOutput = true };
@@ -274,29 +293,9 @@ public class PhonePipelineTests
         return text.Contains($" {name} ", StringComparison.Ordinal);
     }
 
-    /// <summary>Cuts a file into chunks starting at each occurrence of <paramref name="marker"/> (+ offset), like MediaRecorder timeslices.</summary>
-    private static List<byte[]> SplitBefore(byte[] data, byte[] marker, int offset)
-    {
-        var cuts = new List<int> { 0 };
-        for (var i = 1; i + marker.Length <= data.Length; i++)
-        {
-            if (data.AsSpan(i, marker.Length).SequenceEqual(marker) && i + offset > cuts[^1]) cuts.Add(i + offset);
-        }
-        // The first chunk carries the header and the first fragment, as MediaRecorder's first blob does.
-        if (cuts.Count > 2) cuts.RemoveAt(1);
-        cuts.Add(data.Length);
-        return [.. cuts.Zip(cuts.Skip(1), (a, b) => data[a..b]).Where(c => c.Length > 0)];
-    }
-
-    private static int GetPid(LivePipelineRunner runner)
-    {
-        var field = typeof(LivePipelineRunner).GetField("_process", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
-        return ((FfmpegProcess)field.GetValue(runner)!).ProcessId!.Value;
-    }
-
     private static async Task WaitForAsync(Func<bool> condition, CancellationToken ct, int seconds = 30, Func<string>? because = null)
     {
         for (var i = 0; i < seconds * 5 && !condition(); i++) await Task.Delay(200, ct);
-        condition().Should().BeTrue(because?.Invoke() ?? "");
+        if (!condition()) condition().Should().BeTrue(because?.Invoke() ?? ""); // the message may wait for a process: only on failure
     }
 }

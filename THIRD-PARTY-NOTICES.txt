@@ -1,6 +1,7 @@
 EventStudio uses the following third-party components:
 
 - FFmpeg (GPL build, run as a separate process; not linked) - https://ffmpeg.org - see tools/ffmpeg/LICENSE.txt and SOURCE.txt
+- MediaMTX (MIT licence, run as a separate process; phone camera WebRTC relay) - https://github.com/bluenviron/mediamtx - see mediamtx/LICENSE.txt
 - hls.js 1.7.4 (Apache-2.0) - https://github.com/video-dev/hls.js - see web/vendor/hls.js/LICENSE
 - @microsoft/signalr 10.0.11 browser client (MIT) - https://github.com/dotnet/aspnetcore
 - QRCoder (MIT) - https://github.com/codebude/QRCoder

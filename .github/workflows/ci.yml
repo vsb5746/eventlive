@@ -63,6 +63,9 @@ jobs:
         run: |
           echo "/tmp/ff/bin" >> "$GITHUB_PATH"
           /tmp/ff/bin/ffmpeg -hide_banner -version | head -1
+      - name: Fetch MediaMTX (Linux; pinned + hash-checked, same release as the Windows build)
+        if: runner.os == 'Linux'
+        run: tools/mediamtx/get-mediamtx.sh
 
       - name: Build
         run: dotnet build EventStudio.sln -c Release

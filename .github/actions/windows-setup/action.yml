@@ -1,4 +1,4 @@
-name: Windows setup (.NET, NuGet cache, FFmpeg)
+name: Windows setup (.NET, NuGet cache, FFmpeg, MediaMTX)
 description: >
   .NET SDK from global.json, the NuGet package cache and the Windows FFmpeg build EventStudio ships
   (tools/ffmpeg, SEC-10), cached for a week so each run doesn't download ~100 MB again.
@@ -34,3 +34,14 @@ runs:
     - name: FFmpeg version
       shell: pwsh
       run: tools/ffmpeg/ffmpeg.exe -hide_banner -version | Select-Object -First 1
+    - uses: actions/cache@v6
+      id: mediamtx
+      with:
+        path: |
+          tools/mediamtx/mediamtx.exe
+          tools/mediamtx/LICENSE.txt
+        key: mediamtx-win-${{ hashFiles('tools/mediamtx/get-mediamtx.ps1') }}
+    - name: Fetch MediaMTX (phone camera WebRTC relay, pinned + hash-checked)
+      if: steps.mediamtx.outputs.cache-hit != 'true'
+      shell: pwsh
+      run: tools/mediamtx/get-mediamtx.ps1

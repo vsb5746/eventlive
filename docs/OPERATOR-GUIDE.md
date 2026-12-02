@@ -36,7 +36,7 @@ folders and run `EventStudio.exe` — also no administrator needed, same firewal
 2. Press **Pair phone**. A QR code appears (it works once, for 10 minutes).
 3. Scan it with the phone's normal camera app. The EventStudio camera page opens in Safari (iPhone) or Chrome (Android).
    Allow the camera and microphone when asked.
-4. On the phone press **Start camera**. The Studio shows "Phone sending video".
+4. On the phone press **Start camera**. The Studio shows "Phone sending video" and the phone's picture.
 5. Press **Go live** — on the phone (it asks you to confirm consent) or on the PC.
 6. During the event the phone can also do **Be right back**, **End event**, see how many are watching, and delete/pin
    chat messages or post as the host.
@@ -50,6 +50,10 @@ when the page is open again. **Disconnect phone** on the PC stops the phone at o
 
 **Phones need a secure address.** Phones only allow the camera on `https://` pages, so set up your domain first
 (**Settings → Internet access**). Until then the phone page explains this instead of opening the camera.
+
+**Phone on mobile data?** The phone's video travels over WebRTC to port **8189** (UDP and TCP) on the PC. On the same
+Wi-Fi as the PC nothing more is needed; over mobile data the router must forward 8189 to the PC (see the setup guide,
+step 5). Front/Back and 720p/1080p switch instantly while live.
 Optional: on the phone, "Add to Home Screen" gives the camera page an app icon.
 
 ## Let guests watch from anywhere (one-time setup)

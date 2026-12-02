@@ -17,6 +17,7 @@
 #define AppName "EventStudio"
 #define AppExe "EventStudio.exe"
 #define FirewallRule "EventStudio (guests)"
+#define PhoneFirewallRule "EventStudio (phone camera)"
 
 [Setup]
 ; AppId must never change: it is how upgrades find the existing installation.
@@ -73,10 +74,14 @@ Name: "{autostartup}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: autostart
 ; FR-NET-02: inbound firewall rule for the guest ports (LAN 8080, HTTP 80, HTTPS 443).
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""{#FirewallRule}"""; Flags: runhidden; StatusMsg: "Configuring Windows Firewall..."; Check: IsAdminInstallMode
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""{#FirewallRule}"" dir=in action=allow protocol=TCP localport=80,443,8080 program=""{app}\{#AppExe}"" profile=any"; Flags: runhidden; Check: IsAdminInstallMode
+; D-050: the phone camera's WebRTC relay receives video on port 8189 UDP/TCP (its only port reachable from outside).
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""{#PhoneFirewallRule}"""; Flags: runhidden; Check: IsAdminInstallMode
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""{#PhoneFirewallRule}"" dir=in action=allow program=""{app}\mediamtx\mediamtx.exe"" profile=any"; Flags: runhidden; Check: IsAdminInstallMode
 Filename: "{app}\{#AppExe}"; Description: "Start EventStudio now"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""{#FirewallRule}"""; Flags: runhidden; RunOnceId: "RemoveFirewallRule"; Check: IsAdminInstallMode
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""{#PhoneFirewallRule}"""; Flags: runhidden; RunOnceId: "RemovePhoneFirewallRule"; Check: IsAdminInstallMode
 
 [Code]
 var

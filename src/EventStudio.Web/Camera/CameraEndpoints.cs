@@ -1,23 +1,16 @@
-using System.Net.WebSockets;
-using System.Text.RegularExpressions;
 using EventStudio.Core.Phone;
 using Microsoft.Extensions.Logging;
 
 namespace EventStudio.Web.Camera;
 
 /// <summary>
-/// Phone camera routes (FR-PHONE-01…05): pairing, the camera page, a session check and the video WebSocket.
+/// Phone camera routes (FR-PHONE-01…05): pairing, the camera page, a session check and the WebRTC (WHIP) relay.
 /// Same server and port as the guest pages; only a paired phone gets past the camera cookie.
 /// </summary>
-internal static partial class CameraEndpoints
+internal static class CameraEndpoints
 {
-    /// <summary>Largest single MediaRecorder chunk accepted (1 s of 1080p is ~1 MB; allows slow phones batching).</summary>
-    public const int MaxChunkBytes = 16 * 1024 * 1024;
-
-    [GeneratedRegex(@"^video/(mp4|webm)(;[ a-zA-Z0-9.,=_""-]{0,80})?$")]
-    private static partial Regex AllowedMime();
-
-    public static bool IsAllowedMime(string? mime) => mime is not null && AllowedMime().IsMatch(mime);
+    /// <summary>Largest WebRTC offer accepted (a phone's is ~5–10 KB).</summary>
+    public const int MaxOfferChars = 64 * 1024;
 
     public static void MapCameraEndpoints(this IEndpointRouteBuilder app, WebServerOptions options)
     {
@@ -59,85 +52,63 @@ internal static partial class CameraEndpoints
             var buf = new char[500];
             var n = await reader.ReadBlockAsync(buf, ctx.RequestAborted);
             var text = new string(buf, 0, n).Replace('\r', ' ').Replace('\n', ' ');
-            log.LogWarning("Phone page reported: {Text} ({Agent})", text, ctx.Request.Headers.UserAgent.ToString());
+            // "info: …" lines are progress notes (format chosen, connected); everything else is a problem.
+            log.Log(text.StartsWith("info: ", StringComparison.Ordinal) ? LogLevel.Information : LogLevel.Warning,
+                "Phone page reported: {Text} ({Agent})", text, ctx.Request.Headers.UserAgent.ToString());
             return Results.NoContent();
         });
 
-        app.Map("/camera/ingest", async (HttpContext ctx, CameraAccessService cameras, IServiceProvider services, ILogger<CameraHub> log) =>
+        // WHIP (RFC 9725) relay, FR-PHONE-03 / D-050: the paired phone's WebRTC offer goes to the bundled MediaMTX
+        // (local only) and its answer comes back. The video itself then flows from the phone straight to MediaMTX's
+        // media port. No cookie, no relay: MediaMTX's own credentials never leave the PC.
+        app.MapPost("/camera/whip", async (HttpContext ctx, CameraAccessService cameras, IServiceProvider services,
+            PhonePublisher publisher, ILogger<CameraHub> log) =>
         {
             var ct = ctx.RequestAborted;
-            void Refuse(int status, string why)
+            IResult Refuse(int status, string why)
             {
                 log.LogWarning("Phone video connection refused: {Reason}", why);
-                ctx.Response.StatusCode = status;
+                return Results.Text(why, "text/plain", statusCode: status);
             }
-            if (!ctx.WebSockets.IsWebSocketRequest) { Refuse(StatusCodes.Status400BadRequest, "not a WebSocket request"); return; }
-            if (!IsSameOrigin(ctx)) { Refuse(StatusCodes.Status403Forbidden, $"different origin {ctx.Request.Headers.Origin}"); return; }
+            if (!IsSameOrigin(ctx)) return Refuse(StatusCodes.Status403Forbidden, $"different origin {ctx.Request.Headers.Origin}");
             var ticket = await cameras.AuthenticateAsync(ctx, ct);
-            if (ticket is null) { Refuse(StatusCodes.Status401Unauthorized, "phone not paired (or disconnected, or event ended)"); return; }
-            var mime = ctx.Request.Query["mime"].ToString();
-            if (!IsAllowedMime(mime)) { Refuse(StatusCodes.Status400BadRequest, $"unsupported format '{mime}'"); return; }
-            if (services.GetService<IPhoneVideoSink>() is not { } sink) { Refuse(StatusCodes.Status503ServiceUnavailable, "phone camera not available"); return; }
+            if (ticket is null) return Refuse(StatusCodes.Status401Unauthorized, "phone not paired (or disconnected, or event ended)");
+            if (!string.Equals(ctx.Request.ContentType, "application/sdp", StringComparison.OrdinalIgnoreCase))
+                return Refuse(StatusCodes.Status415UnsupportedMediaType, $"not an SDP offer ({ctx.Request.ContentType})");
+            if (services.GetService<IPhoneRelay>() is not { } relay) return Refuse(StatusCodes.Status503ServiceUnavailable, "phone camera not available");
 
-            // Listen for "Disconnect phone" before accepting, then re-check access: a disconnect in between can't be missed.
-            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            void OnDisconnected(Guid eventId) { if (eventId == ticket.EventId) cts.Cancel(); }
-            cameras.Disconnected += OnDisconnected;
-            try
-            {
-                using var ws = await ctx.WebSockets.AcceptWebSocketAsync();
-                if (await cameras.AuthenticateAsync(ctx, ct) is null) cts.Cancel();
-                await ReceiveAsync(ws, mime, sink, log, cts.Token);
-            }
-            finally
-            {
-                cameras.Disconnected -= OnDisconnected;
-            }
+            using var reader = new StreamReader(ctx.Request.Body);
+            var buf = new char[MaxOfferChars + 1];
+            var n = await reader.ReadBlockAsync(buf, ct);
+            if (n > MaxOfferChars) return Refuse(StatusCodes.Status413PayloadTooLarge, "offer too large");
+            var offer = new string(buf, 0, n);
+            if (!offer.StartsWith("v=0", StringComparison.Ordinal)) return Refuse(StatusCodes.Status400BadRequest, "not an SDP offer");
+
+            var result = await relay.PublishAsync(offer, ctx.Request.Headers.UserAgent.ToString(), ct);
+            if (result.StatusCode != StatusCodes.Status201Created || result.AnswerSdp is null || result.SessionId is null)
+                return Refuse(result.StatusCode, result.Error ?? "the relay refused the phone's video");
+            publisher.Publishing(ticket.EventId, result.SessionId);
+            ctx.Response.Headers.CacheControl = "no-store";
+            ctx.Response.Headers.Location = $"/camera/whip/{result.SessionId}";
+            return Results.Text(result.AnswerSdp, "application/sdp", statusCode: StatusCodes.Status201Created);
         });
+
+        // The phone stopped the camera: end its session at once (otherwise MediaMTX notices only after ~30 s).
+        app.MapDelete("/camera/whip/{session}", async (string session, HttpContext ctx, CameraAccessService cameras,
+            IServiceProvider services, PhonePublisher publisher) =>
+        {
+            if (!IsSameOrigin(ctx) || await cameras.AuthenticateAsync(ctx, ctx.RequestAborted) is not { } ticket) return Results.Unauthorized();
+            if (!publisher.Owns(ticket.EventId, session)) return Results.NotFound();
+            if (services.GetService<IPhoneRelay>() is { } relay) await relay.EndPublishAsync(session, ctx.RequestAborted);
+            publisher.Ended(session);
+            return Results.Ok();
+        });
+
+        // Trickle ICE isn't used: the page sends a complete offer (RFC 9725 §4.3.1 allows refusing PATCH).
+        app.MapMethods("/camera/whip/{session}", ["PATCH"], () => Results.StatusCode(StatusCodes.Status405MethodNotAllowed));
     }
 
-    private static async Task ReceiveAsync(WebSocket ws, string mime, IPhoneVideoSink sink, ILogger log, CancellationToken token)
-    {
-        var gen = await sink.BeginStreamAsync(mime, CancellationToken.None);
-        var buffer = new byte[64 * 1024];
-        using var message = new MemoryStream();
-        try
-        {
-            while (ws.State == WebSocketState.Open)
-            {
-                var r = await ws.ReceiveAsync(buffer, token);
-                if (r.MessageType == WebSocketMessageType.Close) break;
-                message.Write(buffer, 0, r.Count);
-                if (message.Length > MaxChunkBytes)
-                {
-                    await ws.CloseAsync(WebSocketCloseStatus.MessageTooBig, "chunk too large", CancellationToken.None);
-                    break;
-                }
-                if (!r.EndOfMessage) continue;
-                if (r.MessageType == WebSocketMessageType.Binary)
-                {
-                    await sink.WriteAsync(gen, message.GetBuffer().AsMemory(0, (int)message.Length), token);
-                }
-                message.SetLength(0);
-            }
-        }
-        catch (Exception ex) when (ex is OperationCanceledException or WebSocketException)
-        {
-            log.LogInformation("Phone camera connection closed: {Reason}", ex.Message);
-        }
-        finally
-        {
-            sink.EndStream(gen);
-            // Complete the close handshake (also when the phone started it), so the page sees a clean close, not 1006.
-            if (ws.State is WebSocketState.Open or WebSocketState.CloseReceived)
-            {
-                try { await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None); }
-                catch (Exception ex) when (ex is WebSocketException or IOException or OperationCanceledException) { }
-            }
-        }
-    }
-
-    /// <summary>Cross-site WebSocket hijacking guard: browsers send Origin on WebSocket and SignalR requests.</summary>
+    /// <summary>Cross-site request guard: browsers send Origin on fetch POST/DELETE, WebSocket and SignalR requests.</summary>
     public static bool IsSameOrigin(HttpContext ctx)
     {
         var origin = ctx.Request.Headers.Origin.ToString();
