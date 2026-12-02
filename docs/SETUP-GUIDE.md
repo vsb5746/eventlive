@@ -131,7 +131,8 @@ Links you sent **before** this step pointed to your Wi-Fi address — use **Copy
 3. **Start camera** on the phone; the Studio shows "Phone sending video". Then **Go live** (on the phone — it asks
    you to confirm consent — or on the PC).
 4. During the event the phone has **Be right back**, **End event**, the viewer count and the chat.
-5. Turn the phone sideways, use a tripod, plug it into a power bank, keep the page open and the screen on.
+5. Turn the phone **sideways** (an upright phone shows as a narrow strip with black sides). If the picture doesn't turn,
+   switch off rotation lock (iPhone: Control Center 🔒; Android: Auto-rotate on). Use a tripod, plug it into a power bank, keep the page open and the screen on.
 6. Optional: on the phone, **Share → Add to Home Screen** for an app icon.
 
 ## 8. Do a rehearsal before the first real event

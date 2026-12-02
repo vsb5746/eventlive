@@ -67,8 +67,9 @@ button, select, input { font: inherit; }
 }
 video { width: 100%; height: 100%; object-fit: contain; display: block; background: #000; }
 .hint {
-  position: absolute; left: 50%; top: 52px; transform: translateX(-50%); background: rgba(11, 12, 26, .8);
-  padding: 5px 12px; border-radius: 999px; font-size: .82rem; color: var(--text2); white-space: nowrap;
+  position: absolute; left: 50%; top: 52px; transform: translateX(-50%); width: min(92%, 420px);
+  background: rgba(251, 191, 36, .95); color: #1b1300; padding: 8px 12px; border-radius: 12px;
+  font-size: .82rem; line-height: 1.35; text-align: center; box-shadow: 0 8px 24px -10px rgba(0, 0, 0, .8);
 }
 .badge {
   position: absolute; left: 12px; top: 12px; display: inline-flex; align-items: center; gap: 7px; padding: 5px 12px;
@@ -83,6 +84,11 @@ video { width: 100%; height: 100%; object-fit: contain; display: block; backgrou
   background: rgba(11, 12, 26, .7); color: #fff; font-size: 1.15rem; transition: transform .15s;
 }
 .round:active { transform: scale(.9); }
+.pill-btn {
+  height: 44px; padding: 0 14px; border-radius: 22px; border: 1px solid rgba(255, 255, 255, .25); cursor: pointer;
+  background: rgba(11, 12, 26, .7); color: #fff; font-weight: 600; transition: transform .15s;
+}
+.pill-btn:active { transform: scale(.95); }
 .round.off { background: var(--red); border-color: var(--red); }
 select {
   height: 44px; border-radius: 22px; padding: 0 12px; background: rgba(11, 12, 26, .7); color: #fff;

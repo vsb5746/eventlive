@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.7.0 — 2026-12-02 — Lower CPU, original-quality phone recordings, smooth switches
+
+- **Phone recordings are now the phone's original video** (saved as it arrives, repackaged losslessly to MP4 at the
+  end; VP8 phones keep WebM). Best possible quality and **CPU for a phone stream down from 84 % to 34 % of a core**
+  (measured, FFmpeg 9.1). It keeps the phone's own orientation changes (D-047).
+- **USB cameras on PCs without a graphics chip:** the full-quality recording uses a lighter encoder setting —
+  **111 % → 83 %** of a core for a 1080p camera, with no visible difference (PSNR 48.6 vs 49.6 dB). PCs with Intel,
+  NVIDIA or AMD graphics are unchanged.
+- **Studio window uses less CPU** on PCs without graphics acceleration or over Remote Desktop (preview 5 fps,
+  animations 10 fps; nothing while minimized), and follows Remote Desktop connecting later.
+- **Smooth phone switches:** Front/Back, quality changes and quick reconnects switch over at once — no "stream
+  stopped" message, no crash entry, no gap in the guests' timeline (D-048). The new camera opens before the old one
+  closes; if the new connection fails, the old one carries on. Front/Back during a test recording keeps recording.
+- Fixes from a code review: the last moment of a phone recording is no longer lost at a switch; ending an event can no
+  longer wait on a stalled encoder; finalising never overwrites an existing recording.
+- Maintenance: GitHub Actions on Node 24 (no deprecation warnings); Serilog 4.4.1, Playwright 1.65.2; stays on
+  .NET 10 LTS (D-046).
+
+## 0.6.1 — 2026-12-02 — Phone camera: rotation
+
+- Fix: when a phone was turned upright during a stream, the saved recording was stretched out of shape. Phones and
+  network cameras now record into a fixed frame with the picture fitted inside (black bars, never stretched).
+  The phone recording frame follows the stream quality (720p, or 1080p for "Strong"), so a 720p phone isn't upscaled.
+- Phone page: a clear warning while the picture is upright or square ("Guests see a narrow picture — turn the phone
+  sideways; switch off rotation lock"), based on the video itself so it also catches rotation lock.
+- Phone page: the camera switch button now says "Front / Back" (the ⟲ icon looked like "rotate").
+- Guides: rotation lock tips for iPhone and Android.
+
 ## 0.6.0 — 2026-12-01 — Phone as camera (web page, no app)
 
 - **Use a phone as the camera**: Studio → Video source → "Phone camera (web page)" → **Pair phone** shows a QR code.

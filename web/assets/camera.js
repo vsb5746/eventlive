@@ -144,29 +144,35 @@
     });
   }
 
-  function openSocket() {
+  // onReady (optional): called once the new connection is sending — used to retire the previous one (D-048).
+  // onFail (optional): the new connection closed before it was ready — used to keep the previous one instead.
+  function openSocket(onReady, onFail) {
     var mime = pickMime();
     if (!mime) { warn('This browser can\'t record video. Use Safari on iPhone or Chrome on Android.'); return; }
     var url = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/camera/ingest?mime=' + encodeURIComponent(mime);
     var ws = new WebSocket(url);
     ws.binaryType = 'arraybuffer';
     socket = ws;
-    setStatus('Connecting to EventStudio…');
+    if (!onReady) setStatus('Connecting to EventStudio…');
     ws.onopen = function () {
       if (socket !== ws) return;
       retryDelay = 2000;
-      startRecorder(mime);
+      startRecorder(mime, ws);
+      ready = true;
+      if (onReady) onReady();
     };
+    var ready = false;
     ws.onclose = function () {
       if (socket !== ws) return;
       socket = null;
       stopRecorder();
+      if (!ready && onFail && onFail()) return; // the previous recording carries on
+      if (onReady) onReady();                   // don't leave the previous recording running
       if (wantCamera) reconnectSoon();
     };
     ws.onerror = function () { /* onclose follows */ };
   }
-
-  function startRecorder(mime) {
+  function startRecorder(mime, ws) {
     var q = QUALITY[$('quality').value];
     try {
       recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: q.bps, audioBitsPerSecond: 128000 });
@@ -177,7 +183,8 @@
     var chunks = 0;
     r.ondataavailable = function (e) {
       if (e.data && e.data.size > 0) chunks++;
-      if (e.data && e.data.size > 0 && socket && socket.readyState === WebSocket.OPEN) socket.send(e.data);
+      // Each recorder sends only to its own connection: during a switch the old one still flushes its last chunk.
+      if (e.data && e.data.size > 0 && ws.readyState === WebSocket.OPEN) ws.send(e.data);
     };
     // Safety net: a format that doesn't deliver chunks while recording can't stream live — try the next one.
     setTimeout(function () {
@@ -188,6 +195,7 @@
     }, STALL_MS + CHUNK_MS);
     r.onerror = function () { warn('Recording stopped unexpectedly — restarting.'); reconnectSoon(); };
     r.start(CHUNK_MS);
+    recordingStartedAt = Date.now();
     var t = stream.getVideoTracks()[0].getSettings();
     setStatus('Sending ' + (t.width && t.height ? t.width + '×' + t.height : '') + (t.frameRate ? ' @ ' + Math.round(t.frameRate) + ' fps' : '') + ' to EventStudio.');
     clearWarn();
@@ -239,21 +247,60 @@
     retryDelay = Math.min(retryDelay * 2, 10000);
   }
 
+  var recordingStartedAt = 0;
   function newRecording() {
     // The PC started its encoder mid-stream and needs the start of a recording (a keyframe): same camera, new recording.
     if (!wantCamera || !stream) return;
-    stopRecorder();
-    if (socket) { var ws = socket; socket = null; ws.onclose = null; ws.close(1000); }
-    openSocket();
+    if (Date.now() - recordingStartedAt < 3000) return; // the encoder and the recording may both ask at Go Live
+    switchRecording(stream);
+  }
+
+  // Start a new recording on a new connection, and retire the old recording only once the new one is sending: the PC
+  // sees a planned switch and changes over at once (D-048).
+  function switchRecording(fresh) {
+    var oldWs = socket, oldRec = recorder, oldStream = stream;
+    var oldOnClose = oldWs && oldWs.onclose, oldOnError = oldRec && oldRec.onerror;
+    if (oldWs) oldWs.onclose = null;
+    if (oldRec) oldRec.onerror = null;
+    recorder = null;
+    stream = fresh;
+    if ($('preview').srcObject !== fresh) $('preview').srcObject = fresh;
+    var retired = false;
+    openSocket(function () {
+      if (retired) return;
+      retired = true;
+      if (oldRec && oldRec.state !== 'inactive') { try { oldRec.stop(); } catch (e) { /* already stopped */ } }
+      setTimeout(function () { if (oldWs) oldWs.close(1000); }, 300); // let the last chunk go first
+      if (oldStream && oldStream !== fresh) oldStream.getTracks().forEach(function (t) { t.stop(); });
+    }, function () {
+      // New connection failed: keep the recording that was working, if it still is.
+      if (retired || !oldWs || oldWs.readyState !== WebSocket.OPEN || !oldRec || oldRec.state !== 'recording') return false;
+      retired = true;
+      socket = oldWs; recorder = oldRec; stream = oldStream;
+      oldWs.onclose = oldOnClose; oldRec.onerror = oldOnError;
+      $('preview').srcObject = oldStream;
+      if (fresh !== oldStream) fresh.getTracks().forEach(function (t) { t.stop(); });
+      $('send-badge').hidden = false;
+      watchBacklog();
+      return true;
+    });
   }
 
   function restartRecording() {
-    // New quality or camera: a new recording (new container) is sent; the PC switches over by itself.
+    // New quality or camera: a new recording (new container) is sent; the PC switches over by itself (D-048).
+    // Open the new camera first and swap only when it's ready, so the gap is just the switch itself.
     if (!wantCamera) return;
-    stopRecorder();
-    if (socket) { var ws = socket; socket = null; ws.onclose = null; ws.close(1000); }
-    stopTracks();
-    startCamera();
+    openCamera().then(function (fresh) {
+      if (!wantCamera) { fresh.getTracks().forEach(function (t) { t.stop(); }); return; }
+      fresh.getVideoTracks()[0].onended = function () { if (wantCamera) { warn('The camera stopped (another app may be using it).'); reconnectSoon(); } };
+      switchRecording(fresh);
+    }).catch(function () {
+      // Some phones (iPhone) can't open a second camera while one is in use: switch the slow way.
+      stopRecorder();
+      if (socket) { var ws = socket; socket = null; ws.onclose = null; ws.close(1000); }
+      stopTracks();
+      startCamera();
+    });
   }
 
   function watchBacklog() {
@@ -312,11 +359,14 @@
   }
 
   function watchOrientation() {
-    var mq = window.matchMedia('(orientation: portrait)');
-    function show() { $('rotate-hint').hidden = !mq.matches || !wantCamera; }
-    if (mq.addEventListener) mq.addEventListener('change', show);
+    // Judge by the video itself, not the screen: with rotation lock on, the screen stays portrait however the
+    // phone is held, but the video's shape is what guests get (a tall video is fitted with black bars).
+    var v = $('preview');
+    // Anything narrower than ~4:3 (upright, or square) gets noticeable black bars in the 16:9 stream.
+    function show() { $('rotate-hint').hidden = !wantCamera || !v.videoWidth || v.videoWidth / v.videoHeight >= 1.25; }
+    v.addEventListener('resize', show);
+    setInterval(show, 1000);
     show();
-    setInterval(show, 2000);
   }
 
   // ---------------------------------------------------------------- controls (FR-PHONE-04)

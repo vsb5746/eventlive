@@ -4,6 +4,6 @@
   "type": "module",
   "description": "Browser checks for the guest pages (Playwright). Uses the installed Microsoft Edge on Windows.",
   "dependencies": {
-    "playwright": "1.65.1"
+    "playwright": "1.65.2"
   }
 }

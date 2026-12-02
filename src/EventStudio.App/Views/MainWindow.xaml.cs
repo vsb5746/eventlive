@@ -15,6 +15,7 @@ public partial class MainWindow : Window
     public MainWindow(ShellViewModel vm)
     {
         InitializeComponent();
+        StateChanged += (_, _) => Services.UiPerformance.WindowVisible = WindowState != WindowState.Minimized;
         _vm = vm;
         DataContext = vm;
 

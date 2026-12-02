@@ -53,13 +53,21 @@ public partial class App : Application
         Log.Information("EventStudio {Version} starting. Data folder: {DataRoot}",
             typeof(App).Assembly.GetName().Version, paths.DataRoot);
 
-        // No graphics acceleration (RenderCapability tier < 2, e.g. basic display driver or a VM): WPF draws on the
-        // CPU, which competes with video encoding. Cap all UI animations at 20 fps there (measured on a 2-core VM).
-        if ((System.Windows.Media.RenderCapability.Tier >> 16) < 2)
+        // No graphics acceleration (RenderCapability tier < 2, e.g. basic display driver or a VM) or a Remote Desktop
+        // session: WPF draws on the CPU (and RDP sends every frame), which competes with video encoding. Low-power UI:
+        // animations at 10 fps, preview at 5 fps (UiPerformance, D-039/D-047).
+        var softwareRendering = (System.Windows.Media.RenderCapability.Tier >> 16) < 2;
+        UiPerformance.LowPower = softwareRendering || SystemParameters.IsRemoteSession;
+        // Remote Desktop can connect or disconnect while the app runs: the preview rate follows (animations keep the
+        // start-up setting — WPF only allows it to be set once).
+        Microsoft.Win32.SystemEvents.SessionSwitch += (_, _) =>
+            UiPerformance.LowPower = softwareRendering || SystemParameters.IsRemoteSession;
+        if (UiPerformance.LowPower)
         {
             System.Windows.Media.Animation.Timeline.DesiredFrameRateProperty.OverrideMetadata(
-                typeof(System.Windows.Media.Animation.Timeline), new FrameworkPropertyMetadata { DefaultValue = 20 });
-            Log.Information("Software rendering detected: UI animations capped at 20 fps");
+                typeof(System.Windows.Media.Animation.Timeline), new FrameworkPropertyMetadata { DefaultValue = 10 });
+            Log.Information("Low-power UI (software rendering: {Software}, remote session: {Remote})",
+                softwareRendering, SystemParameters.IsRemoteSession);
         }
 
         DispatcherUnhandledException += OnUnhandledException;

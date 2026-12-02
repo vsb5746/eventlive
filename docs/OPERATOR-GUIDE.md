@@ -41,7 +41,10 @@ folders and run `EventStudio.exe` — also no administrator needed, same firewal
 6. During the event the phone can also do **Be right back**, **End event**, see how many are watching, and delete/pin
    chat messages or post as the host.
 
-Tips: turn the phone sideways, use the back camera, plug it into a charger or power bank, and keep the page open with
+Tips: turn the phone **sideways** before pressing Start camera — guests watch a wide (16:9) picture, so an upright
+phone shows as a narrow strip with black sides. If the picture doesn't turn when you rotate the phone, switch off
+**rotation lock** (iPhone: Control Center → 🔒 Portrait Orientation Lock off; Android: quick settings → Auto-rotate on).
+Use the back camera (**Front / Back** switches), plug it into a charger or power bank, and keep the page open with
 the screen on. If the phone loses signal or you switch apps, guests see "We'll be right back" and the stream returns
 when the page is open again. **Disconnect phone** on the PC stops the phone at once (pair again to reconnect).
 

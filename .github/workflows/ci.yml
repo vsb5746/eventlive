@@ -23,17 +23,17 @@ jobs:
     env:
       DOTNET_NOLOGO: true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: .NET, NuGet cache and FFmpeg (Windows)
         if: runner.os == 'Windows'
         uses: ./.github/actions/windows-setup
 
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v6
         if: runner.os == 'Linux'
         with:
           global-json-file: global.json
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         if: runner.os == 'Linux'
         with:
           path: ~/.nuget/packages
@@ -43,7 +43,7 @@ jobs:
         if: runner.os == 'Linux'
         id: week
         run: echo "week=$(date +%G-%V)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         if: runner.os == 'Linux'
         id: ffmpeg
         with:

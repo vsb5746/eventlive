@@ -24,6 +24,15 @@ public sealed class LivePipelineRunner(FfmpegLocator locator, AppPaths paths, IL
     public event Action<byte[]>? PreviewFrame;
     public event Action<int, bool>? Exited;
 
+    /// <summary>
+    /// The phone started a new recording and FFmpeg finished the old one — a planned switch, not a failure (D-048).
+    /// The live session restarts the pipeline its own way (returns true); otherwise (e.g. the Studio's test recording)
+    /// the runner restarts the same pipeline itself. Either way <see cref="Exited"/> is not raised.
+    /// </summary>
+    public Func<bool>? SwitchHandler { get; set; }
+
+    private (string EventId, StreamProfile Profile)? _lastStart;
+
     public bool IsRunning => _process?.IsRunning == true;
     public FfmpegCommand? CurrentCommand => _process?.Command;
     public IReadOnlyCollection<string> RecentLog => _process?.RecentLog ?? [];
@@ -71,17 +80,42 @@ public sealed class LivePipelineRunner(FfmpegLocator locator, AppPaths paths, IL
         p.Progress += x => Progress?.Invoke(x);
         p.Levels += x => Levels?.Invoke(x);
         p.PreviewFrame += x => PreviewFrame?.Invoke(x);
-        p.Exited += (code, unexpected) => Exited?.Invoke(code, unexpected);
+        Stream? stdin = null; // captured at start: a planned phone switch is recognised by the input it closed
+        p.Exited += (code, unexpected) =>
+        {
+            if (unexpected && stdin is not null && phoneFeed?.ConsumeSwitch(stdin) == true)
+            {
+                _logger.LogInformation("Phone started a new recording: switching the pipeline over");
+                if (SwitchHandler?.Invoke() != true) _ = Task.Run(RestartAfterSwitch);
+                return;
+            }
+            Exited?.Invoke(code, unexpected);
+        };
         _process = p;
+        _lastStart = (eventId, profile);
         p.Start();
         if (command.InputFromStdin)
         {
             var feed = phoneFeed ?? throw new InvalidOperationException("Phone camera is not available in this build.");
+            // FR-REC-01 for phones: save the phone's original video (no second encode, D-047).
+            if (profile.RecordMaster) feed.StartRecording(masterDir);
+            else feed.StopRecording();
             var input = p.InputStream!;
+            stdin = input;
             p.Exited += (_, _) => feed.Detach(input);
             _ = feed.Attach(input);
         }
         return command;
+    }
+
+    private void RestartAfterSwitch()
+    {
+        if (_lastStart is not { } last || IsRunning) return;
+        try { Start(last.EventId, last.Profile, freshPlaylist: false, continuePlaylist: true); }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or System.ComponentModel.Win32Exception)
+        {
+            _logger.LogError(ex, "Restart after a phone switch failed");
+        }
     }
 
     /// <summary>Graceful stop. With <paramref name="endPlaylist"/>, marks the playlist ended so it becomes the replay (FR-REC-03).</summary>
@@ -89,6 +123,8 @@ public sealed class LivePipelineRunner(FfmpegLocator locator, AppPaths paths, IL
     {
         var p = _process;
         if (p is null) return;
+        _lastStart = null; // stopped on purpose: no restart after a phone switch
+        if (p.Command.InputFromStdin) phoneFeed?.StopRecording(); // a restart (self-healing) starts it again
         await p.StopAsync().ConfigureAwait(false);
         if (endPlaylist && p.Command.HlsPlaylistPath is { } playlist)
         {
