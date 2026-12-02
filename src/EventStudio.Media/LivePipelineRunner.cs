@@ -24,6 +24,12 @@ public sealed class LivePipelineRunner(FfmpegLocator locator, AppPaths paths, IL
     public event Action<byte[]>? PreviewFrame;
     public event Action<int, bool>? Exited;
 
+    /// <summary>
+    /// The phone started a new recording and FFmpeg finished the old one: restart now — a planned switch, not a
+    /// failure (no back-off, no incident; D-048). Raised instead of <see cref="Exited"/>.
+    /// </summary>
+    public event Action? InputSwitched;
+
     public bool IsRunning => _process?.IsRunning == true;
     public FfmpegCommand? CurrentCommand => _process?.Command;
     public IReadOnlyCollection<string> RecentLog => _process?.RecentLog ?? [];
@@ -71,7 +77,17 @@ public sealed class LivePipelineRunner(FfmpegLocator locator, AppPaths paths, IL
         p.Progress += x => Progress?.Invoke(x);
         p.Levels += x => Levels?.Invoke(x);
         p.PreviewFrame += x => PreviewFrame?.Invoke(x);
-        p.Exited += (code, unexpected) => Exited?.Invoke(code, unexpected);
+        Stream? stdin = null; // captured at start: a planned phone switch is recognised by the input it closed
+        p.Exited += (code, unexpected) =>
+        {
+            if (unexpected && stdin is not null && phoneFeed?.ConsumeSwitch(stdin) == true)
+            {
+                _logger.LogInformation("Phone started a new recording: switching the pipeline over");
+                InputSwitched?.Invoke();
+                return;
+            }
+            Exited?.Invoke(code, unexpected);
+        };
         _process = p;
         p.Start();
         if (command.InputFromStdin)
@@ -81,6 +97,7 @@ public sealed class LivePipelineRunner(FfmpegLocator locator, AppPaths paths, IL
             if (profile.RecordMaster) feed.StartRecording(masterDir);
             else feed.StopRecording();
             var input = p.InputStream!;
+            stdin = input;
             p.Exited += (_, _) => feed.Detach(input);
             _ = feed.Attach(input);
         }

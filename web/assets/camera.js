@@ -144,29 +144,31 @@
     });
   }
 
-  function openSocket() {
+  // onReady (optional): called once the new connection is sending — used to retire the previous one (D-048).
+  function openSocket(onReady) {
     var mime = pickMime();
     if (!mime) { warn('This browser can\'t record video. Use Safari on iPhone or Chrome on Android.'); return; }
     var url = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/camera/ingest?mime=' + encodeURIComponent(mime);
     var ws = new WebSocket(url);
     ws.binaryType = 'arraybuffer';
     socket = ws;
-    setStatus('Connecting to EventStudio…');
+    if (!onReady) setStatus('Connecting to EventStudio…');
     ws.onopen = function () {
       if (socket !== ws) return;
       retryDelay = 2000;
-      startRecorder(mime);
+      startRecorder(mime, ws);
+      if (onReady) onReady();
     };
     ws.onclose = function () {
       if (socket !== ws) return;
       socket = null;
       stopRecorder();
+      if (onReady) onReady(); // don't leave the previous recording running
       if (wantCamera) reconnectSoon();
     };
     ws.onerror = function () { /* onclose follows */ };
   }
-
-  function startRecorder(mime) {
+  function startRecorder(mime, ws) {
     var q = QUALITY[$('quality').value];
     try {
       recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: q.bps, audioBitsPerSecond: 128000 });
@@ -177,7 +179,8 @@
     var chunks = 0;
     r.ondataavailable = function (e) {
       if (e.data && e.data.size > 0) chunks++;
-      if (e.data && e.data.size > 0 && socket && socket.readyState === WebSocket.OPEN) socket.send(e.data);
+      // Each recorder sends only to its own connection: during a switch the old one still flushes its last chunk.
+      if (e.data && e.data.size > 0 && ws.readyState === WebSocket.OPEN) ws.send(e.data);
     };
     // Safety net: a format that doesn't deliver chunks while recording can't stream live — try the next one.
     setTimeout(function () {
@@ -245,18 +248,43 @@
     // The PC started its encoder mid-stream and needs the start of a recording (a keyframe): same camera, new recording.
     if (!wantCamera || !stream) return;
     if (Date.now() - recordingStartedAt < 3000) return; // the encoder and the recording may both ask at Go Live
-    stopRecorder();
-    if (socket) { var ws = socket; socket = null; ws.onclose = null; ws.close(1000); }
-    openSocket();
+    switchRecording(stream);
+  }
+
+  // Start a new recording on a new connection, and retire the old recording only once the new one is sending: the PC
+  // sees a planned switch and changes over at once (D-048).
+  function switchRecording(fresh) {
+    var oldWs = socket, oldRec = recorder, oldStream = stream;
+    if (oldWs) oldWs.onclose = null;
+    if (oldRec) oldRec.onerror = null;
+    recorder = null;
+    stream = fresh;
+    if ($('preview').srcObject !== fresh) $('preview').srcObject = fresh;
+    var retired = false;
+    openSocket(function () {
+      if (retired) return;
+      retired = true;
+      if (oldRec && oldRec.state !== 'inactive') { try { oldRec.stop(); } catch (e) { /* already stopped */ } }
+      setTimeout(function () { if (oldWs) oldWs.close(1000); }, 300); // let the last chunk go first
+      if (oldStream && oldStream !== fresh) oldStream.getTracks().forEach(function (t) { t.stop(); });
+    });
   }
 
   function restartRecording() {
-    // New quality or camera: a new recording (new container) is sent; the PC switches over by itself.
+    // New quality or camera: a new recording (new container) is sent; the PC switches over by itself (D-048).
+    // Open the new camera first and swap only when it's ready, so the gap is just the switch itself.
     if (!wantCamera) return;
-    stopRecorder();
-    if (socket) { var ws = socket; socket = null; ws.onclose = null; ws.close(1000); }
-    stopTracks();
-    startCamera();
+    openCamera().then(function (fresh) {
+      if (!wantCamera) { fresh.getTracks().forEach(function (t) { t.stop(); }); return; }
+      fresh.getVideoTracks()[0].onended = function () { if (wantCamera) { warn('The camera stopped (another app may be using it).'); reconnectSoon(); } };
+      switchRecording(fresh);
+    }).catch(function () {
+      // Some phones (iPhone) can't open a second camera while one is in use: switch the slow way.
+      stopRecorder();
+      if (socket) { var ws = socket; socket = null; ws.onclose = null; ws.close(1000); }
+      stopTracks();
+      startCamera();
+    });
   }
 
   function watchBacklog() {

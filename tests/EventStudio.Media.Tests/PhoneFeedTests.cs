@@ -122,7 +122,7 @@ public class PhoneFeedTests
     public async Task Phone_disconnect_ends_ffmpeg_input_so_the_last_segment_is_flushed()
     {
         var ct = TestContext.Current.CancellationToken;
-        var feed = new PhoneFeed();
+        var feed = new PhoneFeed { SwitchGrace = TimeSpan.Zero };
         var ffmpeg = new MemoryStream();
         await feed.Attach(ffmpeg);
         var gen = await feed.BeginStreamAsync("video/mp4", ct);
@@ -190,5 +190,37 @@ public class PhoneFeedTests
         await feed.WriteAsync(gen2, Chunk0, ct);
         feed.StopRecording();
         (await File.ReadAllBytesAsync(Directory.GetFiles(dir).Single(), ct)).Should().Equal(Chunk0);
+    }
+
+    [Fact]
+    public async Task A_new_recording_right_after_the_old_one_ends_is_a_planned_switch()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var feed = new PhoneFeed { SwitchGrace = TimeSpan.FromMilliseconds(300) };
+        var ffmpeg = new MemoryStream();
+        await feed.Attach(ffmpeg);
+        var gen1 = await feed.BeginStreamAsync("video/webm", ct);
+        await feed.WriteAsync(gen1, Chunk0, ct);
+        feed.EndStream(gen1);                                   // page closes the old connection first…
+        ffmpeg.CanWrite.Should().BeTrue("not ended yet: a new recording may follow");
+        await feed.BeginStreamAsync("video/webm", ct);          // …and opens the new one
+        ffmpeg.CanWrite.Should().BeFalse("the new recording needs a fresh FFmpeg");
+        feed.ConsumeSwitch(ffmpeg).Should().BeTrue("planned switch: restart at once, no failure");
+        feed.ConsumeSwitch(ffmpeg).Should().BeFalse("reported once");
+    }
+
+    [Fact]
+    public async Task A_real_disconnect_ends_ffmpeg_input_after_the_grace_period_and_is_not_a_switch()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var feed = new PhoneFeed { SwitchGrace = TimeSpan.FromMilliseconds(200) };
+        var ffmpeg = new MemoryStream();
+        await feed.Attach(ffmpeg);
+        var gen = await feed.BeginStreamAsync("video/webm", ct);
+        await feed.WriteAsync(gen, Chunk0, ct);
+        feed.EndStream(gen);
+        for (var i = 0; i < 50 && ffmpeg.CanWrite; i++) await Task.Delay(20, ct);
+        ffmpeg.CanWrite.Should().BeFalse();
+        feed.ConsumeSwitch(ffmpeg).Should().BeFalse("a real disconnect is handled by self-healing (be right back)");
     }
 }

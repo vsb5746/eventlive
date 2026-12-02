@@ -53,6 +53,7 @@ public sealed class LiveSessionService
         _paths = paths;
         _logger = logger;
         _runner.Exited += OnExited;
+        _runner.InputSwitched += OnInputSwitched;
         _runner.Progress += OnProgress;
         _watchdog = new Timer(_ => _ = WatchdogTickAsync(), null, Timeout.Infinite, Timeout.Infinite);
     }
@@ -229,6 +230,14 @@ public sealed class LiveSessionService
             catch (OperationCanceledException) { return; }
             await RestartAsync(eventId, token);
         }, CancellationToken.None);
+    }
+
+    /// <summary>Phone switched recordings (Front/Back, quality, reconnect): restart at once; guests see a short pause.</summary>
+    private void OnInputSwitched()
+    {
+        if (LiveEventId is not { } eventId) return;
+        var token = _healCts.Token;
+        _ = Task.Run(() => RestartAsync(eventId, token), CancellationToken.None);
     }
 
     private async Task RestartAsync(Guid eventId, CancellationToken token)

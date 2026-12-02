@@ -44,7 +44,7 @@ public class PhonePipelineTests
         mp4Chunks.Count.Should().BeGreaterThan(6);
         webmChunks.Count.Should().BeGreaterThan(6);
 
-        var feed = new PhoneFeed();
+        var feed = new PhoneFeed { SwitchGrace = TimeSpan.Zero };
         await using var runner = new LivePipelineRunner(Locator, paths, NullLoggerFactory.Instance, feed);
         var exited = 0;
         runner.Exited += (_, _) => Interlocked.Increment(ref exited);
@@ -94,13 +94,59 @@ public class PhonePipelineTests
     }
 
     [Fact]
+    public async Task Phone_switching_recordings_restarts_at_once_without_a_failure()
+    {
+        Assert.SkipWhen(Locator.FindFfmpeg() is null, "FFmpeg not installed");
+        var ct = TestContext.Current.CancellationToken;
+        var work = Directory.CreateTempSubdirectory("es-switch").FullName;
+        var paths = new AppPaths(Path.Combine(work, "data"));
+        var sample = await File.ReadAllBytesAsync(Path.Combine(AppContext.BaseDirectory, "Assets", "phone-rotation.webm"), ct);
+        var store = new LiveSessionServiceTests.FakeStore();
+        var ev = store.Add(new EventStudio.Core.Events.LiveEvent { Title = "Switch", State = EventStudio.Core.Events.EventState.Scheduled });
+        var feed = new PhoneFeed { FreshStreamWait = TimeSpan.Zero };
+        await using var runner = new LivePipelineRunner(Locator, paths, NullLoggerFactory.Instance, feed);
+        var live = new LiveSessionService(store, runner, Locator, paths, NullLogger<LiveSessionService>.Instance);
+        var healing = 0;
+        live.Healing += (_, _, _, _) => Interlocked.Increment(ref healing);
+
+        var cmd = await live.GoLiveAsync(ev.Id, Profile, ct);
+        int Segments() => File.Exists(cmd.HlsPlaylistPath) ? File.ReadAllLines(cmd.HlsPlaylistPath!).Count(l => l.StartsWith("seg_")) : 0;
+        long lastGen = 0;
+        async Task SendRecordingAsync()
+        {
+            if (lastGen != 0) feed.EndStream(lastGen); // the page closes the old connection, then opens the new one
+            var gen = lastGen = await feed.BeginStreamAsync("video/webm;codecs=h264,opus", ct);
+            for (var i = 0; i < sample.Length; i += 32 * 1024)
+            {
+                await feed.WriteAsync(gen, sample.AsMemory(i, Math.Min(32 * 1024, sample.Length - i)), ct);
+                await Task.Delay(40, ct);
+            }
+        }
+        await SendRecordingAsync();
+        await WaitForAsync(() => Segments() >= 1, ct);
+        var before = Segments();
+
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var switching = SendRecordingAsync(); // Front/Back: a new phone recording
+        await WaitForAsync(() => runner.IsRunning && sw.Elapsed > TimeSpan.FromMilliseconds(200), ct);
+        await switching;
+        await WaitForAsync(() => Segments() > before, ct);
+        sw.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(10));
+
+        healing.Should().Be(0, "a planned switch is not a failure: no 'stream stopped' message");
+        store.Incidents.Should().BeEmpty("no crash recorded");
+        store.Events[ev.Id].State.Should().Be(EventStudio.Core.Events.EventState.Live);
+        await (await live.EndAsync(ct)).WaitAsync(TimeSpan.FromSeconds(60), ct);
+    }
+
+    [Fact]
     public async Task Rotated_phone_is_fitted_in_the_stream_and_kept_original_in_the_recording()
     {
         Assert.SkipWhen(Locator.FindFfmpeg() is null, "FFmpeg not installed");
         var ct = TestContext.Current.CancellationToken;
         var paths = new AppPaths(Directory.CreateTempSubdirectory("es-rotate").FullName);
         var sample = await File.ReadAllBytesAsync(Path.Combine(AppContext.BaseDirectory, "Assets", "phone-rotation.webm"), ct);
-        var feed = new PhoneFeed();
+        var feed = new PhoneFeed { SwitchGrace = TimeSpan.Zero };
         await using var runner = new LivePipelineRunner(Locator, paths, NullLoggerFactory.Instance, feed);
         var exited = false;
         runner.Exited += (_, _) => exited = true;

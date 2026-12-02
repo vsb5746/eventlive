@@ -38,6 +38,7 @@ public sealed class PhoneFeed(ILogger<PhoneFeed>? logger = null) : IPhoneVideoSi
     private DateTimeOffset? _lastDataAt;
     private long _bytes;
     private bool _connected;
+    private Stream? _switchedInput;
     private string? _recordingDir;     // set while the event is live with a master recording (FR-REC-01)
     private FileStream? _recording;     // the phone's own recording, saved as it arrives (no re-encode)
     private long _recordingGeneration = -1;
@@ -72,7 +73,11 @@ public sealed class PhoneFeed(ILogger<PhoneFeed>? logger = null) : IPhoneVideoSi
             Interlocked.Exchange(ref _bytes, 0);
             _recordingFreshRequested = false;
             CloseRecording();                                                // one file per phone recording
-            if (_stream is not null && _streamGeneration != -1) EndInput(); // FFmpeg holds the old container
+            if (_stream is not null && _streamGeneration != -1)
+            {
+                _switchedInput = _stream; // a planned switch, not a failure (smooth restart, D-048)
+                EndInput();               // FFmpeg holds the old container
+            }
         }
         finally
         {
@@ -112,7 +117,11 @@ public sealed class PhoneFeed(ILogger<PhoneFeed>? logger = null) : IPhoneVideoSi
         if (request) RaiseFreshStreamRequested();
     }
 
-    /// <summary>The phone disconnected or stopped recording. FFmpeg gets end-of-input so it flushes the last segment.</summary>
+    /// <summary>
+    /// The phone stopped this recording. If no new recording follows within <see cref="SwitchGrace"/> (the page opens
+    /// the next one when switching camera/quality or reconnecting), FFmpeg gets end-of-input so it flushes the last
+    /// segment; otherwise the new recording takes over as a planned switch (D-048).
+    /// </summary>
     public void EndStream(long generation)
     {
         _io.Wait();
@@ -123,12 +132,12 @@ public sealed class PhoneFeed(ILogger<PhoneFeed>? logger = null) : IPhoneVideoSi
             _pending.Clear();
             _freshRequestedAt = null;
             CloseRecording();
-            if (_stream is not null && _streamGeneration != -1) EndInput();
         }
         finally
         {
             _io.Release();
         }
+        _ = EndInputAfterGraceAsync(generation);
         _logger.LogInformation("Phone camera stream {Generation} ended", generation);
         StatusChanged?.Invoke();
     }
@@ -153,6 +162,44 @@ public sealed class PhoneFeed(ILogger<PhoneFeed>? logger = null) : IPhoneVideoSi
         }
         if (request) RaiseFreshStreamRequested();
         StatusChanged?.Invoke();
+    }
+
+    /// <summary>How long a stopped phone recording waits for the next one before FFmpeg's input is ended.</summary>
+    public TimeSpan SwitchGrace { get; set; } = TimeSpan.FromSeconds(2);
+
+    private async Task EndInputAfterGraceAsync(long generation)
+    {
+        if (SwitchGrace > TimeSpan.Zero) await Task.Delay(SwitchGrace).ConfigureAwait(false);
+        await _io.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            // A new recording started meanwhile: BeginStreamAsync has handled the switch.
+            if (generation == _generation && !_connected && _stream is not null && _streamGeneration != -1) EndInput();
+        }
+        finally
+        {
+            _io.Release();
+        }
+        StatusChanged?.Invoke();
+    }
+
+    /// <summary>
+    /// True (once) if <paramref name="input"/> was ended because the phone started a new recording (Front/Back, quality,
+    /// reconnect): the pipeline should restart at once, without back-off or a failure report (D-048).
+    /// </summary>
+    public bool ConsumeSwitch(Stream input)
+    {
+        _io.Wait();
+        try
+        {
+            if (!ReferenceEquals(_switchedInput, input)) return false;
+            _switchedInput = null;
+            return true;
+        }
+        finally
+        {
+            _io.Release();
+        }
     }
 
     /// <summary>Called when that FFmpeg has exited.</summary>
