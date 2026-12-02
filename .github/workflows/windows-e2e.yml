@@ -69,14 +69,6 @@ jobs:
       - name: Publish app
         run: dotnet publish src/EventStudio.App -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -o publish
 
-      - name: Upload portable app (download this to test on a Windows PC/VM)
-        if: github.ref == 'refs/heads/main'
-        uses: actions/upload-artifact@v7
-        with:
-          name: EventStudio-portable-win-x64
-          path: publish
-          retention-days: 7
-
       - name: Install Playwright (uses installed Edge)
         working-directory: tests/E2E
         run: npm install --no-audit --no-fund
@@ -105,10 +97,20 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         if: always()
+        continue-on-error: true
         with:
           name: windows-e2e-evidence
           path: e2e-out
           retention-days: 5
+
+      # Uploaded only after the tests passed (D-052); a full artifact store never hides test results.
+      - name: Upload portable app (download this to test on a Windows PC/VM)
+        if: github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v7
+        with:
+          name: EventStudio-portable-win-x64
+          path: publish
+          retention-days: 7
 
       # The installer itself is tested in installer.yml (its own runner).
 
