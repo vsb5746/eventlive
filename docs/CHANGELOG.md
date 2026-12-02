@@ -10,6 +10,8 @@
 - Guest page on a phone held sideways: the video now fills the screen like a video app (before, the title pushed it
   down and its bottom was cut off unless the guest chose full screen). Reactions and chat follow below; upright phones
   and computers are unchanged.
+- Guests' video catches up by itself after a pause or a slow moment (it plays slightly faster for a few seconds), so
+  the delay no longer creeps up during a long event.
 
 ## 0.8.0 — 2026-12-02 — Phone camera over WebRTC (the standard way)
 
