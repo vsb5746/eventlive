@@ -138,6 +138,14 @@ public sealed class CameraTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Phone_page_problems_can_be_reported_to_the_pc_log()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var r = await NewPhone().Client.PostAsync("/camera/api/log", new StringContent("error: x is not defined\nsecond line" + new string('a', 2000)), ct);
+        r.StatusCode.Should().Be(HttpStatusCode.NoContent, "accepted, size-limited, one line");
+    }
+
+    [Fact]
     public async Task Page_scripts_are_revalidated_so_an_upgrade_takes_effect_at_once()
     {
         var ct = TestContext.Current.CancellationToken;
