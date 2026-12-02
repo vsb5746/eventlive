@@ -47,7 +47,7 @@ public sealed class CameraHub(
         var pinned = await chat.PinnedAsync(t.EventId, Context.ConnectionAborted);
         return new CameraSnapshot(t.Event.Title, t.Event.State.ToString().ToLowerInvariant(), viewers.Count(t.EventId),
             [.. recent.Select(ChatDto.From)], pinned is null ? null : ChatDto.From(pinned),
-            services.GetService<IPhoneVideoSink>()?.Status, options.BusinessName);
+            services.GetService<IPhoneRelay>()?.Status, options.BusinessName);
     }
 
     public async Task<string?> GoLive() => await controller.GoLiveAsync((await RequireAsync()).EventId, Context.ConnectionAborted);
@@ -92,7 +92,13 @@ public sealed class CameraNotifier
         chat.MessageDeleted += (e, id) => _ = G(e, "ChatDeleted", id);
         chat.PinnedChanged += (e, m) => _ = G(e, "Pinned", m is null ? null : ChatDto.From(m));
         viewers.CountChanged += (e, n) => _ = G(e, "Viewers", n);
-        cameras.Disconnected += e => _ = G(e, "Unpaired", null);
+        var relay = services.GetService<IPhoneRelay>();
+        var publisher = services.GetService<PhonePublisher>();
+        cameras.Disconnected += e =>
+        {
+            _ = G(e, "Unpaired", null);
+            if (relay is not null && publisher?.IsFor(e) == true) _ = relay.DisconnectAsync(); // FR-PHONE-06: video stops at once
+        };
         events.EventChanged += e => _ = Task.Run(async () =>
         {
             try
@@ -105,10 +111,6 @@ public sealed class CameraNotifier
                 // The web server is shutting down; nothing to tell.
             }
         });
-        if (services.GetService<IPhoneVideoSink>() is { } sink)
-        {
-            sink.StatusChanged += () => _ = hub.Clients.All.SendAsync("Feed", sink.Status);
-            sink.FreshStreamRequested += () => _ = hub.Clients.All.SendAsync("NewRecording");
-        }
+        if (relay is not null) relay.StatusChanged += () => _ = hub.Clients.All.SendAsync("Feed", relay.Status);
     }
 }

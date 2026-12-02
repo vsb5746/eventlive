@@ -1,0 +1,355 @@
+using System.Diagnostics;
+using SysProcess = System.Diagnostics.Process;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using EventStudio.Core;
+using EventStudio.Core.Phone;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace EventStudio.Media.Phone;
+
+/// <summary>
+/// Runs the bundled MediaMTX for the phone camera (FR-PHONE-03, D-050) and keeps it running: the phone publishes
+/// over WebRTC (WHIP, relayed by the web server after its pairing check), FFmpeg reads <see cref="ReadUrl"/>.
+/// Polls MediaMTX's local API once a second for <see cref="Status"/> (is a phone sending, is FFmpeg reading).
+/// </summary>
+public sealed class PhoneRelay : IPhoneRelay, IAsyncDisposable
+{
+    private static readonly TimeSpan[] Backoff = [TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(10)];
+
+    private readonly MediaMtxLocator _locator;
+    private readonly AppPaths _paths;
+    private readonly ILogger _logger;
+    private readonly MediaMtxOptions _options;
+    private readonly HttpClient _http;
+    private readonly string _password = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
+    private readonly Lock _lock = new();
+    private CancellationTokenSource? _cts;
+    private Task _supervisor = Task.CompletedTask;
+    private Task _poller = Task.CompletedTask;
+    private SysProcess? _process;
+    private TaskCompletionSource _restart = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private IReadOnlyList<string> _publicHosts = [];
+    private PhoneFeedStatus _status = new(false, null, null, null, 0, false);
+    private string? _unavailable = "The phone camera relay has not started yet.";
+
+    public PhoneRelay(MediaMtxLocator locator, AppPaths paths, ILogger<PhoneRelay>? logger = null, MediaMtxOptions? options = null,
+        HttpClient? http = null)
+    {
+        _locator = locator;
+        _paths = paths;
+        _logger = (ILogger?)logger ?? NullLogger.Instance;
+        _options = options ?? new MediaMtxOptions();
+        _http = http ?? new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+    }
+
+    public event Action? StatusChanged;
+    public PhoneFeedStatus Status { get { lock (_lock) return _status; } }
+    public string? UnavailableReason { get { lock (_lock) return _unavailable; } }
+    public MediaMtxOptions Options => _options;
+
+    /// <summary>Where FFmpeg reads the phone's video (local only).</summary>
+    public string ReadUrl => $"rtsp://127.0.0.1:{_options.RtspPort}/{MediaMtxConfig.PathName}";
+
+    /// <summary>Local publish address with the relay's credentials — for tests and diagnostics, never shown to phones.</summary>
+    public string LocalPublishUrl => $"rtsp://{MediaMtxConfig.PublishUser}:{_password}@127.0.0.1:{_options.RtspPort}/{MediaMtxConfig.PathName}";
+
+    private Uri Api(string path) => new($"http://127.0.0.1:{_options.ApiPort}/v3/{path}");
+    private Uri Whip(string? session = null) =>
+        new($"http://127.0.0.1:{_options.WebRtcHttpPort}/{MediaMtxConfig.PathName}/whip{(session is null ? "" : "/" + session)}");
+
+    /// <param name="publicHosts">Domain and/or public IP for phones on mobile data (see <see cref="MediaMtxConfig.Build"/>).</param>
+    public void Start(IEnumerable<string>? publicHosts = null)
+    {
+        if (_cts is not null) return;
+        _publicHosts = publicHosts?.ToList() ?? [];
+        _cts = new CancellationTokenSource();
+        _supervisor = Task.Run(() => SuperviseAsync(_cts.Token));
+        _poller = Task.Run(() => PollAsync(_cts.Token));
+    }
+
+    /// <summary>New domain / public IP (Settings): MediaMTX restarts with them unless a phone is sending right now.</summary>
+    public void SetPublicHosts(IEnumerable<string> hosts)
+    {
+        var list = hosts.ToList();
+        if (list.SequenceEqual(_publicHosts)) return;
+        _publicHosts = list;
+        if (Status.Connected) { _logger.LogInformation("Phone relay: new public address takes effect when the phone reconnects"); return; }
+        _restart.TrySetResult();
+    }
+
+    private async Task SuperviseAsync(CancellationToken ct)
+    {
+        var failures = 0;
+        while (!ct.IsCancellationRequested)
+        {
+            var exe = _locator.Find();
+            if (exe is null)
+            {
+                SetUnavailable("The phone camera relay (MediaMTX) is missing. Reinstall EventStudio.");
+                _logger.LogWarning("MediaMTX not found: the phone camera is unavailable");
+                return;
+            }
+            var started = DateTime.UtcNow;
+            try
+            {
+                KillOrphans(exe);
+                var dir = Path.Combine(_paths.DataRoot, "mediamtx");
+                Directory.CreateDirectory(dir);
+                var config = Path.Combine(dir, "mediamtx.yml");
+                await File.WriteAllTextAsync(config, MediaMtxConfig.Build(_options, _password, _publicHosts), ct).ConfigureAwait(false);
+                var psi = new ProcessStartInfo(exe)
+                {
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    WorkingDirectory = dir,
+                };
+                psi.ArgumentList.Add(config);
+                var p = SysProcess.Start(psi) ?? throw new InvalidOperationException("MediaMTX did not start.");
+                _process = p;
+                _restart = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                _ = PumpAsync(p.StandardOutput);
+                _ = PumpAsync(p.StandardError);
+                _logger.LogInformation("Phone relay started (MediaMTX, media port {Port} UDP/TCP, public hosts: {Hosts})",
+                    _options.MediaPort, _publicHosts.Count == 0 ? "none (same Wi-Fi only)" : string.Join(", ", _publicHosts));
+                SetUnavailable(null);
+
+                var exited = p.WaitForExitAsync(ct);
+                var which = await Task.WhenAny(exited, _restart.Task).ConfigureAwait(false);
+                if (which == _restart.Task && !p.HasExited)
+                {
+                    _logger.LogInformation("Phone relay: restarting with new settings");
+                    Kill(p);
+                    failures = 0;
+                    continue;
+                }
+                await exited.ConfigureAwait(false);
+                _logger.LogWarning("Phone relay (MediaMTX) exited (code {Code})", p.ExitCode);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception or UnauthorizedAccessException)
+            {
+                _logger.LogWarning(ex, "Phone relay (MediaMTX) failed to start");
+            }
+            SetUnavailable("The phone camera relay stopped — restarting. If this repeats, another program may be using port " +
+                           $"{_options.MediaPort}, {_options.RtspPort}, {_options.WebRtcHttpPort} or {_options.ApiPort}.");
+            failures = DateTime.UtcNow - started > TimeSpan.FromMinutes(1) ? 1 : failures + 1;
+            try { await Task.Delay(Backoff[Math.Min(failures - 1, Backoff.Length - 1)], ct).ConfigureAwait(false); }
+            catch (OperationCanceledException) { break; }
+        }
+    }
+
+    private async Task PumpAsync(StreamReader reader)
+    {
+        try
+        {
+            while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line)
+            {
+                if (line.Contains(" ERR ", StringComparison.Ordinal) || line.Contains(" WAR ", StringComparison.Ordinal))
+                    _logger.LogWarning("[mediamtx] {Line}", line);
+                else
+                    _logger.LogInformation("[mediamtx] {Line}", line);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException) { /* process ended */ }
+    }
+
+    /// <summary>A MediaMTX left behind by a crash of the app would hold the ports: stop ours (same file) first.</summary>
+    private void KillOrphans(string exe)
+    {
+        foreach (var p in SysProcess.GetProcessesByName(Path.GetFileNameWithoutExtension(exe)))
+        {
+            try
+            {
+                if (string.Equals(p.MainModule?.FileName, exe, StringComparison.OrdinalIgnoreCase))
+                {
+                    _logger.LogInformation("Stopping a phone relay left over from an earlier run (pid {Pid})", p.Id);
+                    Kill(p);
+                }
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { }
+            finally { p.Dispose(); }
+        }
+    }
+
+    private static void Kill(SysProcess p)
+    {
+        try { p.Kill(entireProcessTree: true); p.WaitForExit(5000); }
+        catch (InvalidOperationException) { }
+    }
+
+    private void SetUnavailable(string? reason)
+    {
+        bool changed;
+        lock (_lock)
+        {
+            changed = _unavailable != reason;
+            _unavailable = reason;
+        }
+        if (changed) StatusChanged?.Invoke();
+    }
+
+    // ------------------------------------------------------------------ status
+    private async Task PollAsync(CancellationToken ct)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
+            {
+                if (_process is null || _process.HasExited) { Update(null); continue; }
+                try
+                {
+                    using var doc = JsonDocument.Parse(await _http.GetStringAsync(Api($"paths/get/{MediaMtxConfig.PathName}"), ct).ConfigureAwait(false));
+                    Update(doc.RootElement);
+                }
+                catch (Exception ex) when (ex is HttpRequestException or JsonException or TaskCanceledException && !ct.IsCancellationRequested)
+                {
+                    Update(null); // starting up, or restarting
+                }
+            }
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    private void Update(JsonElement? path)
+    {
+        PhoneFeedStatus before, after;
+        lock (_lock)
+        {
+            before = _status;
+            if (path is not { } p || !p.TryGetProperty("online", out var online) || !online.GetBoolean())
+            {
+                after = before.Connected || before.FeedingPipeline ? new PhoneFeedStatus(false, null, null, null, 0, false) : before;
+            }
+            else
+            {
+                var tracks = p.TryGetProperty("tracks", out var t) && t.ValueKind == JsonValueKind.Array
+                    ? string.Join(" + ", t.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()).Order())
+                    : null;
+                var bytes = p.TryGetProperty("inboundBytes", out var b) || p.TryGetProperty("bytesReceived", out b) ? (long)b.GetUInt64() : 0;
+                // readerCount from MediaMTX 1.22; the "readers" list in earlier versions.
+                var readers = p.TryGetProperty("readerCount", out var r) ? r.GetUInt64()
+                    : p.TryGetProperty("readers", out var rl) && rl.ValueKind == JsonValueKind.Array ? (ulong)rl.GetArrayLength() : 0;
+                var since = p.TryGetProperty("onlineTime", out var ot) && ot.ValueKind == JsonValueKind.String ? ot.GetDateTimeOffset() : before.ConnectedAt;
+                var now = DateTimeOffset.UtcNow;
+                after = new PhoneFeedStatus(true, string.IsNullOrEmpty(tracks) ? null : tracks, since,
+                    bytes > before.BytesReceived ? now : before.LastDataAt, bytes, readers > 0);
+            }
+            _status = after;
+        }
+        if (after == before) return;
+        if (after.Connected != before.Connected)
+        {
+            if (after.Connected) _ = LogSessionAsync();
+            else _logger.LogInformation("Phone camera stopped sending ({Bytes:0.0} MB received)", before.BytesReceived / 1_000_000.0);
+        }
+        if (after.FeedingPipeline != before.FeedingPipeline)
+            _logger.LogInformation(after.FeedingPipeline ? "FFmpeg is reading the phone camera" : "FFmpeg stopped reading the phone camera");
+        StatusChanged?.Invoke();
+    }
+
+    /// <summary>Diagnosis: how the phone is connected (Wi-Fi or internet address, UDP or TCP) and its stream.</summary>
+    private async Task LogSessionAsync()
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(await _http.GetStringAsync(Api("webrtcsessions/list")).ConfigureAwait(false));
+            foreach (var s in doc.RootElement.GetProperty("items").EnumerateArray())
+            {
+                if (s.GetProperty("state").GetString() != "publish") continue;
+                _logger.LogInformation("Phone camera connected over WebRTC: {Tracks}; phone {Remote} -> PC {Local}",
+                    Status.MimeType, s.GetProperty("remoteCandidate").GetString(), s.GetProperty("localCandidate").GetString());
+            }
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or KeyNotFoundException or TaskCanceledException or InvalidOperationException)
+        {
+            _logger.LogInformation("Phone camera connected over WebRTC: {Tracks}", Status.MimeType);
+        }
+    }
+
+    // ------------------------------------------------------------------ WHIP relay
+    public async Task<WhipResult> PublishAsync(string offerSdp, string? userAgent, CancellationToken ct = default)
+    {
+        if (UnavailableReason is { } why) return new WhipResult(503, null, null, why);
+        using var req = new HttpRequestMessage(HttpMethod.Post, Whip()) { Content = new StringContent(offerSdp, Encoding.UTF8) };
+        req.Content.Headers.ContentType = new MediaTypeHeaderValue("application/sdp");
+        Authorize(req);
+        if (!string.IsNullOrWhiteSpace(userAgent)) req.Headers.TryAddWithoutValidation("User-Agent", userAgent);
+        try
+        {
+            using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
+            var body = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            if (resp.StatusCode != HttpStatusCode.Created)
+            {
+                _logger.LogWarning("Phone camera WebRTC offer refused by the relay: {Status} {Body}", (int)resp.StatusCode, Trim(body));
+                return new WhipResult(resp.StatusCode == HttpStatusCode.BadRequest ? 400 : 502, null, null,
+                    "The PC could not accept this phone's video format.");
+            }
+            var location = resp.Headers.Location?.OriginalString ?? "";
+            var session = location[(location.LastIndexOf('/') + 1)..];
+            _logger.LogInformation("Phone camera WebRTC session {Session} accepted", session);
+            return new WhipResult(201, body, session, null);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "Phone relay did not answer the WebRTC offer");
+            return new WhipResult(503, null, null, "The phone camera relay on the PC is not answering. Try again in a moment.");
+        }
+    }
+
+    public async Task EndPublishAsync(string sessionId, CancellationToken ct = default)
+    {
+        if (!Guid.TryParse(sessionId, out var id)) return;
+        using var req = new HttpRequestMessage(HttpMethod.Delete, Whip(id.ToString()));
+        Authorize(req);
+        try { using var _ = await _http.SendAsync(req, ct).ConfigureAwait(false); }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { /* already gone */ }
+    }
+
+    public async Task DisconnectAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(await _http.GetStringAsync(Api("webrtcsessions/list"), ct).ConfigureAwait(false));
+            foreach (var s in doc.RootElement.GetProperty("items").EnumerateArray())
+            {
+                if (s.GetProperty("path").GetString() != MediaMtxConfig.PathName) continue;
+                using var _ = await _http.PostAsync(Api($"webrtcsessions/kick/{s.GetProperty("id").GetString()}"), null, ct).ConfigureAwait(false);
+                _logger.LogInformation("Phone camera disconnected by the PC");
+            }
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or KeyNotFoundException or TaskCanceledException or InvalidOperationException)
+        {
+            _logger.LogInformation("Phone relay: nothing to disconnect ({Reason})", ex.Message);
+        }
+    }
+
+    private void Authorize(HttpRequestMessage req) =>
+        req.Headers.Authorization = new AuthenticationHeaderValue("Basic",
+            Convert.ToBase64String(Encoding.ASCII.GetBytes($"{MediaMtxConfig.PublishUser}:{_password}")));
+
+    private static string Trim(string s) => s.Length > 200 ? s[..200] : s;
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_cts is { } cts)
+        {
+            cts.Cancel();
+            try { await Task.WhenAll(_supervisor, _poller).WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false); }
+            catch (Exception ex) when (ex is TimeoutException or OperationCanceledException) { }
+            cts.Dispose();
+            _cts = null;
+        }
+        if (_process is { } p) { Kill(p); p.Dispose(); _process = null; }
+    }
+}

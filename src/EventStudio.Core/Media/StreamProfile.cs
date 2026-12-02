@@ -9,8 +9,8 @@ public enum SourceKind
     /// <summary>Built-in colour bars + tone. Used for self-tests and CI.</summary>
     TestPattern,
     /// <summary>
-    /// Phone camera page: the phone's browser streams MediaRecorder chunks (fragmented MP4 or WebM) to the PC,
-    /// which writes them to FFmpeg's stdin (docs/proposals/phone-camera.md, FR-PHONE-03).
+    /// Phone camera page: the phone's browser sends H.264 + Opus over WebRTC to the bundled MediaMTX relay, and FFmpeg
+    /// reads it locally over RTSP (<see cref="SourceSpec.Url"/>; FR-PHONE-03, D-050).
     /// </summary>
     Phone,
 }

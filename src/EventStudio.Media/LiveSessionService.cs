@@ -53,7 +53,6 @@ public sealed class LiveSessionService
         _paths = paths;
         _logger = logger;
         _runner.Exited += OnExited;
-        _runner.SwitchHandler = OnInputSwitched;
         _runner.Progress += OnProgress;
         _watchdog = new Timer(_ => _ = WatchdogTickAsync(), null, Timeout.Infinite, Timeout.Infinite);
     }
@@ -232,15 +231,6 @@ public sealed class LiveSessionService
         }, CancellationToken.None);
     }
 
-    /// <summary>Phone switched recordings (Front/Back, quality, reconnect): restart at once; guests see a short pause.</summary>
-    private bool OnInputSwitched()
-    {
-        if (LiveEventId is not { } eventId) return false; // not live (e.g. test recording): the runner restarts itself
-        var token = _healCts.Token;
-        _ = Task.Run(() => RestartAsync(eventId, token), CancellationToken.None);
-        return true;
-    }
-
     private async Task RestartAsync(Guid eventId, CancellationToken token)
     {
         await _gate.WaitAsync(CancellationToken.None);
@@ -346,7 +336,7 @@ public sealed class LiveSessionService
 
     /// <summary>FR-REC-02: remux each fragmented master into a normal MP4 with <c>+faststart</c>.</summary>
     /// <summary>
-    /// A phone's own recording (WebM): lossless repackaging to MP4 when the codecs allow it (H.264 phones), otherwise
+    /// A phone recording saved by 0.7.x (WebM): lossless repackaging to MP4 when the codecs allow it (H.264 phones), otherwise
     /// kept as WebM with a seekable index (VP8 phones). Never re-encoded (D-047).
     /// </summary>
     private async Task<bool> FinalisePhoneWebmAsync(Guid eventId, string file, string exe, CancellationToken ct)

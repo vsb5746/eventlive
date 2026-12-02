@@ -167,32 +167,42 @@ public class PipelineBuilderTests
         PipelineBuilder.BuildLive(Dshow(), Out).Arguments.Should().NotContain(a => a.StartsWith('"'));
     }
 
+    private const string PhoneUrl = "rtsp://127.0.0.1:18554/phone";
+
     [Theory]
     [InlineData(true, "[0:a]")]
     [InlineData(false, "[1:a]")]
-    public void Phone_source_reads_stdin_and_adds_silence_only_without_a_microphone(bool hasAudio, string audioLabel)
+    public void Phone_source_reads_the_local_webrtc_relay_and_adds_silence_only_without_a_microphone(bool hasAudio, string audioLabel)
     {
-        var p = Dshow() with { Source = new SourceSpec { Kind = SourceKind.Phone, NetworkHasAudio = hasAudio } };
+        var p = Dshow() with { Source = new SourceSpec { Kind = SourceKind.Phone, Url = PhoneUrl, NetworkHasAudio = hasAudio } };
         var c = PipelineBuilder.BuildLive(p, Out);
-        c.InputFromStdin.Should().BeTrue("FR-PHONE-03: MediaRecorder chunks arrive on stdin");
-        c.Arguments.Should().ContainInOrder("-fflags", "+genpts+discardcorrupt", "-i", "pipe:0");
-        c.Arguments.Should().NotContain("-re");
+        c.Arguments.Should().ContainInOrder("-rtsp_transport", "tcp", "-i", PhoneUrl); // D-050
+        c.Arguments.Should().NotContain("-re").And.NotContain("pipe:0");
         c.Arguments.Count(a => a == "anullsrc=channel_layout=stereo:sample_rate=48000").Should().Be(hasAudio ? 0 : 1);
         Graph(c).Should().Contain(audioLabel);
     }
 
-    [Fact]
-    public void Other_sources_keep_stdin_for_the_graceful_quit_key() =>
-        PipelineBuilder.BuildLive(Dshow(), Out).InputFromStdin.Should().BeFalse();
+    [Theory]
+    [InlineData(null)]
+    [InlineData("rtsp://192.168.1.5:8554/phone")]
+    public void Phone_source_only_reads_the_relay_on_this_pc(string? url) =>
+        FluentActions.Invoking(() => PipelineBuilder.BuildLive(Dshow() with { Source = new SourceSpec { Kind = SourceKind.Phone, Url = url } }, Out))
+            .Should().Throw<ArgumentException>();
 
     [Fact]
-    public void Phone_has_no_second_encode_its_original_video_is_the_master()
+    public void Phone_master_is_a_copy_of_the_phones_video_not_a_second_encode()
     {
-        var c = PipelineBuilder.BuildLive(Dshow() with { Source = new SourceSpec { Kind = SourceKind.Phone } }, Out);
-        c.MasterPath.Should().BeNull("D-047: PhoneFeed saves the phone's own recording");
-        c.Arguments.Count(a => a == "-c:v").Should().Be(2, "live H.264 + preview MJPEG only");
+        var c = PipelineBuilder.BuildLive(Dshow() with { Source = new SourceSpec { Kind = SourceKind.Phone, Url = PhoneUrl, NetworkHasAudio = true } }, Out);
+        c.MasterPath.Should().NotBeNull();
+        c.Arguments.Should().ContainInOrder("-map", "0:v", "-map", "0:a", "-c", "copy", "-f", "mp4");
+        c.Arguments.Count(a => a == "-c:v").Should().Be(2, "live H.264 + preview MJPEG only (D-047/D-050)");
         Graph(c).Should().NotContain("vmaster").And.Contain("asplit=2[alive][ameter]");
     }
+
+    [Fact]
+    public void Phone_without_microphone_records_video_only() =>
+        PipelineBuilder.BuildLive(Dshow() with { Source = new SourceSpec { Kind = SourceKind.Phone, Url = PhoneUrl } }, Out)
+            .Arguments.Should().ContainInOrder("-map", "0:v", "-c", "copy").And.NotContain("1:a");
 
     [Fact]
     public void Phone_recordings_are_repackaged_without_re_encoding()

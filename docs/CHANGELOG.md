@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.8.0 — 2026-12-02 — Phone camera over WebRTC (the standard way)
+
+- **The phone camera now uses WebRTC**, the technology behind video calls, instead of sending recorded pieces of video.
+  It works the same on iPhone and Android, adjusts quality to the connection by itself, and has less delay (D-050).
+- EventStudio now includes **MediaMTX**, a free, open-source media server, which receives the phone's video on the PC.
+  It starts and restarts by itself; nothing to set up. The web server still checks the phone is paired.
+- **Front/Back and 720p/1080p switch instantly** without interrupting the stream (no restart on the PC).
+- The PC can start or restart its encoder at any moment; the phone no longer has to start a new recording.
+- The recording is still the phone's own video, copied without re-encoding (best quality, low CPU).
+- **One more port for phones on mobile data:** forward **UDP and TCP 8189** to the PC (EventStudio tries this
+  automatically; see the setup guide). On the same Wi-Fi as the PC nothing extra is needed. The installer and
+  **Settings → Allow through firewall** add the Windows Firewall rule.
+- The log shows how the phone connected (Wi-Fi or internet address, UDP or TCP) and the phone's video format.
+
 ## 0.7.2 — 2026-12-02 — Fix: iPhone camera video not reaching the Studio
 
 - Fix: with an iPhone as the camera, the phone page looked fine but the Studio and guests stayed blank. At Go Live

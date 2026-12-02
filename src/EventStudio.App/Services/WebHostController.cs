@@ -29,7 +29,7 @@ public sealed class WebHostController(
     EngagementStore engagement,
     EventStudio.Web.Engagement.ChatService chat,
     EventStudio.Web.Engagement.ViewerTracker viewers,
-    EventStudio.Core.Phone.IPhoneVideoSink phoneVideo,
+    EventStudio.Media.Phone.PhoneRelay phoneRelay,
     EventStudio.Core.Phone.IPhoneCameraController phoneControls,
     ILogger<WebHostController> logger) : IAsyncDisposable
 {
@@ -46,6 +46,10 @@ public sealed class WebHostController(
     public async Task StartAsync()
     {
         LastError = null;
+        // Phones on mobile data reach the WebRTC media port at the domain's address (D-050); on Wi-Fi the PC's own addresses work.
+        string[] publicHosts = InternetMode ? [settings.Domain!.Trim().ToLowerInvariant()] : [];
+        phoneRelay.Start(publicHosts);
+        phoneRelay.SetPublicHosts(publicHosts);
         certificates.Settings = new CertificateSettings(settings.Domain?.Trim().ToLowerInvariant(), settings.AcmeEmail, settings.AcmeStaging);
         certificates.LoadExisting();
 
@@ -71,7 +75,7 @@ public sealed class WebHostController(
                 b.Services.AddSingleton(engagement);
                 b.Services.AddSingleton(chat);     // shared with the desktop moderation panel
                 b.Services.AddSingleton(viewers);
-                b.Services.AddSingleton(phoneVideo);    // FR-PHONE-03
+                b.Services.AddSingleton<EventStudio.Core.Phone.IPhoneRelay>(phoneRelay); // FR-PHONE-03
                 b.Services.AddSingleton(phoneControls); // FR-PHONE-04
             });
             await web.StartAsync();

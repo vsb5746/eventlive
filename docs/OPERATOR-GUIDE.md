@@ -50,6 +50,10 @@ when the page is open again. **Disconnect phone** on the PC stops the phone at o
 
 **Phones need a secure address.** Phones only allow the camera on `https://` pages, so set up your domain first
 (**Settings → Internet access**). Until then the phone page explains this instead of opening the camera.
+
+**Phone on mobile data?** The phone's video travels over WebRTC to port **8189** (UDP and TCP) on the PC. On the same
+Wi-Fi as the PC nothing more is needed; over mobile data the router must forward 8189 to the PC (see the setup guide,
+step 5). Front/Back and 720p/1080p switch instantly while live.
 Optional: on the phone, "Add to Home Screen" gives the camera page an app icon.
 
 ## Let guests watch from anywhere (one-time setup)

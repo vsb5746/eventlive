@@ -11,3 +11,8 @@ publish/
 tools/ffmpeg/*.exe
 tools/ffmpeg/*.dll
 tools/ffmpeg/download/
+# MediaMTX binaries are fetched by tools/mediamtx/get-mediamtx.*, never committed
+tools/mediamtx/mediamtx
+tools/mediamtx/mediamtx.exe
+tools/mediamtx/LICENSE.txt
+tools/mediamtx/download/

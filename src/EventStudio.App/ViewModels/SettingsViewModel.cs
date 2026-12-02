@@ -79,8 +79,10 @@ public sealed partial class SettingsViewModel : ObservableObject
         UpdateCertificateText();
         UpdateCapacity();
         UpdateStorage();
-        FirewallText = FirewallHelper.RuleExists() ? "✅ EventStudio is allowed through Windows Firewall." : "⚠️ Not yet allowed through Windows Firewall.";
+        FirewallText = FirewallHelper.RuleExists(RelayExe is not null) ? "✅ EventStudio is allowed through Windows Firewall." : "⚠️ Not yet allowed through Windows Firewall.";
     }
+
+    private static string? RelayExe => new EventStudio.Media.Phone.MediaMtxLocator().Find();
 
     // ---- business & links ----
     [ObservableProperty] public partial string BusinessName { get; set; }
@@ -349,7 +351,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         try
         {
             var ports = new List<int> { _settings.PublicHttpPort, _settings.PublicHttpsPort };
-            var report = await _network.RunAsync(_settings.Domain, ports, mapPorts, CancellationToken.None);
+            var report = await _network.RunAsync(_settings.Domain, ports, mapPorts, CancellationToken.None,
+                phoneMediaPort: new EventStudio.Media.Phone.MediaMtxOptions().MediaPort); // phones on mobile data (D-050)
             foreach (var c in report.Checks) Checks.Add(c);
             ManualInstructions = report.UpnpAvailable && report.PortsMapped ? "" : report.ManualInstructions;
         }
@@ -368,8 +371,8 @@ public sealed partial class SettingsViewModel : ObservableObject
     private void AllowFirewall()
     {
         var exe = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "EventStudio.exe");
-        var ok = FirewallHelper.AddRule([_settings.HttpPort, _settings.PublicHttpPort, _settings.PublicHttpsPort], exe);
-        FirewallText = ok && FirewallHelper.RuleExists()
+        var ok = FirewallHelper.AddRule([_settings.HttpPort, _settings.PublicHttpPort, _settings.PublicHttpsPort], exe, RelayExe);
+        FirewallText = ok && FirewallHelper.RuleExists(RelayExe is not null)
             ? "✅ EventStudio is allowed through Windows Firewall."
             : "⚠️ Not allowed — Windows asked for permission and it was not given. Press the button again and choose Yes.";
     }

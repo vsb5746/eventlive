@@ -23,8 +23,10 @@ public static class PipelineBuilder
         if (outputs.HlsDir is null) throw new ArgumentException("HlsDir is required for a live pipeline.", nameof(outputs));
 
         var preset = QualityPresets.Get(profile.Preset);
-        // Phone: the master is the phone's own recording, saved by PhoneFeed — no second encode (D-047).
-        var recordMaster = profile.RecordMaster && outputs.MasterDir is not null && profile.Source.Kind != SourceKind.Phone;
+        var recordMaster = profile.RecordMaster && outputs.MasterDir is not null;
+        // Phone: the master is the phone's own video, copied without re-encoding — best quality, no second encode,
+        // keeps the phone's orientation changes (D-047, D-050).
+        var copyMaster = recordMaster && profile.Source.Kind == SourceKind.Phone;
         var args = new List<string>
         {
             "-hide_banner", "-loglevel", "warning",
@@ -38,7 +40,7 @@ public static class PipelineBuilder
         // Network cameras can change picture size mid-stream: the master then gets a fixed frame with the picture fitted
         // inside — FFmpeg would otherwise stretch new frames to the first size (D-045).
         var fitMaster = recordMaster && profile.Source.Kind == SourceKind.Network;
-        if (recordMaster) videoBranches.Add(fitMaster ? "vmaster0" : "vmaster");
+        if (recordMaster && !copyMaster) videoBranches.Add(fitMaster ? "vmaster0" : "vmaster");
         if (profile.EmitPreview) videoBranches.Add("vprev0");
 
         var vchain = new List<string>();
@@ -81,7 +83,7 @@ public static class PipelineBuilder
         }
 
         var audioBranches = new List<string> { "alive" };
-        if (recordMaster) audioBranches.Add("amaster");
+        if (recordMaster && !copyMaster) audioBranches.Add("amaster");
         audioBranches.Add("ameter");
         var achain = new List<string>
         {
@@ -107,7 +109,15 @@ public static class PipelineBuilder
 
         // ---- output 2: master MP4 (fragmented → survives crash/power loss) -------------
         string? masterPath = null;
-        if (recordMaster)
+        if (copyMaster)
+        {
+            masterPath = Path.Combine(outputs.MasterDir!, MasterFileName(outputs.StartedAt));
+            args.AddRange(["-map", videoIn]);
+            if (audioIn == "0:a") args.AddRange(["-map", audioIn]); // generated silence isn't copied into a recording
+            args.AddRange(["-c", "copy"]);
+            args.AddRange(["-f", "mp4", "-movflags", "+frag_keyframe+empty_moov+default_base_moof", masterPath]);
+        }
+        else if (recordMaster)
         {
             masterPath = Path.Combine(outputs.MasterDir!, MasterFileName(outputs.StartedAt));
             args.AddRange(["-map", "[vmaster]", "-map", "[amaster]"]);
@@ -122,13 +132,12 @@ public static class PipelineBuilder
             args.AddRange(["-map", "[vprev]", "-c:v", "mjpeg", "-q:v", "6", "-f", "mjpeg", "pipe:1"]);
         }
 
-        return new FfmpegCommand(args, Path.Combine(outputs.HlsDir, PlaylistName), masterPath, profile.EmitPreview,
-            InputFromStdin: profile.Source.Kind == SourceKind.Phone);
+        return new FfmpegCommand(args, Path.Combine(outputs.HlsDir, PlaylistName), masterPath, profile.EmitPreview);
     }
 
     /// <summary>
-    /// Repackages a phone recording without re-encoding (D-047). To MP4 (+faststart) when the codecs allow it
-    /// (H.264 + Opus/AAC); a WebM target (VP8 phones) just gets a seekable index (cues + duration).
+    /// Repackages a phone recording saved by versions 0.7.x (D-047) without re-encoding: to MP4 (+faststart) when the
+    /// codecs allow it (H.264 + Opus/AAC); a WebM target (VP8 phones) just gets a seekable index (cues + duration).
     /// </summary>
     public static FfmpegCommand BuildRemuxPhoneMaster(string source, string target) => new(
         target.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase)
@@ -195,14 +204,17 @@ public static class PipelineBuilder
                 return ("0:v", "1:a");
             }
             case SourceKind.Phone:
-                // FR-PHONE-03: MediaRecorder chunks arrive on stdin (fragmented MP4 from Safari, WebM from Chrome); the
-                // container is probed. genpts/discardcorrupt: a resumed stream starts mid-way (header + later fragment).
-                // FFmpeg turns off its 'q'-to-quit keyboard handling by itself when an input is pipe:0.
-                // (No -thread_queue_size: FFmpeg 9 accepts it only on outputs — validated with the shipped 9.1 build.)
-                args.AddRange(["-fflags", "+genpts+discardcorrupt", "-i", "pipe:0"]);
+            {
+                // FR-PHONE-03 / D-050: the phone publishes over WebRTC to the bundled MediaMTX; FFmpeg reads it locally
+                // over RTSP/TCP (H.264 + Opus). MediaMTX asks the phone for a keyframe every 2 s, so FFmpeg can join
+                // at any time (measured: first HLS segment ~3 s after start, FFmpeg 9.1).
+                if (string.IsNullOrWhiteSpace(src.Url) || !src.Url.StartsWith("rtsp://127.0.0.1:", StringComparison.Ordinal))
+                    throw new ArgumentException("The phone camera relay address is missing.");
+                args.AddRange(["-rtsp_transport", "tcp", "-i", src.Url]);
                 if (src.NetworkHasAudio) return ("0:v", "0:a");
                 AddSilence(args);
                 return ("0:v", "1:a");
+            }
             case SourceKind.TestPattern:
                 args.AddRange(["-re", "-f", "lavfi", "-i", $"testsrc2=size={I(profile.CaptureWidth)}x{I(profile.CaptureHeight)}:rate={I(profile.Fps)}"]);
                 args.AddRange(["-re", "-f", "lavfi", "-i", "sine=frequency=1000:sample_rate=48000"]);
