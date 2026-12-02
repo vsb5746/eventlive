@@ -610,8 +610,12 @@ public sealed partial class StudioViewModel : ObservableObject
         RightDb = l.RightDb;
     });
 
+    private int _previewCounter;
+
     private void OnPreviewFrame(byte[] jpeg)
     {
+        if (!UiPerformance.WindowVisible) return; // minimized: nobody sees it
+        if (UiPerformance.LowPower && (Interlocked.Increment(ref _previewCounter) & 1) == 1) return; // 5 of 10 fps
         if (Interlocked.Exchange(ref _previewPending, 1) == 1) return; // drop frames if the UI is behind
         try
         {
@@ -701,7 +705,10 @@ public sealed partial class StudioViewModel : ObservableObject
             var cmd = _runner.Start("camera-test", profile, freshPlaylist: true);
             await Task.Delay(TimeSpan.FromSeconds(10));
             await _runner.StopAsync();
-            if (cmd.MasterPath is { } file && File.Exists(file) && new FileInfo(file).Length > 0)
+            // Phones: the recording is the phone's own video, saved next to it (D-047).
+            var file = cmd.MasterPath ?? new DirectoryInfo(_paths.EventMasterDir("camera-test"))
+                .EnumerateFiles("master_*.phone.*").OrderByDescending(f => f.LastWriteTimeUtc).FirstOrDefault()?.FullName;
+            if (file is not null && File.Exists(file) && new FileInfo(file).Length > 0)
             {
                 StatusMessage = "Test recording saved — it opens in your video player now. Check the picture and the sound.";
                 Process.Start(new ProcessStartInfo(file) { UseShellExecute = true });

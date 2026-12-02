@@ -335,6 +335,37 @@ public sealed class LiveSessionService
     }
 
     /// <summary>FR-REC-02: remux each fragmented master into a normal MP4 with <c>+faststart</c>.</summary>
+    /// <summary>
+    /// A phone's own recording (WebM): lossless repackaging to MP4 when the codecs allow it (H.264 phones), otherwise
+    /// kept as WebM with a seekable index (VP8 phones). Never re-encoded (D-047).
+    /// </summary>
+    private async Task<bool> FinalisePhoneWebmAsync(Guid eventId, string file, string exe, CancellationToken ct)
+    {
+        foreach (var target in new[] { Path.ChangeExtension(file, ".mp4"), Path.ChangeExtension(file, ".finalising.webm") })
+        {
+            var r = await FfmpegRunner.RunAsync(exe, PipelineBuilder.BuildRemuxPhoneMaster(file, target).Arguments, TimeSpan.FromHours(1), ct);
+            if (r.ExitCode == 0 && File.Exists(target) && new FileInfo(target).Length > 0)
+            {
+                string final;
+                if (target.EndsWith(".mp4", StringComparison.Ordinal)) { File.Delete(file); final = target; }
+                else { File.Move(target, file, overwrite: true); final = file; }
+                var duration = await ProbeDurationAsync(final, ct);
+                await _store.UpsertRecordingAsync(new Recording
+                {
+                    EventId = eventId, Path = final, SizeBytes = new FileInfo(final).Length, DurationSec = duration, Finalized = true,
+                }, ct);
+                _logger.LogInformation("Finalised phone recording {File} ({Duration:0.0}s)", final, duration);
+                return true;
+            }
+            if (File.Exists(target)) File.Delete(target);
+            _logger.LogInformation("Repackaging {File} as {Target} not possible: {Err}", file, Path.GetExtension(target), r.Stderr);
+        }
+        // Still playable as recorded; keep it.
+        await _store.UpsertRecordingAsync(new Recording { EventId = eventId, Path = file, SizeBytes = new FileInfo(file).Length }, ct);
+        _logger.LogError("Finalising phone recording {File} failed", file);
+        return false;
+    }
+
     /// <summary>Smaller than this, a fragmented master holds at most its header (no video).</summary>
     public const long EmptyMasterBytes = 4096;
 
@@ -346,9 +377,10 @@ public sealed class LiveSessionService
         var known = (await _store.GetRecordingsAsync(eventId, ct)).ToDictionary(r => r.Path, StringComparer.OrdinalIgnoreCase);
         var exe = _locator.RequireFfmpeg();
 
-        foreach (var file in Directory.EnumerateFiles(dir, "master_*.mp4").Order())
+        var files = Directory.EnumerateFiles(dir, "master_*.mp4").Concat(Directory.EnumerateFiles(dir, "master_*.phone.webm"));
+        foreach (var file in files.Order(StringComparer.Ordinal))
         {
-            if (file.EndsWith(".finalising.mp4", StringComparison.Ordinal)) continue;
+            if (file.Contains(".finalising.", StringComparison.Ordinal)) continue;
             if (known.TryGetValue(file, out var rec) && rec.Finalized) continue;
             if (!known.ContainsKey(file) && new FileInfo(file).Length < EmptyMasterBytes)
             {
@@ -359,6 +391,11 @@ public sealed class LiveSessionService
                 continue;
             }
 
+            if (file.EndsWith(".webm", StringComparison.Ordinal))
+            {
+                ok &= await FinalisePhoneWebmAsync(eventId, file, exe, ct);
+                continue;
+            }
             var tmp = Path.ChangeExtension(file, ".finalising.mp4");
             var cmd = PipelineBuilder.BuildFinaliseMaster(file, tmp);
             var r = await FfmpegRunner.RunAsync(exe, cmd.Arguments, TimeSpan.FromHours(1), ct);

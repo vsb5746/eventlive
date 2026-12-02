@@ -23,7 +23,8 @@ public static class PipelineBuilder
         if (outputs.HlsDir is null) throw new ArgumentException("HlsDir is required for a live pipeline.", nameof(outputs));
 
         var preset = QualityPresets.Get(profile.Preset);
-        var recordMaster = profile.RecordMaster && outputs.MasterDir is not null;
+        // Phone: the master is the phone's own recording, saved by PhoneFeed — no second encode (D-047).
+        var recordMaster = profile.RecordMaster && outputs.MasterDir is not null && profile.Source.Kind != SourceKind.Phone;
         var args = new List<string>
         {
             "-hide_banner", "-loglevel", "warning",
@@ -34,9 +35,9 @@ public static class PipelineBuilder
 
         // ---- filter graph -------------------------------------------------------------
         var videoBranches = new List<string> { "vlive0" };
-        // Phones and network cameras can change picture size mid-stream (phone rotated): the master then gets a fixed
-        // frame with the picture fitted inside — FFmpeg would otherwise stretch new frames to the first size.
-        var fitMaster = recordMaster && profile.Source.Kind is SourceKind.Phone or SourceKind.Network;
+        // Network cameras can change picture size mid-stream: the master then gets a fixed frame with the picture fitted
+        // inside — FFmpeg would otherwise stretch new frames to the first size (D-045).
+        var fitMaster = recordMaster && profile.Source.Kind == SourceKind.Network;
         if (recordMaster) videoBranches.Add(fitMaster ? "vmaster0" : "vmaster");
         if (profile.EmitPreview) videoBranches.Add("vprev0");
 
@@ -124,6 +125,16 @@ public static class PipelineBuilder
         return new FfmpegCommand(args, Path.Combine(outputs.HlsDir, PlaylistName), masterPath, profile.EmitPreview,
             InputFromStdin: profile.Source.Kind == SourceKind.Phone);
     }
+
+    /// <summary>
+    /// Repackages a phone recording without re-encoding (D-047). To MP4 (+faststart) when the codecs allow it
+    /// (H.264 + Opus/AAC); a WebM target (VP8 phones) just gets a seekable index (cues + duration).
+    /// </summary>
+    public static FfmpegCommand BuildRemuxPhoneMaster(string source, string target) => new(
+        target.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase)
+            ? ["-hide_banner", "-loglevel", "warning", "-y", "-i", source, "-map", "0", "-c", "copy", "-movflags", "+faststart", target]
+            : ["-hide_banner", "-loglevel", "warning", "-y", "-i", source, "-map", "0", "-c", "copy", target],
+        null, target, false);
 
     /// <summary>One master file per pipeline start; names sort in time order (finalising joins them in that order).</summary>
     public static string MasterFileName(DateTimeOffset startedAt) =>
@@ -224,7 +235,9 @@ public static class PipelineBuilder
                 args.AddRange(["-quality", live ? "balanced" : "quality", "-rc", live ? "cbr" : "vbr_peak"]);
                 break;
             case EncoderKind.X264:
-                args.AddRange(["-preset", live ? "veryfast" : "faster", "-sc_threshold", "0"]);
+                // Master too uses veryfast: measured -27% CPU vs "faster" at 8 Mbps with no visible difference
+                // (PSNR 48.6 vs 49.6 dB, both visually lossless) — the second encode was 60-70% of all CPU (D-047).
+                args.AddRange(["-preset", "veryfast", "-sc_threshold", "0"]);
                 break;
         }
         args.AddRange(["-profile:v", "high", "-pix_fmt", "yuv420p"]);

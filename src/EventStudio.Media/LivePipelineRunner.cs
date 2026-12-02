@@ -77,6 +77,9 @@ public sealed class LivePipelineRunner(FfmpegLocator locator, AppPaths paths, IL
         if (command.InputFromStdin)
         {
             var feed = phoneFeed ?? throw new InvalidOperationException("Phone camera is not available in this build.");
+            // FR-REC-01 for phones: save the phone's original video (no second encode, D-047).
+            if (profile.RecordMaster) feed.StartRecording(masterDir);
+            else feed.StopRecording();
             var input = p.InputStream!;
             p.Exited += (_, _) => feed.Detach(input);
             _ = feed.Attach(input);
@@ -89,6 +92,7 @@ public sealed class LivePipelineRunner(FfmpegLocator locator, AppPaths paths, IL
     {
         var p = _process;
         if (p is null) return;
+        if (p.Command.InputFromStdin) phoneFeed?.StopRecording(); // a restart (self-healing) starts it again
         await p.StopAsync().ConfigureAwait(false);
         if (endPlaylist && p.Command.HlsPlaylistPath is { } playlist)
         {

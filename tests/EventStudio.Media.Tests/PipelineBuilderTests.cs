@@ -185,8 +185,25 @@ public class PipelineBuilderTests
     public void Other_sources_keep_stdin_for_the_graceful_quit_key() =>
         PipelineBuilder.BuildLive(Dshow(), Out).InputFromStdin.Should().BeFalse();
 
+    [Fact]
+    public void Phone_has_no_second_encode_its_original_video_is_the_master()
+    {
+        var c = PipelineBuilder.BuildLive(Dshow() with { Source = new SourceSpec { Kind = SourceKind.Phone } }, Out);
+        c.MasterPath.Should().BeNull("D-047: PhoneFeed saves the phone's own recording");
+        c.Arguments.Count(a => a == "-c:v").Should().Be(2, "live H.264 + preview MJPEG only");
+        Graph(c).Should().NotContain("vmaster").And.Contain("asplit=2[alive][ameter]");
+    }
+
+    [Fact]
+    public void Phone_recordings_are_repackaged_without_re_encoding()
+    {
+        PipelineBuilder.BuildRemuxPhoneMaster("a.phone.webm", "a.phone.mp4").Arguments
+            .Should().ContainInOrder("-c", "copy", "-movflags", "+faststart", "a.phone.mp4");
+        PipelineBuilder.BuildRemuxPhoneMaster("a.phone.webm", "a.finalising.webm").Arguments
+            .Should().ContainInOrder("-c", "copy", "a.finalising.webm").And.NotContain("-movflags");
+    }
+
     [Theory]
-    [InlineData(SourceKind.Phone, true)]
     [InlineData(SourceKind.Network, true)]
     [InlineData(SourceKind.DirectShow, false)]
     public void Master_keeps_a_fixed_frame_for_sources_that_can_change_size(SourceKind kind, bool fitted)

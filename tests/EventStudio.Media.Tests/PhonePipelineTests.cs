@@ -94,7 +94,7 @@ public class PhonePipelineTests
     }
 
     [Fact]
-    public async Task Rotated_phone_is_fitted_not_stretched_in_stream_and_recording()
+    public async Task Rotated_phone_is_fitted_in_the_stream_and_kept_original_in_the_recording()
     {
         Assert.SkipWhen(Locator.FindFfmpeg() is null, "FFmpeg not installed");
         var ct = TestContext.Current.CancellationToken;
@@ -112,8 +112,25 @@ public class PhonePipelineTests
         await WaitForAsync(() => exited, ct);
         File.Exists(cmd.HlsPlaylistPath).Should().BeTrue("FFmpeg: " + string.Join(" | ", runner.RecentLog));
 
-        // 4.5 s is after the phone turned upright (720x1280): black bars left and right, picture in the middle.
-        foreach (var file in new[] { cmd.HlsPlaylistPath!, cmd.MasterPath! })
+        // The recording is the phone's original video (D-047), repackaged losslessly; it keeps the rotation.
+        cmd.MasterPath.Should().BeNull();
+        var store = new LiveSessionServiceTests.FakeStore();
+        var ev = store.Add(new EventStudio.Core.Events.LiveEvent { Title = "Rotation", State = EventStudio.Core.Events.EventState.Ended });
+        var masterDir = paths.EventMasterDir("rot");
+        var phoneFile = Directory.GetFiles(masterDir, "*.phone.webm").Single();
+        var eventDir = Directory.CreateDirectory(paths.EventMasterDir(ev.Id)).FullName;
+        File.Copy(phoneFile, Path.Combine(eventDir, Path.GetFileName(phoneFile)));
+        var live = new LiveSessionService(store, runner, Locator, paths, NullLogger<LiveSessionService>.Instance);
+        bool? finalised = null;
+        live.MasterFinalised += (_, okay) => finalised = okay;
+        await live.FinaliseMastersAsync(ev.Id, ct);
+        finalised.Should().BeTrue();
+        var mp4 = Directory.GetFiles(eventDir, "*.phone.mp4").Single();
+        (await GrabAsync(mp4, 1.5, ct)).Length.Should().Be(32 * 18 * 3);
+        (await ProbeSizeAsync(mp4, 4.5, ct)).Should().Be("720x1280", "original orientation kept, not stretched");
+
+        // The guest stream: 4.5 s is after the phone turned upright — black bars left and right, picture in the middle.
+        foreach (var file in new[] { cmd.HlsPlaylistPath! })
         {
             var px = await GrabAsync(file, 4.5, ct);
             Brightness(px, 1, 9).Should().BeLessThan(30, $"{Path.GetFileName(file)}: side bar is black (picture fitted)");
@@ -122,6 +139,18 @@ public class PhonePipelineTests
             var early = await GrabAsync(file, 1.5, ct);
             Brightness(early, 1, 9).Should().BeGreaterThan(40, $"{Path.GetFileName(file)}: landscape fills the frame");
         }
+    }
+
+    private static async Task<string> ProbeSizeAsync(string file, double at, CancellationToken ct)
+    {
+        var psi = new ProcessStartInfo(Locator.RequireFfmpeg()) { RedirectStandardError = true };
+        foreach (var a in new[] { "-hide_banner", "-ss", at.ToString(System.Globalization.CultureInfo.InvariantCulture), "-i", file,
+                     "-frames:v", "1", "-vf", "showinfo", "-f", "null", "-" }) psi.ArgumentList.Add(a);
+        using var p = SysProcess.Start(psi)!;
+        var err = await p.StandardError.ReadToEndAsync(ct);
+        await p.WaitForExitAsync(ct);
+        var m = System.Text.RegularExpressions.Regex.Match(err, @" s:(\d+x\d+) ");
+        return m.Success ? m.Groups[1].Value : err;
     }
 
     /// <summary>One frame scaled to 32x18 RGB.</summary>

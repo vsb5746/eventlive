@@ -38,6 +38,10 @@ public sealed class PhoneFeed(ILogger<PhoneFeed>? logger = null) : IPhoneVideoSi
     private DateTimeOffset? _lastDataAt;
     private long _bytes;
     private bool _connected;
+    private string? _recordingDir;     // set while the event is live with a master recording (FR-REC-01)
+    private FileStream? _recording;     // the phone's own recording, saved as it arrives (no re-encode)
+    private long _recordingGeneration = -1;
+    private bool _recordingFreshRequested;
 
     public event Action? StatusChanged;
 
@@ -66,6 +70,8 @@ public sealed class PhoneFeed(ILogger<PhoneFeed>? logger = null) : IPhoneVideoSi
             _connectedAt = DateTimeOffset.UtcNow;
             _lastDataAt = null;
             Interlocked.Exchange(ref _bytes, 0);
+            _recordingFreshRequested = false;
+            CloseRecording();                                                // one file per phone recording
             if (_stream is not null && _streamGeneration != -1) EndInput(); // FFmpeg holds the old container
         }
         finally
@@ -95,8 +101,9 @@ public sealed class PhoneFeed(ILogger<PhoneFeed>? logger = null) : IPhoneVideoSi
             }
             Interlocked.Add(ref _bytes, bytes.Length);
             _lastDataAt = DateTimeOffset.UtcNow;
+            request = await RecordAsync(generation, index, bytes, ct).ConfigureAwait(false);
             Enqueue(index, bytes);
-            request = await PumpAsync(ct).ConfigureAwait(false);
+            request |= await PumpAsync(ct).ConfigureAwait(false);
         }
         finally
         {
@@ -115,6 +122,7 @@ public sealed class PhoneFeed(ILogger<PhoneFeed>? logger = null) : IPhoneVideoSi
             _connected = false;
             _pending.Clear();
             _freshRequestedAt = null;
+            CloseRecording();
             if (_stream is not null && _streamGeneration != -1) EndInput();
         }
         finally
@@ -216,6 +224,102 @@ public sealed class PhoneFeed(ILogger<PhoneFeed>? logger = null) : IPhoneVideoSi
             if (i == 0 && _header is null) break;
             _pending.Dequeue();
         }
+    }
+
+    /// <summary>
+    /// Saves the phone's own recordings into <paramref name="directory"/> while live (FR-REC-01): best quality (the
+    /// phone's original video, nothing re-encoded) and no CPU for a second encode (D-047). One file per phone recording
+    /// (<c>master_{time}.phone.webm|mp4</c>); <see cref="LiveSessionService.FinaliseMastersAsync"/> repackages them.
+    /// A recording already under way is asked to restart so the file begins with a keyframe.
+    /// </summary>
+    public void StartRecording(string directory)
+    {
+        var request = false;
+        _io.Wait();
+        try
+        {
+            if (_recordingDir == directory) return;
+            CloseRecording();
+            _recordingDir = directory;
+            _recordingFreshRequested = false;
+            request = _connected && _chunkIndex > 0; // mid-recording: the file must start at a recording's beginning
+            _recordingFreshRequested = request;
+        }
+        finally
+        {
+            _io.Release();
+        }
+        if (request) RaiseFreshStreamRequested();
+    }
+
+    /// <summary>Stops saving (event ended, low disk space).</summary>
+    public void StopRecording()
+    {
+        _io.Wait();
+        try
+        {
+            _recordingDir = null;
+            CloseRecording();
+        }
+        finally
+        {
+            _io.Release();
+        }
+    }
+
+    /// <summary>The file currently being written, if any (tests, diagnostics).</summary>
+    public string? RecordingFile => _recording?.Name;
+
+    private async Task<bool> RecordAsync(long generation, int index, byte[] data, CancellationToken ct)
+    {
+        if (_recordingDir is null) return false;
+        if (_recording is null || _recordingGeneration != generation)
+        {
+            if (index != 0)
+            {
+                // Joined mid-recording: ask once for a new one (keyframe first); nothing is saved until it starts.
+                if (_recordingFreshRequested) return false;
+                _recordingFreshRequested = true;
+                return true;
+            }
+            try
+            {
+                Directory.CreateDirectory(_recordingDir);
+                var ext = _mime?.StartsWith("video/mp4", StringComparison.OrdinalIgnoreCase) == true ? "mp4" : "webm";
+                var at = DateTimeOffset.UtcNow;
+                string path;
+                while (File.Exists(path = Path.Combine(_recordingDir, $"master_{at.UtcDateTime:yyyyMMdd_HHmmss}.phone.{ext}"))) at = at.AddSeconds(1);
+                _recording = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read, 1 << 16, useAsync: true);
+                _recordingGeneration = generation;
+                _logger.LogInformation("Saving the phone's recording to {File}", path);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _logger.LogError(ex, "Could not create the phone recording file");
+                _recordingDir = null;
+                return false;
+            }
+        }
+        try
+        {
+            await _recording.WriteAsync(data, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Disk problem: keep streaming, stop saving (the low-disk check also stops it, NFR-05).
+            _logger.LogError(ex, "Writing the phone recording failed; streaming continues without it");
+            CloseRecording();
+            _recordingDir = null;
+        }
+        return false;
+    }
+
+    private void CloseRecording()
+    {
+        try { _recording?.Dispose(); }
+        catch (IOException ex) { _logger.LogWarning(ex, "Closing the phone recording failed"); }
+        _recording = null;
+        _recordingGeneration = -1;
     }
 
     private void EndInput()

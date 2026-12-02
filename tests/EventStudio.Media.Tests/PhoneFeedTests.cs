@@ -146,4 +146,49 @@ public class PhoneFeedTests
         for (byte i = 10 - PhoneFeed.MaxPending + 1; i <= 10; i++) expected = [.. expected, .. Fragment(i)];
         ffmpeg.ToArray().Should().Equal(expected);
     }
+
+    [Fact]
+    public async Task While_live_the_phones_own_video_is_saved_unchanged_one_file_per_recording()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dir = Directory.CreateTempSubdirectory("es-phonerec").FullName;
+        var feed = new PhoneFeed();
+        feed.StartRecording(dir);
+        var gen1 = await feed.BeginStreamAsync("video/webm;codecs=h264,opus", ct);
+        await feed.WriteAsync(gen1, Chunk0, ct);
+        await feed.WriteAsync(gen1, Fragment(1), ct);
+        var first = feed.RecordingFile!;
+        Path.GetFileName(first).Should().MatchRegex(@"^master_\d{8}_\d{6}\.phone\.webm$");
+
+        var gen2 = await feed.BeginStreamAsync("video/mp4", ct); // e.g. Front/Back: a new recording, a new file
+        await feed.WriteAsync(gen2, Chunk0, ct);
+        feed.RecordingFile.Should().NotBe(first).And.EndWith(".phone.mp4");
+        feed.StopRecording();
+
+        (await File.ReadAllBytesAsync(first, ct)).Should().Equal([.. Chunk0, .. Fragment(1)], "saved byte for byte, no re-encode");
+        Directory.GetFiles(dir).Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task Recording_starts_at_the_beginning_of_a_phone_recording()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dir = Directory.CreateTempSubdirectory("es-phonerec").FullName;
+        var feed = new PhoneFeed();
+        var requests = 0;
+        feed.FreshStreamRequested += () => requests++;
+        var gen1 = await feed.BeginStreamAsync("video/webm", ct);
+        await feed.WriteAsync(gen1, Chunk0, ct);
+        await feed.WriteAsync(gen1, Fragment(1), ct);
+
+        feed.StartRecording(dir);            // Go Live while the phone is already recording
+        requests.Should().Be(1, "the phone is asked for a new recording (keyframe first)");
+        await feed.WriteAsync(gen1, Fragment(2), ct);
+        Directory.GetFiles(dir).Should().BeEmpty("nothing is saved from the middle of a recording");
+
+        var gen2 = await feed.BeginStreamAsync("video/webm", ct);
+        await feed.WriteAsync(gen2, Chunk0, ct);
+        feed.StopRecording();
+        (await File.ReadAllBytesAsync(Directory.GetFiles(dir).Single(), ct)).Should().Equal(Chunk0);
+    }
 }

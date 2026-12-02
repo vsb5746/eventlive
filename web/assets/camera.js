@@ -188,6 +188,7 @@
     }, STALL_MS + CHUNK_MS);
     r.onerror = function () { warn('Recording stopped unexpectedly — restarting.'); reconnectSoon(); };
     r.start(CHUNK_MS);
+    recordingStartedAt = Date.now();
     var t = stream.getVideoTracks()[0].getSettings();
     setStatus('Sending ' + (t.width && t.height ? t.width + '×' + t.height : '') + (t.frameRate ? ' @ ' + Math.round(t.frameRate) + ' fps' : '') + ' to EventStudio.');
     clearWarn();
@@ -239,9 +240,11 @@
     retryDelay = Math.min(retryDelay * 2, 10000);
   }
 
+  var recordingStartedAt = 0;
   function newRecording() {
     // The PC started its encoder mid-stream and needs the start of a recording (a keyframe): same camera, new recording.
     if (!wantCamera || !stream) return;
+    if (Date.now() - recordingStartedAt < 3000) return; // the encoder and the recording may both ask at Go Live
     stopRecorder();
     if (socket) { var ws = socket; socket = null; ws.onclose = null; ws.close(1000); }
     openSocket();
