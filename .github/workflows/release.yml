@@ -1,0 +1,83 @@
+name: Release (downloadable installer)
+
+# D-053: every change on main publishes the installer as a GitHub Release (Releases page → "EventStudio x.y.z" →
+# EventStudio-Setup-x.y.z.exe). Release files don't use the Actions artifact storage, which the free plan fills
+# quickly (D-052). The full tests already ran on the pull request (windows-e2e.yml, installer.yml), so main only
+# builds and publishes (~8 min). A pull request that changes this file runs it as a dry run (no release).
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["docs/**", "**/*.md"]
+  pull_request:
+    branches: [main]
+    paths: [".github/workflows/release.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write   # create the release and upload the installer
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      DOTNET_NOLOGO: true
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/windows-setup
+
+      - name: Publish app
+        run: dotnet publish src/EventStudio.App -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -o publish
+
+      - name: Build installer (Inno Setup, smallest download)
+        id: build
+        shell: pwsh
+        run: |
+          $find = { @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1 }
+          $iscc = & $find
+          if (-not $iscc) { choco install innosetup -y --no-progress; $iscc = & $find }
+          if (-not $iscc) { $iscc = (Get-Command iscc -ErrorAction Stop).Source }
+          $v = ([xml](Get-Content Directory.Build.props)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+          & $iscc /Q "/DAppVersion=$v" "/DPublishDir=$PWD\publish" "/DCompression=lzma2/max" installer\EventStudio.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
+          $exe = "installer\Output\EventStudio-Setup-$v.exe"
+          if (-not (Test-Path $exe)) { throw "$exe was not built" }
+          "version=$v" >> $env:GITHUB_OUTPUT
+          "exe=$exe" >> $env:GITHUB_OUTPUT
+          Write-Host ("Built {0} ({1:N0} MB)" -f $exe, ((Get-Item $exe).Length / 1MB))
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.build.outputs.version }}
+          EXE: ${{ steps.build.outputs.exe }}
+        run: |
+          $tag = "v$env:VERSION"
+          # Release notes: this version's section of CHANGELOG.md.
+          $lines = Get-Content docs\CHANGELOG.md
+          $start = ($lines | Select-String -Pattern "^## $([regex]::Escape($env:VERSION)) " | Select-Object -First 1).LineNumber
+          $notes = if ($start) {
+            $rest = $lines[$start..($lines.Count - 1)]
+            $end = ($rest | Select-String -Pattern '^## ' | Select-Object -First 1).LineNumber
+            if ($end) { $rest[0..($end - 2)] } else { $rest }
+          } else { @("See docs/CHANGELOG.md.") }
+          $notes += @("", "Built from commit $env:GITHUB_SHA. Download **EventStudio-Setup-$env:VERSION.exe** below and run it (Windows SmartScreen: More info → Run anyway).")
+          $notes | Set-Content -Encoding utf8 notes.md
+          if ("${{ github.event_name }}" -eq "pull_request") {
+            Write-Host "Dry run (pull request): would publish $tag with $env:EXE"
+            gh release list --limit 3
+            if ($LASTEXITCODE -ne 0) { throw "gh can't read releases" }
+            Get-Content notes.md | Write-Host
+            exit 0
+          }
+          # Same version published again (no version bump): replace it so the tag points at this commit.
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) { gh release delete $tag --yes --cleanup-tag; if ($LASTEXITCODE -ne 0) { throw "delete failed" } }
+          gh release create $tag $env:EXE --title "EventStudio $env:VERSION" --notes-file notes.md --target $env:GITHUB_SHA --latest
+          if ($LASTEXITCODE -ne 0) { throw "release failed" }
+          Write-Host "Published: https://github.com/${{ github.repository }}/releases/tag/$tag"
