@@ -75,7 +75,7 @@ jobs:
         with:
           name: EventStudio-portable-win-x64
           path: publish
-          retention-days: 30
+          retention-days: 7
 
       - name: Install Playwright (uses installed Edge)
         working-directory: tests/E2E
@@ -108,7 +108,7 @@ jobs:
         with:
           name: windows-e2e-evidence
           path: e2e-out
-          retention-days: 14
+          retention-days: 5
 
       # The installer itself is tested in installer.yml (its own runner).
 
