@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.1 — 2026-12-02 — Fix: crash when the mouse left a busy button
+
+- Fix: "'Effect' property does not point to a DependencyObject" errors when the mouse left a button that had just been
+  disabled (e.g. Pair phone / Go live while EventStudio was busy). Disabled buttons now fade instead of losing their glow.
+- A display error now shows its message once per session (repeats go to the log) and never stops the app.
+- Phones and guest browsers fetch the new page scripts straight after an upgrade (no cached old script for up to an hour).
+- Phone camera diagnosis: the log now records every pairing (accepted, or refused with the reason), each time the camera
+  page checks in, and why a phone's video connection is refused. The phone page shows "Loading…" instead of a blank
+  screen, and errors on the phone are shown on the page and written to the PC's log ("Phone page reported: …").
+
 ## 0.7.0 — 2026-12-02 — Lower CPU, original-quality phone recordings, smooth switches
 
 - **Phone recordings are now the phone's original video** (saved as it arrives, repackaged losslessly to MP4 at the

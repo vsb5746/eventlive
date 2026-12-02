@@ -242,9 +242,11 @@
           </BeginStoryboard>
         </Trigger.ExitActions>
       </Trigger>
+      <!-- Disabled: fade the whole button (glow included). Never remove the Effect: the hover storyboards animate it,
+           and a button disabled while under the mouse (e.g. Pair phone / Go live while busy) would crash on mouse-leave
+           ("'Effect' property does not point to a DependencyObject"). -->
       <Trigger Property="IsEnabled" Value="False">
         <Setter TargetName="Root" Property="Opacity" Value="0.35" />
-        <Setter TargetName="Root" Property="Effect" Value="{x:Null}" />
       </Trigger>
     </ControlTemplate.Triggers>
   </ControlTemplate>

@@ -40,25 +40,44 @@ internal static partial class CameraEndpoints
         app.MapGet("/camera/manifest.webmanifest", () =>
             Results.File(Path.Combine(options.WebRoot, "camera", "manifest.webmanifest"), "application/manifest+json"));
 
-        app.MapGet("/camera/api/session", async (HttpContext ctx, CameraAccessService cameras, CancellationToken ct) =>
+        app.MapGet("/camera/api/session", async (HttpContext ctx, CameraAccessService cameras, ILogger<CameraHub> log, CancellationToken ct) =>
         {
             ctx.Response.Headers.CacheControl = "no-store";
             var t = await cameras.AuthenticateAsync(ctx, ct);
+            log.LogInformation("Phone camera page opened: {Result} ({Scheme}, cookie {Cookie})",
+                t is null ? "not paired" : "paired", ctx.Request.Scheme,
+                ctx.Request.Cookies.ContainsKey(CameraAccessService.CookieName) ? "present" : "missing");
             return t is null
                 ? Results.Json(new { paired = false }, statusCode: StatusCodes.Status401Unauthorized)
                 : Results.Json(new { paired = true, title = t.Event.Title, state = t.Event.State.ToString().ToLowerInvariant(), accent = t.Event.AccentColor });
         });
 
+        // Phone page problems, reported by the page itself (camera.js report()): plain text, 500 chars max, one line.
+        app.MapPost("/camera/api/log", async (HttpContext ctx, ILogger<CameraHub> log) =>
+        {
+            using var reader = new StreamReader(ctx.Request.Body);
+            var buf = new char[500];
+            var n = await reader.ReadBlockAsync(buf, ctx.RequestAborted);
+            var text = new string(buf, 0, n).Replace('\r', ' ').Replace('\n', ' ');
+            log.LogWarning("Phone page reported: {Text} ({Agent})", text, ctx.Request.Headers.UserAgent.ToString());
+            return Results.NoContent();
+        });
+
         app.Map("/camera/ingest", async (HttpContext ctx, CameraAccessService cameras, IServiceProvider services, ILogger<CameraHub> log) =>
         {
             var ct = ctx.RequestAborted;
-            if (!ctx.WebSockets.IsWebSocketRequest) { ctx.Response.StatusCode = StatusCodes.Status400BadRequest; return; }
-            if (!IsSameOrigin(ctx)) { ctx.Response.StatusCode = StatusCodes.Status403Forbidden; return; }
+            void Refuse(int status, string why)
+            {
+                log.LogWarning("Phone video connection refused: {Reason}", why);
+                ctx.Response.StatusCode = status;
+            }
+            if (!ctx.WebSockets.IsWebSocketRequest) { Refuse(StatusCodes.Status400BadRequest, "not a WebSocket request"); return; }
+            if (!IsSameOrigin(ctx)) { Refuse(StatusCodes.Status403Forbidden, $"different origin {ctx.Request.Headers.Origin}"); return; }
             var ticket = await cameras.AuthenticateAsync(ctx, ct);
-            if (ticket is null) { ctx.Response.StatusCode = StatusCodes.Status401Unauthorized; return; }
+            if (ticket is null) { Refuse(StatusCodes.Status401Unauthorized, "phone not paired (or disconnected, or event ended)"); return; }
             var mime = ctx.Request.Query["mime"].ToString();
-            if (!IsAllowedMime(mime)) { ctx.Response.StatusCode = StatusCodes.Status400BadRequest; return; }
-            if (services.GetService<IPhoneVideoSink>() is not { } sink) { ctx.Response.StatusCode = StatusCodes.Status503ServiceUnavailable; return; }
+            if (!IsAllowedMime(mime)) { Refuse(StatusCodes.Status400BadRequest, $"unsupported format '{mime}'"); return; }
+            if (services.GetService<IPhoneVideoSink>() is not { } sink) { Refuse(StatusCodes.Status503ServiceUnavailable, "phone camera not available"); return; }
 
             // Listen for "Disconnect phone" before accepting, then re-check access: a disconnect in between can't be missed.
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);

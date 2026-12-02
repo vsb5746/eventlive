@@ -5,6 +5,8 @@ using System.Text;
 using EventStudio.Core.Events;
 using EventStudio.Core.Security;
 using EventStudio.Data;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace EventStudio.Web.Camera;
 
@@ -32,10 +34,13 @@ public sealed class CameraAccessService
     private readonly byte[] _key;
     private readonly ConcurrentDictionary<string, (Guid EventId, DateTimeOffset Expires)> _codes = new(StringComparer.Ordinal);
 
-    public CameraAccessService(EventService events, TimeProvider time)
+    private readonly ILogger _log;
+
+    public CameraAccessService(EventService events, TimeProvider time, ILogger<CameraAccessService>? log = null)
     {
         _events = events;
         _time = time;
+        _log = (ILogger?)log ?? NullLogger.Instance;
         // Own key, derived from the cookie key: a guest cookie can never pass as a camera cookie or vice versa.
         _key = HMACSHA256.HashData(events.CookieKey, Encoding.UTF8.GetBytes("phone-camera-cookie"));
     }
@@ -59,11 +64,27 @@ public sealed class CameraAccessService
     /// <summary>Consumes a pairing code and signs the phone in. Returns the event id, or null if invalid/expired/used.</summary>
     public async Task<Guid?> RedeemAsync(string code, HttpContext ctx, CancellationToken ct)
     {
-        if (!Tokens.LooksLikeToken(code) || !_codes.TryRemove(code, out var entry) || entry.Expires < _time.GetUtcNow()) return null;
+        // Every outcome is logged (support: "the phone page doesn't load"). Codes themselves are never logged.
+        var who = ctx.Request.Headers.UserAgent.ToString();
+        if (!Tokens.LooksLikeToken(code) || !_codes.TryRemove(code, out var entry))
+        {
+            _log.LogWarning("Phone pairing refused: unknown or already used code (scheme {Scheme}, {Agent})", ctx.Request.Scheme, who);
+            return null;
+        }
+        if (entry.Expires < _time.GetUtcNow())
+        {
+            _log.LogWarning("Phone pairing refused: code expired (older than {Minutes} min)", PairingLifetime.TotalMinutes);
+            return null;
+        }
         var e = await _events.GetAsync(entry.EventId, ct);
-        if (e is null || !CanStream(e.State)) return null;
+        if (e is null || !CanStream(e.State))
+        {
+            _log.LogWarning("Phone pairing refused: event {EventId} is {State}", entry.EventId, e?.State.ToString() ?? "deleted");
+            return null;
+        }
         var access = await _events.RegenerateLinkAsync(e.Id, AccessKind.Camera, ct); // one phone per event
         WriteCookie(ctx, e.Id, access.Id);
+        _log.LogInformation("Phone paired with event {EventId} over {Scheme} ({Agent})", e.Id, ctx.Request.Scheme, who);
         Paired?.Invoke(e.Id);
         return e.Id;
     }

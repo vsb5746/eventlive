@@ -5,6 +5,19 @@
 (function () {
   'use strict';
   var $ = function (id) { return document.getElementById(id); };
+
+  // Problems on the phone are shown on the page and reported to the PC's log (support can't see the phone).
+  function report(what) {
+    try {
+      var body = String(what).slice(0, 500);
+      if (navigator.sendBeacon) navigator.sendBeacon('/camera/api/log', body);
+      else fetch('/camera/api/log', { method: 'POST', body: body, keepalive: true, credentials: 'same-origin' });
+    } catch (e) { /* nothing more we can do */ }
+  }
+  window.addEventListener('error', function (e) {
+    report('error: ' + (e.message || e) + ' @' + (e.filename || '').split('/').pop() + ':' + (e.lineno || 0));
+  });
+  window.addEventListener('unhandledrejection', function (e) { report('promise: ' + (e.reason && e.reason.message || e.reason)); });
   var CHUNK_MS = 1000;
   var BACKLOG_WARN = 4 * 1024 * 1024;   // ~4 s of 1080p waiting to be sent
   var BACKLOG_DROP = 10 * 1024 * 1024;  // give up on 1080p and fall back to 720p
@@ -51,6 +64,7 @@
         return;
       }
       if (!window.isSecureContext || !navigator.mediaDevices || !window.MediaRecorder) {
+        report('unsupported: secure=' + window.isSecureContext + ' media=' + !!navigator.mediaDevices + ' recorder=' + !!window.MediaRecorder);
         showMessage('This page needs a secure address', [
           text('Phones only allow the camera on '), bold('https://'), text(' pages. In EventStudio on the PC, set up '),
           bold('Settings → Internet access'), text(' (your domain), then scan the QR code again.')]);
@@ -63,7 +77,8 @@
       connectHub();
       watchBattery();
       watchOrientation();
-    }).catch(function () {
+    }).catch(function (err) {
+      report('session check failed: ' + (err && err.message || err));
       showMessage('Can\'t reach EventStudio', [text('Check that the PC is on and EventStudio is open, then reload this page.')]);
     });
   }
