@@ -140,6 +140,31 @@ public class PhonePipelineTests
     }
 
     [Fact]
+    public async Task Phone_switch_while_not_live_restarts_the_pipeline_itself()
+    {
+        Assert.SkipWhen(Locator.FindFfmpeg() is null, "FFmpeg not installed");
+        var ct = TestContext.Current.CancellationToken;
+        var paths = new AppPaths(Directory.CreateTempSubdirectory("es-testrec").FullName);
+        var sample = await File.ReadAllBytesAsync(Path.Combine(AppContext.BaseDirectory, "Assets", "phone-rotation.webm"), ct);
+        var feed = new PhoneFeed();
+        await using var runner = new LivePipelineRunner(Locator, paths, NullLoggerFactory.Instance, feed); // no live session: Studio test recording
+        var exited = 0;
+        runner.Exited += (_, _) => Interlocked.Increment(ref exited);
+        runner.Start("camera-test", Profile, freshPlaylist: true);
+        var gen1 = await feed.BeginStreamAsync("video/webm;codecs=h264,opus", ct);
+        await feed.WriteAsync(gen1, sample.AsMemory(0, 64 * 1024), ct);
+        await WaitForAsync(() => feed.Status.FeedingPipeline, ct);
+        var firstPid = GetPid(runner);
+
+        var gen2 = await feed.BeginStreamAsync("video/webm;codecs=h264,opus", ct); // Front/Back during the test
+        await WaitForAsync(() => runner.IsRunning && GetPid(runner) != firstPid, ct, seconds: 15);
+        await feed.WriteAsync(gen2, sample, ct);
+        await WaitForAsync(() => feed.Status.FeedingPipeline, ct);
+        exited.Should().Be(0, "a planned switch is not reported as a failure");
+        await runner.StopAsync();
+    }
+
+    [Fact]
     public async Task Rotated_phone_is_fitted_in_the_stream_and_kept_original_in_the_recording()
     {
         Assert.SkipWhen(Locator.FindFfmpeg() is null, "FFmpeg not installed");

@@ -53,7 +53,7 @@ public sealed class LiveSessionService
         _paths = paths;
         _logger = logger;
         _runner.Exited += OnExited;
-        _runner.InputSwitched += OnInputSwitched;
+        _runner.SwitchHandler = OnInputSwitched;
         _runner.Progress += OnProgress;
         _watchdog = new Timer(_ => _ = WatchdogTickAsync(), null, Timeout.Infinite, Timeout.Infinite);
     }
@@ -233,11 +233,12 @@ public sealed class LiveSessionService
     }
 
     /// <summary>Phone switched recordings (Front/Back, quality, reconnect): restart at once; guests see a short pause.</summary>
-    private void OnInputSwitched()
+    private bool OnInputSwitched()
     {
-        if (LiveEventId is not { } eventId) return;
+        if (LiveEventId is not { } eventId) return false; // not live (e.g. test recording): the runner restarts itself
         var token = _healCts.Token;
         _ = Task.Run(() => RestartAsync(eventId, token), CancellationToken.None);
+        return true;
     }
 
     private async Task RestartAsync(Guid eventId, CancellationToken token)
@@ -350,7 +351,9 @@ public sealed class LiveSessionService
     /// </summary>
     private async Task<bool> FinalisePhoneWebmAsync(Guid eventId, string file, string exe, CancellationToken ct)
     {
-        foreach (var target in new[] { Path.ChangeExtension(file, ".mp4"), Path.ChangeExtension(file, ".finalising.webm") })
+        var mp4 = Path.ChangeExtension(file, ".mp4");
+        for (var n = 2; File.Exists(mp4); n++) mp4 = Path.ChangeExtension(file, $".{n}.mp4"); // never overwrite a recording
+        foreach (var target in new[] { mp4, Path.ChangeExtension(file, ".finalising.webm") })
         {
             var r = await FfmpegRunner.RunAsync(exe, PipelineBuilder.BuildRemuxPhoneMaster(file, target).Arguments, TimeSpan.FromHours(1), ct);
             if (r.ExitCode == 0 && File.Exists(target) && new FileInfo(target).Length > 0)

@@ -39,9 +39,12 @@ public sealed class PhoneFeed(ILogger<PhoneFeed>? logger = null) : IPhoneVideoSi
     private long _bytes;
     private bool _connected;
     private Stream? _switchedInput;
-    private string? _recordingDir;     // set while the event is live with a master recording (FR-REC-01)
-    private FileStream? _recording;     // the phone's own recording, saved as it arrives (no re-encode)
-    private long _recordingGeneration = -1;
+    // The phone's own recordings (FR-REC-01, D-047). Own lock, never held while writing to FFmpeg, so stopping the
+    // recording (End, low disk) can't wait on a stalled encoder. One file per phone recording, kept open until that
+    // recording ends, so its last chunk (sent after the next one has started) is still saved.
+    private readonly SemaphoreSlim _rec = new(1, 1);
+    private readonly Dictionary<long, FileStream> _files = [];
+    private volatile string? _recordingDir;
     private bool _recordingFreshRequested;
 
     public event Action? StatusChanged;
@@ -72,7 +75,6 @@ public sealed class PhoneFeed(ILogger<PhoneFeed>? logger = null) : IPhoneVideoSi
             _lastDataAt = null;
             Interlocked.Exchange(ref _bytes, 0);
             _recordingFreshRequested = false;
-            CloseRecording();                                                // one file per phone recording
             if (_stream is not null && _streamGeneration != -1)
             {
                 _switchedInput = _stream; // a planned switch, not a failure (smooth restart, D-048)
@@ -95,7 +97,12 @@ public sealed class PhoneFeed(ILogger<PhoneFeed>? logger = null) : IPhoneVideoSi
         await _io.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            if (generation != _generation) return; // a newer phone recording took over
+            if (generation != _generation)
+            {
+                // A newer recording took over (switch): this one's last chunk still belongs in its saved file.
+                await RecordLateAsync(generation, data, ct).ConfigureAwait(false);
+                return;
+            }
             var index = _chunkIndex++;
             var bytes = data.ToArray();
             if (index == 0)
@@ -124,6 +131,7 @@ public sealed class PhoneFeed(ILogger<PhoneFeed>? logger = null) : IPhoneVideoSi
     /// </summary>
     public void EndStream(long generation)
     {
+        CloseRecording(generation);
         _io.Wait();
         try
         {
@@ -131,7 +139,6 @@ public sealed class PhoneFeed(ILogger<PhoneFeed>? logger = null) : IPhoneVideoSi
             _connected = false;
             _pending.Clear();
             _freshRequestedAt = null;
-            CloseRecording();
         }
         finally
         {
@@ -187,20 +194,7 @@ public sealed class PhoneFeed(ILogger<PhoneFeed>? logger = null) : IPhoneVideoSi
     /// True (once) if <paramref name="input"/> was ended because the phone started a new recording (Front/Back, quality,
     /// reconnect): the pipeline should restart at once, without back-off or a failure report (D-048).
     /// </summary>
-    public bool ConsumeSwitch(Stream input)
-    {
-        _io.Wait();
-        try
-        {
-            if (!ReferenceEquals(_switchedInput, input)) return false;
-            _switchedInput = null;
-            return true;
-        }
-        finally
-        {
-            _io.Release();
-        }
-    }
+    public bool ConsumeSwitch(Stream input) => ReferenceEquals(Interlocked.CompareExchange(ref _switchedInput, null, input), input);
 
     /// <summary>Called when that FFmpeg has exited.</summary>
     public void Detach(Stream input)
@@ -281,92 +275,142 @@ public sealed class PhoneFeed(ILogger<PhoneFeed>? logger = null) : IPhoneVideoSi
     /// </summary>
     public void StartRecording(string directory)
     {
-        var request = false;
-        _io.Wait();
+        bool request;
+        _rec.Wait();
         try
         {
             if (_recordingDir == directory) return;
-            CloseRecording();
+            CloseAllRecordings();
             _recordingDir = directory;
-            _recordingFreshRequested = false;
-            request = _connected && _chunkIndex > 0; // mid-recording: the file must start at a recording's beginning
+            // Mid-recording: the file must start at a recording's beginning (keyframe) — ask for a new one.
+            request = _connected && Volatile.Read(ref _chunkIndex) > 0;
             _recordingFreshRequested = request;
         }
         finally
         {
-            _io.Release();
+            _rec.Release();
         }
         if (request) RaiseFreshStreamRequested();
     }
 
-    /// <summary>Stops saving (event ended, low disk space).</summary>
+    /// <summary>Stops saving (event ended, low disk space). Never waits on FFmpeg.</summary>
     public void StopRecording()
     {
-        _io.Wait();
+        _rec.Wait();
         try
         {
             _recordingDir = null;
-            CloseRecording();
+            CloseAllRecordings();
         }
         finally
         {
-            _io.Release();
+            _rec.Release();
         }
     }
 
-    /// <summary>The file currently being written, if any (tests, diagnostics).</summary>
-    public string? RecordingFile => _recording?.Name;
+    /// <summary>The file of the current phone recording, if any (tests, diagnostics).</summary>
+    public string? RecordingFile
+    {
+        get
+        {
+            _rec.Wait();
+            try { return _files.TryGetValue(_generation, out var f) ? f.Name : null; }
+            finally { _rec.Release(); }
+        }
+    }
 
     private async Task<bool> RecordAsync(long generation, int index, byte[] data, CancellationToken ct)
     {
         if (_recordingDir is null) return false;
-        if (_recording is null || _recordingGeneration != generation)
-        {
-            if (index != 0)
-            {
-                // Joined mid-recording: ask once for a new one (keyframe first); nothing is saved until it starts.
-                if (_recordingFreshRequested) return false;
-                _recordingFreshRequested = true;
-                return true;
-            }
-            try
-            {
-                Directory.CreateDirectory(_recordingDir);
-                var ext = _mime?.StartsWith("video/mp4", StringComparison.OrdinalIgnoreCase) == true ? "mp4" : "webm";
-                var at = DateTimeOffset.UtcNow;
-                string path;
-                while (File.Exists(path = Path.Combine(_recordingDir, $"master_{at.UtcDateTime:yyyyMMdd_HHmmss}.phone.{ext}"))) at = at.AddSeconds(1);
-                _recording = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read, 1 << 16, useAsync: true);
-                _recordingGeneration = generation;
-                _logger.LogInformation("Saving the phone's recording to {File}", path);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                _logger.LogError(ex, "Could not create the phone recording file");
-                _recordingDir = null;
-                return false;
-            }
-        }
+        await _rec.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            await _recording.WriteAsync(data, ct).ConfigureAwait(false);
+            if (_recordingDir is not { } dir) return false;
+            if (!_files.TryGetValue(generation, out var file))
+            {
+                if (index != 0)
+                {
+                    // Joined mid-recording: ask once for a new one (keyframe first); nothing is saved until it starts.
+                    if (_recordingFreshRequested) return false;
+                    _recordingFreshRequested = true;
+                    return true;
+                }
+                try
+                {
+                    Directory.CreateDirectory(dir);
+                    var ext = _mime?.StartsWith("video/mp4", StringComparison.OrdinalIgnoreCase) == true ? "mp4" : "webm";
+                    var at = DateTimeOffset.UtcNow;
+                    string path;
+                    // Unique across both extensions: finalising turns .webm into .mp4 of the same name.
+                    while (File.Exists(path = Name(at, ext)) || File.Exists(Name(at, ext == "mp4" ? "webm" : "mp4"))) at = at.AddSeconds(1);
+                    file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read, 1 << 16, useAsync: true);
+                    _files[generation] = file;
+                    _logger.LogInformation("Saving the phone's recording to {File}", path);
+
+                    string Name(DateTimeOffset t, string e) => Path.Combine(dir, $"master_{t.UtcDateTime:yyyyMMdd_HHmmss}.phone.{e}");
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    _logger.LogError(ex, "Could not create the phone recording file");
+                    _recordingDir = null;
+                    return false;
+                }
+            }
+            await WriteFileAsync(generation, file, data, ct).ConfigureAwait(false);
+            return false;
+        }
+        finally
+        {
+            _rec.Release();
+        }
+    }
+
+    /// <summary>Last chunks of a recording that a newer one has replaced: saved, not sent to FFmpeg.</summary>
+    private async Task RecordLateAsync(long generation, ReadOnlyMemory<byte> data, CancellationToken ct)
+    {
+        await _rec.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (_files.TryGetValue(generation, out var file)) await WriteFileAsync(generation, file, data, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _rec.Release();
+        }
+    }
+
+    private async Task WriteFileAsync(long generation, FileStream file, ReadOnlyMemory<byte> data, CancellationToken ct)
+    {
+        try
+        {
+            await file.WriteAsync(data, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // Disk problem: keep streaming, stop saving (the low-disk check also stops it, NFR-05).
             _logger.LogError(ex, "Writing the phone recording failed; streaming continues without it");
-            CloseRecording();
+            CloseFile(generation);
             _recordingDir = null;
         }
-        return false;
     }
 
-    private void CloseRecording()
+    private void CloseRecording(long generation)
     {
-        try { _recording?.Dispose(); }
+        _rec.Wait();
+        try { CloseFile(generation); }
+        finally { _rec.Release(); }
+    }
+
+    private void CloseFile(long generation)
+    {
+        if (!_files.Remove(generation, out var f)) return;
+        try { f.Dispose(); }
         catch (IOException ex) { _logger.LogWarning(ex, "Closing the phone recording failed"); }
-        _recording = null;
-        _recordingGeneration = -1;
+    }
+
+    private void CloseAllRecordings()
+    {
+        foreach (var g in _files.Keys.ToList()) CloseFile(g);
     }
 
     private void EndInput()

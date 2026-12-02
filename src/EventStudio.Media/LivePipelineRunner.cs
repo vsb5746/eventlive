@@ -25,10 +25,13 @@ public sealed class LivePipelineRunner(FfmpegLocator locator, AppPaths paths, IL
     public event Action<int, bool>? Exited;
 
     /// <summary>
-    /// The phone started a new recording and FFmpeg finished the old one: restart now — a planned switch, not a
-    /// failure (no back-off, no incident; D-048). Raised instead of <see cref="Exited"/>.
+    /// The phone started a new recording and FFmpeg finished the old one — a planned switch, not a failure (D-048).
+    /// The live session restarts the pipeline its own way (returns true); otherwise (e.g. the Studio's test recording)
+    /// the runner restarts the same pipeline itself. Either way <see cref="Exited"/> is not raised.
     /// </summary>
-    public event Action? InputSwitched;
+    public Func<bool>? SwitchHandler { get; set; }
+
+    private (string EventId, StreamProfile Profile)? _lastStart;
 
     public bool IsRunning => _process?.IsRunning == true;
     public FfmpegCommand? CurrentCommand => _process?.Command;
@@ -83,12 +86,13 @@ public sealed class LivePipelineRunner(FfmpegLocator locator, AppPaths paths, IL
             if (unexpected && stdin is not null && phoneFeed?.ConsumeSwitch(stdin) == true)
             {
                 _logger.LogInformation("Phone started a new recording: switching the pipeline over");
-                InputSwitched?.Invoke();
+                if (SwitchHandler?.Invoke() != true) _ = Task.Run(RestartAfterSwitch);
                 return;
             }
             Exited?.Invoke(code, unexpected);
         };
         _process = p;
+        _lastStart = (eventId, profile);
         p.Start();
         if (command.InputFromStdin)
         {
@@ -104,11 +108,22 @@ public sealed class LivePipelineRunner(FfmpegLocator locator, AppPaths paths, IL
         return command;
     }
 
+    private void RestartAfterSwitch()
+    {
+        if (_lastStart is not { } last || IsRunning) return;
+        try { Start(last.EventId, last.Profile, freshPlaylist: false, continuePlaylist: true); }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or System.ComponentModel.Win32Exception)
+        {
+            _logger.LogError(ex, "Restart after a phone switch failed");
+        }
+    }
+
     /// <summary>Graceful stop. With <paramref name="endPlaylist"/>, marks the playlist ended so it becomes the replay (FR-REC-03).</summary>
     public async Task StopAsync(bool endPlaylist = true)
     {
         var p = _process;
         if (p is null) return;
+        _lastStart = null; // stopped on purpose: no restart after a phone switch
         if (p.Command.InputFromStdin) phoneFeed?.StopRecording(); // a restart (self-healing) starts it again
         await p.StopAsync().ConfigureAwait(false);
         if (endPlaylist && p.Command.HlsPlaylistPath is { } playlist)

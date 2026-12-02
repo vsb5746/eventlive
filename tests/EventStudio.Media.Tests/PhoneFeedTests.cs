@@ -223,4 +223,53 @@ public class PhoneFeedTests
         ffmpeg.CanWrite.Should().BeFalse();
         feed.ConsumeSwitch(ffmpeg).Should().BeFalse("a real disconnect is handled by self-healing (be right back)");
     }
+
+    [Fact]
+    public async Task The_last_chunk_of_a_replaced_recording_is_still_saved()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dir = Directory.CreateTempSubdirectory("es-phonerec").FullName;
+        var feed = new PhoneFeed();
+        feed.StartRecording(dir);
+        var gen1 = await feed.BeginStreamAsync("video/webm", ct);
+        await feed.WriteAsync(gen1, Chunk0, ct);
+        var first = feed.RecordingFile!;
+        var gen2 = await feed.BeginStreamAsync("video/webm", ct); // Front/Back: the new recording starts first…
+        await feed.WriteAsync(gen2, Chunk0, ct);
+        await feed.WriteAsync(gen1, Fragment(9), ct);             // …then the old recorder flushes its last chunk
+        feed.EndStream(gen1);
+        feed.StopRecording();
+        (await File.ReadAllBytesAsync(first, ct)).Should().Equal([.. Chunk0, .. Fragment(9)]);
+    }
+
+    [Fact]
+    public async Task Stopping_the_recording_never_waits_for_a_stalled_ffmpeg()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dir = Directory.CreateTempSubdirectory("es-phonerec").FullName;
+        var feed = new PhoneFeed();
+        var stalled = new StalledStream();
+        await feed.Attach(stalled);
+        feed.StartRecording(dir);
+        var gen = await feed.BeginStreamAsync("video/webm", ct);
+        var write = feed.WriteAsync(gen, Chunk0, ct);  // FFmpeg doesn't read: this write hangs, holding the feed
+        await stalled.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        var stop = Task.Run(feed.StopRecording, ct);   // End pressed on the PC
+        (await Task.WhenAny(stop, Task.Delay(TimeSpan.FromSeconds(2), ct))).Should().BeSameAs(stop, "End must not hang");
+        stalled.Release.SetResult();
+        await write;
+    }
+
+    private sealed class StalledStream : MemoryStream
+    {
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            Entered.TrySetResult();
+            await Release.Task.ConfigureAwait(false);
+            await base.WriteAsync(buffer, cancellationToken).ConfigureAwait(false);
+        }
+    }
 }

@@ -58,6 +58,10 @@ public partial class App : Application
         // animations at 10 fps, preview at 5 fps (UiPerformance, D-039/D-047).
         var softwareRendering = (System.Windows.Media.RenderCapability.Tier >> 16) < 2;
         UiPerformance.LowPower = softwareRendering || SystemParameters.IsRemoteSession;
+        // Remote Desktop can connect or disconnect while the app runs: the preview rate follows (animations keep the
+        // start-up setting — WPF only allows it to be set once).
+        Microsoft.Win32.SystemEvents.SessionSwitch += (_, _) =>
+            UiPerformance.LowPower = softwareRendering || SystemParameters.IsRemoteSession;
         if (UiPerformance.LowPower)
         {
             System.Windows.Media.Animation.Timeline.DesiredFrameRateProperty.OverrideMetadata(

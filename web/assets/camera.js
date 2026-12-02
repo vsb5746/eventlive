@@ -145,7 +145,8 @@
   }
 
   // onReady (optional): called once the new connection is sending — used to retire the previous one (D-048).
-  function openSocket(onReady) {
+  // onFail (optional): the new connection closed before it was ready — used to keep the previous one instead.
+  function openSocket(onReady, onFail) {
     var mime = pickMime();
     if (!mime) { warn('This browser can\'t record video. Use Safari on iPhone or Chrome on Android.'); return; }
     var url = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/camera/ingest?mime=' + encodeURIComponent(mime);
@@ -157,13 +158,16 @@
       if (socket !== ws) return;
       retryDelay = 2000;
       startRecorder(mime, ws);
+      ready = true;
       if (onReady) onReady();
     };
+    var ready = false;
     ws.onclose = function () {
       if (socket !== ws) return;
       socket = null;
       stopRecorder();
-      if (onReady) onReady(); // don't leave the previous recording running
+      if (!ready && onFail && onFail()) return; // the previous recording carries on
+      if (onReady) onReady();                   // don't leave the previous recording running
       if (wantCamera) reconnectSoon();
     };
     ws.onerror = function () { /* onclose follows */ };
@@ -255,6 +259,7 @@
   // sees a planned switch and changes over at once (D-048).
   function switchRecording(fresh) {
     var oldWs = socket, oldRec = recorder, oldStream = stream;
+    var oldOnClose = oldWs && oldWs.onclose, oldOnError = oldRec && oldRec.onerror;
     if (oldWs) oldWs.onclose = null;
     if (oldRec) oldRec.onerror = null;
     recorder = null;
@@ -267,6 +272,17 @@
       if (oldRec && oldRec.state !== 'inactive') { try { oldRec.stop(); } catch (e) { /* already stopped */ } }
       setTimeout(function () { if (oldWs) oldWs.close(1000); }, 300); // let the last chunk go first
       if (oldStream && oldStream !== fresh) oldStream.getTracks().forEach(function (t) { t.stop(); });
+    }, function () {
+      // New connection failed: keep the recording that was working, if it still is.
+      if (retired || !oldWs || oldWs.readyState !== WebSocket.OPEN || !oldRec || oldRec.state !== 'recording') return false;
+      retired = true;
+      socket = oldWs; recorder = oldRec; stream = oldStream;
+      oldWs.onclose = oldOnClose; oldRec.onerror = oldOnError;
+      $('preview').srcObject = oldStream;
+      if (fresh !== oldStream) fresh.getTracks().forEach(function (t) { t.stop(); });
+      $('send-badge').hidden = false;
+      watchBacklog();
+      return true;
     });
   }
 
