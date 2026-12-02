@@ -59,12 +59,6 @@ button, select, input { font: inherit; }
   border: 1px solid rgba(255, 77, 141, .45); box-shadow: 0 24px 60px -28px rgba(255, 77, 141, .8);
 }
 @media (orientation: portrait) { .stage { aspect-ratio: 3 / 4; } }
-@media (orientation: landscape) and (max-height: 520px) {
-  .screen { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 12px; align-items: start; }
-  .topbar, .stage { grid-column: 1; }
-  .status, .warning, .controls, .chat, .foot { grid-column: 2; }
-  .stage { grid-row: 2 / span 5; max-height: calc(100vh - 70px); }
-}
 video { width: 100%; height: 100%; object-fit: contain; display: block; background: #000; }
 .hint {
   position: absolute; left: 50%; top: 52px; transform: translateX(-50%); width: min(92%, 420px);
@@ -142,3 +136,42 @@ button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-v
 
 @keyframes pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .35; transform: scale(.8); } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* Phone held sideways: the picture fills the screen and the controls float over it, like the camera app.
+   The picture stays whole (contain, never cropped): what you see is what guests get. */
+@media (orientation: landscape) and (max-height: 520px) {
+  body { padding: 0; overflow: hidden; }
+  #view-camera.screen { max-width: none; padding: 0; }
+  .stage { position: fixed; inset: 0; z-index: 0; aspect-ratio: auto; border: 0; border-radius: 0; box-shadow: none; }
+  .topbar {
+    position: fixed; z-index: 2; margin: 0; top: max(8px, env(safe-area-inset-top));
+    left: max(10px, env(safe-area-inset-left)); right: calc(max(10px, env(safe-area-inset-right)) + 186px);
+  }
+  .title, .stats .chip { background: rgba(11, 12, 26, .65); }
+  .title { padding: 4px 6px 4px 12px; border-radius: 999px; }
+  .badge { top: calc(max(8px, env(safe-area-inset-top)) + 40px); left: max(12px, env(safe-area-inset-left)); }
+  .hint { top: calc(max(8px, env(safe-area-inset-top)) + 40px); }
+  .stage-tools { right: calc(max(10px, env(safe-area-inset-right)) + 186px); bottom: max(10px, env(safe-area-inset-bottom)); }
+  .controls {
+    position: fixed; z-index: 2; margin: 0; width: 170px; display: flex; flex-direction: column; gap: 8px;
+    right: max(10px, env(safe-area-inset-right)); top: max(8px, env(safe-area-inset-top));
+  }
+  .btn.big { min-height: 48px; font-size: .95rem; }
+  .btn.ghost { background: rgba(11, 12, 26, .7); }
+  .status {
+    position: fixed; z-index: 2; margin: 0; max-width: 34vw; font-size: .78rem; padding: 4px 10px; border-radius: 10px;
+    left: max(12px, env(safe-area-inset-left)); bottom: max(12px, env(safe-area-inset-bottom)); background: rgba(11, 12, 26, .65);
+  }
+  .warning {
+    position: fixed; z-index: 3; margin: 0; left: 50%; transform: translateX(-50%); top: calc(max(8px, env(safe-area-inset-top)) + 84px);
+    width: min(60vw, 440px); padding: 8px 12px; border-radius: 12px; text-align: center; background: rgba(11, 12, 26, .88);
+  }
+  .chat {
+    position: fixed; z-index: 2; width: 170px; right: max(10px, env(safe-area-inset-right));
+    bottom: max(10px, env(safe-area-inset-bottom)); max-height: 70vh; display: flex; flex-direction: column;
+  }
+  .chat[open] { width: min(340px, 45vw); }
+  .chat summary { padding: 10px 14px; }
+  .messages { max-height: 40vh; }
+  .foot { display: none; }
+}

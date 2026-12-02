@@ -65,6 +65,8 @@ public sealed partial class StudioViewModel : ObservableObject
         _phone = phone;
         _web = web;
         _locator = locator;
+        // Before anything below sets properties whose change handlers use it (SelectedSourceKind → UpdatePhonePreview).
+        _phonePreview = new PhonePreview(_locator);
         _devices = devices;
         _encoderProbe = encoderProbe;
         _runner = runner;
@@ -100,7 +102,6 @@ public sealed partial class StudioViewModel : ObservableObject
             StatusMessage = ok ? "Recording saved and finalised. Open it from the Events screen." : "Recording saved, but finalising failed — the file is still playable. See the log.");
         _events.EventChanged += _ => _ui.BeginInvoke(async () => await RefreshEventsAsync());
         _phone.StatusChanged += () => _ui.BeginInvoke(UpdatePhoneStatus);
-        _phonePreview = new PhonePreview(_locator);
         _phonePreview.Frame += OnPreviewFrame;
         _phonePreview.Ended += () => _ui.BeginInvoke(() => { if (!IsLive) PreviewImage = null; });
 
@@ -331,6 +332,7 @@ public sealed partial class StudioViewModel : ObservableObject
     /// </summary>
     private void UpdatePhonePreview()
     {
+        if (_phonePreview is null) return; // during construction
         var want = IsPhone && !IsLive && _phone.Status.Connected && _locator.FindFfmpeg() is not null;
         if (!want)
         {

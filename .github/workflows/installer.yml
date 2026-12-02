@@ -53,7 +53,7 @@ jobs:
         with:
           name: EventStudio-Setup
           path: installer/Output/EventStudio-Setup-[0-9]*.exe
-          retention-days: 30
+          retention-days: 7
 
       - name: Install, upgrade, uninstall; per-user without admin (AT-M3 #5, D-041)
         timeout-minutes: 12
@@ -68,4 +68,4 @@ jobs:
         with:
           name: installer-test-logs
           path: installer-out
-          retention-days: 14
+          retention-days: 5

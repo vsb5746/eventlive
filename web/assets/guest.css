@@ -234,3 +234,16 @@ footer img { max-height: 32px; max-width: 120px; object-fit: contain; }
   *, *::before, *::after { animation-duration: .01s !important; animation-iteration-count: 1 !important; transition: none !important; }
 }
 .actions { margin: 20px 0 0; }
+
+/* Phone held sideways while the video plays: the player fills the screen (no title above it, no rounded frame), like
+   a video app; reactions and chat follow below. The picture is never cropped. :has() is in Safari 15.4+ and Chrome 105+;
+   older browsers keep the normal layout. */
+@media (orientation: landscape) and (max-height: 520px) {
+  body:has(#view-player:not([hidden])) .hero { display: none; }
+  body:has(#view-player:not([hidden])) main { padding-top: 0; }
+  .player {
+    width: 100vw; height: 100vh; height: 100svh; aspect-ratio: auto; margin: 0 calc(50% - 50vw);
+    border: 0; border-radius: 0; box-shadow: none;
+  }
+  video { object-fit: contain; }
+}

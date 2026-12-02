@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.8.1 — 2026-12-02 — Fix: 0.8.0 closed at start-up
+
+- Fix: EventStudio 0.8.0 closed with an error as soon as it started (the new phone preview was used before it was
+  set up). Found by the Windows tests after merging; this release passes them.
+- Phone camera page held sideways: the picture now fills the whole screen with the buttons floating over it, like
+  the phone's camera app (before, it used about 60% of the screen next to a column of buttons). The picture is
+  never cropped — it shows exactly what guests get.
+- Guest page on a phone held sideways: the video now fills the screen like a video app (before, the title pushed it
+  down and its bottom was cut off unless the guest chose full screen). Reactions and chat follow below; upright phones
+  and computers are unchanged.
+
 ## 0.8.0 — 2026-12-02 — Phone camera over WebRTC (the standard way)
 
 - **The phone camera now uses WebRTC**, the technology behind video calls, instead of sending recorded pieces of video.
