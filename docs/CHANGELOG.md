@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.2 — 2026-12-02 — Fix: iPhone camera video not reaching the Studio
+
+- Fix: with an iPhone as the camera, the phone page looked fine but the Studio and guests stayed blank. At Go Live
+  the PC asked the phone twice for a new recording; the iPhone then ran two recordings at once and sent no video.
+  The PC now asks once, and the page never runs two recordings on an iPhone (D-049).
+- iPhone records MP4 (hardware H.264: cooler phone, longer battery) and falls back to WebM by itself if needed. A format
+  is only given up after it fails twice.
+- Front/Back and quality changes on iPhone restart the camera directly (about a second's pause).
+- Better diagnosis in the PC log: each phone recording's first data and totals, and the phone's chosen video format.
+
 ## 0.7.1 — 2026-12-02 — Fix: crash when the mouse left a busy button
 
 - Fix: "'Effect' property does not point to a DependencyObject" errors when the mouse left a button that had just been

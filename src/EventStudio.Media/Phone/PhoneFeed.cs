@@ -26,6 +26,7 @@ public sealed class PhoneFeed(ILogger<PhoneFeed>? logger = null) : IPhoneVideoSi
 
     private readonly ILogger _logger = (ILogger?)logger ?? NullLogger.Instance;
     private readonly SemaphoreSlim _io = new(1, 1);
+    private readonly Lock _freshLock = new();
     private readonly Queue<(int Index, byte[] Data)> _pending = new();
     private long _generation;
     private int _chunkIndex;
@@ -110,6 +111,10 @@ public sealed class PhoneFeed(ILogger<PhoneFeed>? logger = null) : IPhoneVideoSi
                 var headerLength = PhoneStreamHeader.HeaderLength(bytes);
                 _header = headerLength > 0 ? bytes[..headerLength] : null;
                 if (_header is null) _logger.LogWarning("Phone stream {Generation}: unknown container ({Mime})", generation, _mime);
+                // Diagnosis (D-049): shows whether a phone's recorder delivers data at all, and when.
+                _logger.LogInformation("Phone stream {Generation}: first chunk {Bytes} bytes after {Ms} ms, header {Header} bytes",
+                    generation, bytes.Length, (long)(DateTimeOffset.UtcNow - (_connectedAt ?? DateTimeOffset.UtcNow)).TotalMilliseconds,
+                    headerLength);
             }
             Interlocked.Add(ref _bytes, bytes.Length);
             _lastDataAt = DateTimeOffset.UtcNow;
@@ -135,7 +140,13 @@ public sealed class PhoneFeed(ILogger<PhoneFeed>? logger = null) : IPhoneVideoSi
         _io.Wait();
         try
         {
-            if (generation != _generation) return;
+            if (generation != _generation)
+            {
+                _logger.LogInformation("Phone camera stream {Generation} ended (replaced)", generation);
+                return;
+            }
+            _logger.LogInformation("Phone camera stream {Generation}: {Chunks} chunk(s), {Bytes} bytes", generation, _chunkIndex,
+                Interlocked.Read(ref _bytes));
             _connected = false;
             _pending.Clear();
             _freshRequestedAt = null;
@@ -249,8 +260,21 @@ public sealed class PhoneFeed(ILogger<PhoneFeed>? logger = null) : IPhoneVideoSi
         return request;
     }
 
+    private long _freshAskedGeneration = -1;
+    private long _freshAskedAtTicks;
+
     private void RaiseFreshStreamRequested()
     {
+        // One request per recording: at Go Live both the encoder (mid-stream attach) and the master recording ask at
+        // once, and two requests made the phone start two recordings, which iPhone can't run together (D-049).
+        var gen = Interlocked.Read(ref _generation);
+        var now = Environment.TickCount64;
+        lock (_freshLock)
+        {
+            if (_freshAskedGeneration == gen && now - _freshAskedAtTicks < (long)FreshStreamWait.TotalMilliseconds + 1000) return;
+            _freshAskedGeneration = gen;
+            _freshAskedAtTicks = now;
+        }
         try { FreshStreamRequested?.Invoke(); }
         catch (Exception ex) { _logger.LogWarning(ex, "Fresh stream request failed"); }
     }

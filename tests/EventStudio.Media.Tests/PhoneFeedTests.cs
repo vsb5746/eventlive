@@ -193,6 +193,33 @@ public class PhoneFeedTests
     }
 
     [Fact]
+    public async Task Go_live_asks_the_phone_for_one_new_recording_not_two()
+    {
+        // D-049: the encoder (mid-stream) and the master recording both need a fresh recording at Go Live. Two requests
+        // made iPhone start two recordings at once, and neither delivered video.
+        var ct = TestContext.Current.CancellationToken;
+        var feed = new PhoneFeed { FreshStreamWait = TimeSpan.FromMinutes(1) };
+        var requests = 0;
+        feed.FreshStreamRequested += () => requests++;
+        var gen1 = await feed.BeginStreamAsync("video/webm", ct);
+        await feed.WriteAsync(gen1, Chunk0, ct);
+        await feed.WriteAsync(gen1, Fragment(1), ct);
+
+        await feed.Attach(new MemoryStream());
+        feed.StartRecording(Directory.CreateTempSubdirectory("es-phonerec").FullName);
+        requests.Should().Be(1);
+
+        var gen2 = await feed.BeginStreamAsync("video/webm", ct);
+        await feed.WriteAsync(gen2, Chunk0, ct);
+        await feed.Attach(new MemoryStream());
+        await feed.WriteAsync(gen2, Fragment(1), ct);
+        await feed.Attach(new MemoryStream()); // FFmpeg restarts mid-recording: a new recording is asked for again
+        await feed.WriteAsync(gen2, Fragment(2), ct);
+        requests.Should().Be(2);
+        feed.StopRecording();
+    }
+
+    [Fact]
     public async Task A_new_recording_right_after_the_old_one_ends_is_a_planned_switch()
     {
         var ct = TestContext.Current.CancellationToken;
