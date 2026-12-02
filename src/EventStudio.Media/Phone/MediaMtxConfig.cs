@@ -80,6 +80,6 @@ public static class MediaMtxConfig
         sb.AppendLine("  overridePublisher: true"); // a reconnecting phone replaces its old session
         sb.AppendLine("paths:");
         sb.AppendLine($"  {PathName}: {{}}");
-        return sb.ToString();
+        return sb.ToString().ReplaceLineEndings("\n"); // the same file on every OS
     }
 }

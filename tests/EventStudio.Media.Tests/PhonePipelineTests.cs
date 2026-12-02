@@ -62,6 +62,9 @@ public sealed class PhonePipelineTests : IAsyncLifetime
         var ct = TestContext.Current.CancellationToken;
         var relay = await StartRelayAsync(ct);
         Assert.SkipWhen(!HasMuxer("whip"), "FFmpeg build without the WHIP muxer");
+        // The Windows FFmpeg's DTLS (Schannel) can't complete the handshake with MediaMTX (0x80090331). Only the test
+        // "phone" is affected: phones use their browser's WebRTC. Linux CI runs this; Windows E2E drives Edge.
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "FFmpeg's WHIP muxer on Windows can't do the DTLS handshake");
 
         // The web server's part (pairing check aside): relay the offer/answer, as /camera/whip does.
         using var shim = new WhipShim(relay);
