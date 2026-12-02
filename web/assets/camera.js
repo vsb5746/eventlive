@@ -15,30 +15,32 @@
     } catch (e) { /* nothing more we can do */ }
   }
   window.addEventListener('error', function (e) {
-    report('error: ' + (e.message || e) + ' @' + (e.filename || '').split('/').pop() + ':' + (e.lineno || 0));
+    report('error: ' + (e.message || e) + ' @' + (e.filename || '').split('/').pop() + ':' + (e.lineno || 0) +
+      (e.error && e.error.stack ? ' ' + String(e.error.stack).slice(0, 300) : ''));
   });
   window.addEventListener('unhandledrejection', function (e) { report('promise: ' + (e.reason && e.reason.message || e.reason)); });
   var CHUNK_MS = 1000;
   var BACKLOG_WARN = 4 * 1024 * 1024;   // ~4 s of 1080p waiting to be sent
   var BACKLOG_DROP = 10 * 1024 * 1024;  // give up on 1080p and fall back to 720p
-  // WebM first: Chromium delivers WebM every timeslice but holds MP4 back until the recording stops (measured,
-  // Chromium 2026). Safari only records MP4 and delivers it per timeslice.
-  var MIME_PREFERENCE = [
-    'video/webm;codecs=h264,opus',           // Android Chrome, usually hardware-encoded
-    'video/webm;codecs=vp8,opus',
-    'video/webm',
-    'video/mp4;codecs=avc1.42E01E,mp4a.40.2', // iPhone Safari
-    'video/mp4'
-  ];
+  // Apple WebKit (every iPhone browser, Mac Safari) runs only one MediaRecorder at a time in practice: a second one
+  // started while the first still records delivers nothing (seen on iOS 18.7, D-049). It also encodes MP4/H.264 in
+  // hardware, while its WebM/VP8 is software (hot phone, flat battery).
+  var APPLE = navigator.vendor === 'Apple Computer, Inc.' || /iP(hone|ad|od)/.test(navigator.userAgent);
+  // Chromium: WebM first — it delivers WebM every timeslice but holds MP4 back until the recording stops (measured,
+  // Chromium 2026). Apple: MP4 first (hardware H.264, delivered per timeslice); the stall check falls back to WebM.
+  var WEBM = ['video/webm;codecs=h264,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
+  var MP4 = ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4'];
+  var MIME_PREFERENCE = APPLE ? MP4.concat(WEBM) : WEBM.concat(MP4);
   var STALL_MS = 3500;          // no chunk this long after starting → this format doesn't stream here
-  var badMimes = {};
+  var STALL_STRIKES = 2;        // a format is given up only after stalling twice (one stall can be a hiccup)
+  var badMimes = {}, stalls = {};
   var QUALITY = {
     '720': { width: 1280, height: 720, bps: 3000000 },
     '1080': { width: 1920, height: 1080, bps: 6000000 }
   };
 
   var state = 'scheduled', facing = 'environment', micMuted = false;
-  var stream = null, recorder = null, socket = null, hub = null, wakeLock = null;
+  var stream = null, recorder = null, socket = null, hub = null, wakeLock = null, active = [], chunksTold = 0;
   var wantCamera = false, retryTimer = null, retryDelay = 2000, backlogTimer = null, silentCtx = null;
 
   // ---------------------------------------------------------------- start-up
@@ -196,6 +198,14 @@
     }
     var r = recorder;
     var chunks = 0;
+    setSwitching(false);
+    if (APPLE) {
+      // Safety net: never leave another recorder running next to this one (see APPLE above).
+      active.forEach(function (o) { if (o !== r && o.state !== 'inactive') { try { o.stop(); } catch (e) { /* stopped */ } } });
+      active = [];
+    }
+    active.push(r);
+    r.addEventListener('stop', function () { active = active.filter(function (o) { return o !== r; }); });
     r.ondataavailable = function (e) {
       if (e.data && e.data.size > 0) chunks++;
       // Each recorder sends only to its own connection: during a switch the old one still flushes its last chunk.
@@ -204,12 +214,16 @@
     // Safety net: a format that doesn't deliver chunks while recording can't stream live — try the next one.
     setTimeout(function () {
       if (recorder !== r || chunks >= 2) return;
+      stalls[mime] = (stalls[mime] || 0) + 1;
+      report('stall: ' + mime + ' sent ' + chunks + ' chunk(s) in ' + (STALL_MS + CHUNK_MS) + ' ms (strike ' + stalls[mime] + ')');
+      if (stalls[mime] < STALL_STRIKES) { newRecording(); return; } // try the same format once more
       badMimes[mime] = true;
       if (pickMime()) { warn('Switching video format for live streaming…'); newRecording(); }
       else warn('This browser holds the video back while recording, so live streaming may lag. Try Chrome or Safari.');
     }, STALL_MS + CHUNK_MS);
     r.onerror = function () { warn('Recording stopped unexpectedly — restarting.'); reconnectSoon(); };
     r.start(CHUNK_MS);
+    if (chunksTold < 3) { chunksTold++; report('recording ' + (r.mimeType || mime) + ' (' + (APPLE ? 'apple' : 'other') + ')'); }
     recordingStartedAt = Date.now();
     var t = stream.getVideoTracks()[0].getSettings();
     setStatus('Sending ' + (t.width && t.height ? t.width + '×' + t.height : '') + (t.frameRate ? ' @ ' + Math.round(t.frameRate) + ' fps' : '') + ' to EventStudio.');
@@ -227,6 +241,7 @@
 
   function stopCamera() {
     wantCamera = false;
+    setSwitching(false);
     clearTimeout(retryTimer);
     var ws = socket;
     socket = null;
@@ -249,6 +264,7 @@
   }
 
   function reconnectSoon() {
+    setSwitching(false);
     stopRecorder();
     if (socket) { var ws = socket; socket = null; try { ws.close(); } catch (e) { /* ignore */ } }
     if (!wantCamera) return;
@@ -262,17 +278,26 @@
     retryDelay = Math.min(retryDelay * 2, 10000);
   }
 
-  var recordingStartedAt = 0;
+  var recordingStartedAt = 0, switching = false, switchTimer = null;
   function newRecording() {
     // The PC started its encoder mid-stream and needs the start of a recording (a keyframe): same camera, new recording.
     if (!wantCamera || !stream) return;
-    if (Date.now() - recordingStartedAt < 3000) return; // the encoder and the recording may both ask at Go Live
+    // One switch at a time: the encoder and the recording may both ask at Go Live (two at once broke iPhone, D-049).
+    if (switching || Date.now() - recordingStartedAt < 3000) return;
+    recordingStartedAt = Date.now();
     switchRecording(stream);
+  }
+  function setSwitching(on) {
+    switching = on;
+    clearTimeout(switchTimer);
+    if (on) switchTimer = setTimeout(function () { switching = false; }, 10000); // never stuck
   }
 
   // Start a new recording on a new connection, and retire the old recording only once the new one is sending: the PC
   // sees a planned switch and changes over at once (D-048).
   function switchRecording(fresh) {
+    if (APPLE) { switchRecordingInTurn(fresh); return; }
+    setSwitching(true);
     var oldWs = socket, oldRec = recorder, oldStream = stream;
     var oldOnClose = oldWs && oldWs.onclose, oldOnError = oldRec && oldRec.onerror;
     if (oldWs) oldWs.onclose = null;
@@ -289,6 +314,7 @@
       if (oldStream && oldStream !== fresh) oldStream.getTracks().forEach(function (t) { t.stop(); });
     }, function () {
       // New connection failed: keep the recording that was working, if it still is.
+      setSwitching(false);
       if (retired || !oldWs || oldWs.readyState !== WebSocket.OPEN || !oldRec || oldRec.state !== 'recording') return false;
       retired = true;
       socket = oldWs; recorder = oldRec; stream = oldStream;
@@ -301,21 +327,54 @@
     });
   }
 
+  // Apple: stop the old recording first (its last chunk still goes out), then start the new one. The PC waits up to
+  // 2 s for the next recording (SwitchGrace), so this is still a planned switch, just with a short pause (D-049).
+  function switchRecordingInTurn(fresh) {
+    setSwitching(true);
+    var oldWs = socket, oldRec = recorder, oldStream = stream;
+    if (oldWs) oldWs.onclose = null;
+    if (oldRec) oldRec.onerror = null;
+    recorder = null;
+    socket = null;
+    clearInterval(backlogTimer);
+    var done = false;
+    function next() {
+      if (done) return;
+      done = true;
+      if (oldStream && oldStream !== fresh) oldStream.getTracks().forEach(function (t) { t.stop(); });
+      stream = fresh;
+      if ($('preview').srcObject !== fresh) $('preview').srcObject = fresh;
+      if (!wantCamera) { setSwitching(false); if (oldWs) oldWs.close(1000); return; }
+      // The new connection opens before the old one closes, so the PC sees a switch, not a lost phone.
+      openSocket(function () { setTimeout(function () { if (oldWs) oldWs.close(1000); }, 300); });
+    }
+    if (oldRec && oldRec.state !== 'inactive') {
+      oldRec.onstop = function () { setTimeout(next, 100); }; // after the final chunk was handed to the socket
+      try { oldRec.stop(); } catch (e) { next(); }
+      setTimeout(next, 1500); // in case onstop never comes
+    } else {
+      next();
+    }
+  }
+
   function restartRecording() {
     // New quality or camera: a new recording (new container) is sent; the PC switches over by itself (D-048).
     // Open the new camera first and swap only when it's ready, so the gap is just the switch itself.
-    if (!wantCamera) return;
+    if (!wantCamera || switching) return;
+    // iPhone can't open a second camera next to the first (opening it ends the first one): go the slow way at once.
+    if (APPLE) { restartSlowly(); return; }
     openCamera().then(function (fresh) {
       if (!wantCamera) { fresh.getTracks().forEach(function (t) { t.stop(); }); return; }
       fresh.getVideoTracks()[0].onended = function () { if (wantCamera) { warn('The camera stopped (another app may be using it).'); reconnectSoon(); } };
       switchRecording(fresh);
-    }).catch(function () {
-      // Some phones (iPhone) can't open a second camera while one is in use: switch the slow way.
-      stopRecorder();
-      if (socket) { var ws = socket; socket = null; ws.onclose = null; ws.close(1000); }
-      stopTracks();
-      startCamera();
-    });
+    }).catch(restartSlowly); // some phones can't open a second camera while one is in use
+  }
+  function restartSlowly() {
+    stopRecorder();
+    if (socket) { var ws = socket; socket = null; ws.onclose = null; ws.close(1000); }
+    if (stream) stream.getVideoTracks().forEach(function (t) { t.onended = null; });
+    stopTracks();
+    startCamera();
   }
 
   function watchBacklog() {
