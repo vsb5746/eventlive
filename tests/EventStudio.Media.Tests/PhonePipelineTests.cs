@@ -151,6 +151,28 @@ public sealed class PhonePipelineTests : IAsyncLifetime
             Exception? exception, Func<TState, Exception?, string> formatter) => Lines.Enqueue(formatter(state, exception));
     }
 
+    [Fact]
+    public async Task Studio_previews_the_phone_before_going_live()
+    {
+        // D-051: a connected phone shows in the Studio before Go Live (small MJPEG picture from the relay).
+        var ct = TestContext.Current.CancellationToken;
+        var relay = await StartRelayAsync(ct);
+        var sample = Path.Combine(AppContext.BaseDirectory, "Assets", "phone-rotation.webm");
+        using var phone = StartFfmpeg(["-re", "-stream_loop", "3", "-i", sample, "-c", "copy", "-f", "rtsp", "-rtsp_transport", "tcp", relay.LocalPublishUrl]);
+        await WaitForAsync(() => relay.Status.Connected, ct);
+
+        await using var preview = new PhonePreview(Locator);
+        var frames = new System.Collections.Concurrent.ConcurrentBag<byte[]>();
+        preview.Frame += frames.Add;
+        preview.Start(relay.ReadUrl);
+        await WaitForAsync(() => frames.Count >= 5, ct, because: () => $"{frames.Count} frames");
+        frames.Should().OnlyContain(f => f.Length > 1000 && f[0] == 0xFF && f[1] == 0xD8, "JPEG pictures");
+        await WaitForAsync(() => relay.Status.FeedingPipeline, ct);
+        await preview.StopAsync();
+        preview.IsRunning.Should().BeFalse();
+        phone.Kill();
+    }
+
     private static SysProcess StartFfmpeg(string[] args)
     {
         var psi = new ProcessStartInfo(Locator.RequireFfmpeg()) { RedirectStandardError = true, RedirectStandardInput = true };

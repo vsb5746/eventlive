@@ -145,6 +145,19 @@ public static class PipelineBuilder
             : ["-hide_banner", "-loglevel", "warning", "-y", "-i", source, "-map", "0", "-c", "copy", target],
         null, target, false);
 
+    /// <summary>
+    /// Studio preview of the phone before going live (FR-PHONE-04, D-051): a small, low-rate MJPEG picture on stdout,
+    /// read from the local WebRTC relay. No audio, no files; stopped at Go Live (the live pipeline previews then).
+    /// </summary>
+    public static FfmpegCommand BuildPhonePreview(string relayUrl, int width = 640, int fps = 5)
+    {
+        if (!relayUrl.StartsWith("rtsp://127.0.0.1:", StringComparison.Ordinal)) throw new ArgumentException("The phone preview reads the relay on this PC only.");
+        return new FfmpegCommand(
+            ["-hide_banner", "-loglevel", "warning", "-rtsp_transport", "tcp", "-i", relayUrl, "-an",
+             "-vf", $"fps={I(fps)},scale={I(width)}:-2,format=yuvj420p", "-c:v", "mjpeg", "-q:v", "6", "-f", "mjpeg", "pipe:1"],
+            null, null, PreviewOnStdout: true);
+    }
+
     /// <summary>One master file per pipeline start; names sort in time order (finalising joins them in that order).</summary>
     public static string MasterFileName(DateTimeOffset startedAt) =>
         $"master_{startedAt.UtcDateTime.ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture)}.mp4";

@@ -36,7 +36,7 @@ folders and run `EventStudio.exe` — also no administrator needed, same firewal
 2. Press **Pair phone**. A QR code appears (it works once, for 10 minutes).
 3. Scan it with the phone's normal camera app. The EventStudio camera page opens in Safari (iPhone) or Chrome (Android).
    Allow the camera and microphone when asked.
-4. On the phone press **Start camera**. The Studio shows "Phone sending video".
+4. On the phone press **Start camera**. The Studio shows "Phone sending video" and the phone's picture.
 5. Press **Go live** — on the phone (it asks you to confirm consent) or on the PC.
 6. During the event the phone can also do **Be right back**, **End event**, see how many are watching, and delete/pin
    chat messages or post as the host.

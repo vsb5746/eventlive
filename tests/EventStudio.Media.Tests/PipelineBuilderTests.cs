@@ -200,6 +200,17 @@ public class PipelineBuilderTests
     }
 
     [Fact]
+    public void Phone_preview_is_a_small_picture_from_the_relay_on_this_pc()
+    {
+        var c = PipelineBuilder.BuildPhonePreview(PhoneUrl);
+        c.PreviewOnStdout.Should().BeTrue();
+        c.MasterPath.Should().BeNull();
+        c.HlsPlaylistPath.Should().BeNull();
+        c.Arguments.Should().ContainInOrder("-rtsp_transport", "tcp", "-i", PhoneUrl, "-an", "-vf", "fps=5,scale=640:-2,format=yuvj420p", "-c:v", "mjpeg");
+        FluentActions.Invoking(() => PipelineBuilder.BuildPhonePreview("rtsp://10.0.0.5:8554/phone")).Should().Throw<ArgumentException>();
+    }
+
+    [Fact]
     public void Phone_without_microphone_records_video_only() =>
         PipelineBuilder.BuildLive(Dshow() with { Source = new SourceSpec { Kind = SourceKind.Phone, Url = PhoneUrl } }, Out)
             .Arguments.Should().ContainInOrder("-map", "0:v", "-c", "copy").And.NotContain("1:a");

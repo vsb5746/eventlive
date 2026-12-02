@@ -42,6 +42,8 @@ public sealed partial class StudioViewModel : ObservableObject
     private readonly ILogger<StudioViewModel> _logger;
     private readonly WebHostController _web;
     private readonly PhoneRelay _phone;
+    private readonly PhonePreview _phonePreview;
+    private DateTime _phonePreviewStarted;
     private readonly FfmpegLocator _locator;
     private readonly DispatcherTimer _health;
     private readonly Dispatcher _ui;
@@ -98,6 +100,9 @@ public sealed partial class StudioViewModel : ObservableObject
             StatusMessage = ok ? "Recording saved and finalised. Open it from the Events screen." : "Recording saved, but finalising failed — the file is still playable. See the log.");
         _events.EventChanged += _ => _ui.BeginInvoke(async () => await RefreshEventsAsync());
         _phone.StatusChanged += () => _ui.BeginInvoke(UpdatePhoneStatus);
+        _phonePreview = new PhonePreview(_locator);
+        _phonePreview.Frame += OnPreviewFrame;
+        _phonePreview.Ended += () => _ui.BeginInvoke(() => { if (!IsLive) PreviewImage = null; });
 
         _clock = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background, (_, _) => OnClockTick(), _ui);
         _health = new DispatcherTimer(TimeSpan.FromSeconds(10), DispatcherPriority.Background, async (_, _) => await CheckHealthAsync(), _ui);
@@ -316,6 +321,31 @@ public sealed partial class StudioViewModel : ObservableObject
     }
 
     partial void OnSelectedVideoChanged(DeviceOption? value) => _ = LoadCapabilitiesAsync(value?.Device);
+
+    partial void OnSelectedSourceKindChanged(SourceKindOption value) => UpdatePhonePreview();
+    partial void OnIsLiveChanged(bool value) => UpdatePhonePreview();
+
+    /// <summary>
+    /// D-051: show the phone's picture while it is connected and not live, so the shot can be framed before Go Live.
+    /// Stopped while live or testing (that pipeline previews) and when another source is chosen.
+    /// </summary>
+    private void UpdatePhonePreview()
+    {
+        var want = IsPhone && !IsLive && _phone.Status.Connected && _locator.FindFfmpeg() is not null;
+        if (!want)
+        {
+            if (_phonePreview.IsRunning) _ = _phonePreview.StopAsync();
+            return;
+        }
+        // Status updates arrive every second: don't restart a preview that just failed more than every 5 s.
+        if (_phonePreview.IsRunning || DateTime.UtcNow - _phonePreviewStarted < TimeSpan.FromSeconds(5)) return;
+        _phonePreviewStarted = DateTime.UtcNow;
+        try { _phonePreview.Start(_phone.ReadUrl); }
+        catch (Exception ex) when (ex is InvalidOperationException or FileNotFoundException or System.ComponentModel.Win32Exception)
+        {
+            _logger.LogWarning(ex, "Phone preview failed to start");
+        }
+    }
 
     private bool IsAmbiguous(CaptureDevice d) => VideoDevices.Count(v => v.Device?.Name == d.Name) > 1;
 
@@ -622,7 +652,7 @@ public sealed partial class StudioViewModel : ObservableObject
             bmp.Freeze();
             _ui.BeginInvoke(DispatcherPriority.Render, () =>
             {
-                if (IsLive) PreviewImage = bmp;
+                if (IsLive || _phonePreview.IsRunning) PreviewImage = bmp;
                 Interlocked.Exchange(ref _previewPending, 0);
             });
         }
@@ -774,7 +804,8 @@ public sealed partial class StudioViewModel : ObservableObject
             : !s.Connected ? "No phone connected. Press \"Pair phone\" and scan the QR code with the phone."
             : s.LastDataAt is null ? "📱 Phone connected — waiting for video…"
             : $"📱 Phone sending video{(s.MimeType is null ? "" : $" ({s.MimeType})")}, {s.BytesReceived / 1_000_000.0:0} MB received" +
-              (s.FeedingPipeline ? " — on air" : "");
+              (s.FeedingPipeline && IsLive ? " — on air" : "");
+        UpdatePhonePreview();
     }
 
     /// <summary>Phone pressed Go Live (FR-PHONE-04). The phone page has asked for the consent confirmation (PRIV-04).</summary>

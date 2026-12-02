@@ -218,7 +218,7 @@
               <Image Source="{Binding PreviewImage}" Stretch="Uniform" RenderOptions.BitmapScalingMode="LowQuality" />
               <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="{Binding PreviewImage, Converter={StaticResource NoValue}}">
                 <TextBlock Text="&#xE714;" FontFamily="{StaticResource IconFont}" FontSize="46" Foreground="{StaticResource BrandGradient}" HorizontalAlignment="Center" />
-                <TextBlock Text="Your camera appears here when you go live" Foreground="{StaticResource Text3}" Margin="0,10,0,0" />
+                <TextBlock Text="Your camera appears here when you go live (a paired phone shows as soon as it sends)" Foreground="{StaticResource Text3}" Margin="0,10,0,0" />
               </StackPanel>
               <Border Style="{StaticResource Pill}" Background="{StaticResource LiveGradient}" Margin="14" HorizontalAlignment="Left" VerticalAlignment="Top"
                       Visibility="{Binding IsLive, Converter={StaticResource BoolToVis}}">

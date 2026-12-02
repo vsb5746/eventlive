@@ -6,6 +6,7 @@
   It works the same on iPhone and Android, adjusts quality to the connection by itself, and has less delay (D-050).
 - EventStudio now includes **MediaMTX**, a free, open-source media server, which receives the phone's video on the PC.
   It starts and restarts by itself; nothing to set up. The web server still checks the phone is paired.
+- **The Studio shows the phone's picture as soon as it sends**, before you go live, so you can frame the shot (D-051).
 - **Front/Back and 720p/1080p switch instantly** without interrupting the stream (no restart on the PC).
 - The PC can start or restart its encoder at any moment; the phone no longer has to start a new recording.
 - The recording is still the phone's own video, copied without re-encoding (best quality, low CPU).
