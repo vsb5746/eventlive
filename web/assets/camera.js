@@ -312,11 +312,14 @@
   }
 
   function watchOrientation() {
-    var mq = window.matchMedia('(orientation: portrait)');
-    function show() { $('rotate-hint').hidden = !mq.matches || !wantCamera; }
-    if (mq.addEventListener) mq.addEventListener('change', show);
+    // Judge by the video itself, not the screen: with rotation lock on, the screen stays portrait however the
+    // phone is held, but the video's shape is what guests get (a tall video is fitted with black bars).
+    var v = $('preview');
+    // Anything narrower than ~4:3 (upright, or square) gets noticeable black bars in the 16:9 stream.
+    function show() { $('rotate-hint').hidden = !wantCamera || !v.videoWidth || v.videoWidth / v.videoHeight >= 1.25; }
+    v.addEventListener('resize', show);
+    setInterval(show, 1000);
     show();
-    setInterval(show, 2000);
   }
 
   // ---------------------------------------------------------------- controls (FR-PHONE-04)

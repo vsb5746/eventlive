@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.1 — 2026-12-02 — Phone camera: rotation
+
+- Fix: when a phone was turned upright during a stream, the saved recording was stretched out of shape. Phones and
+  network cameras now record into a fixed frame with the picture fitted inside (black bars, never stretched).
+  The phone recording frame follows the stream quality (720p, or 1080p for "Strong"), so a 720p phone isn't upscaled.
+- Phone page: a clear warning while the picture is upright or square ("Guests see a narrow picture — turn the phone
+  sideways; switch off rotation lock"), based on the video itself so it also catches rotation lock.
+- Phone page: the camera switch button now says "Front / Back" (the ⟲ icon looked like "rotate").
+- Guides: rotation lock tips for iPhone and Android.
+
 ## 0.6.0 — 2026-12-01 — Phone as camera (web page, no app)
 
 - **Use a phone as the camera**: Studio → Video source → "Phone camera (web page)" → **Pair phone** shows a QR code.

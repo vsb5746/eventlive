@@ -485,11 +485,16 @@ public sealed partial class StudioViewModel : ObservableObject
                 break;
         }
 
+        // Phone: the recording frame follows the stream quality (the phone sends 720p or 1080p itself); a 720p phone
+        // isn't upscaled to 1080p for nothing (CPU).
+        var frame = SelectedSourceKind.Kind == SourceKind.Phone
+            ? (SelectedPreset.Preset == QualityPreset.Strong ? ResolutionOption.P1080 : ResolutionOption.P720)
+            : SelectedResolution;
         return new StreamProfile
         {
             Source = source,
-            CaptureWidth = SelectedResolution.Width,
-            CaptureHeight = SelectedResolution.Height,
+            CaptureWidth = frame.Width,
+            CaptureHeight = frame.Height,
             Fps = SelectedFps,
             Preset = SelectedPreset.Preset,
             Encoder = Encoder,

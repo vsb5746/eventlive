@@ -34,7 +34,10 @@ public static class PipelineBuilder
 
         // ---- filter graph -------------------------------------------------------------
         var videoBranches = new List<string> { "vlive0" };
-        if (recordMaster) videoBranches.Add("vmaster");
+        // Phones and network cameras can change picture size mid-stream (phone rotated): the master then gets a fixed
+        // frame with the picture fitted inside — FFmpeg would otherwise stretch new frames to the first size.
+        var fitMaster = recordMaster && profile.Source.Kind is SourceKind.Phone or SourceKind.Network;
+        if (recordMaster) videoBranches.Add(fitMaster ? "vmaster0" : "vmaster");
         if (profile.EmitPreview) videoBranches.Add("vprev0");
 
         var vchain = new List<string>();
@@ -65,6 +68,11 @@ public static class PipelineBuilder
             $"[vlive0]scale={I(preset.Width)}:{I(preset.Height)}:force_original_aspect_ratio=decrease," +
             $"pad={I(preset.Width)}:{I(preset.Height)}:(ow-iw)/2:(oh-ih)/2,setsar=1[vlive]",
         };
+        if (fitMaster)
+        {
+            graph.Add($"[vmaster0]scale={I(profile.CaptureWidth)}:{I(profile.CaptureHeight)}:force_original_aspect_ratio=decrease," +
+                      $"pad={I(profile.CaptureWidth)}:{I(profile.CaptureHeight)}:(ow-iw)/2:(oh-ih)/2,setsar=1[vmaster]");
+        }
         if (profile.EmitPreview)
         {
             // yuvj420p: the MJPEG encoder wants full-range input.

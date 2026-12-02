@@ -38,10 +38,13 @@
 
     <div class="stage">
       <video id="preview" playsinline muted autoplay></video>
-      <div id="rotate-hint" class="hint" hidden>Turn the phone sideways for a wide picture</div>
+      <div id="rotate-hint" class="hint" hidden>
+        <b>Guests see a narrow picture.</b> Turn the phone sideways. If the picture doesn't turn, switch off
+        rotation lock (iPhone: Control Center 🔒 · Android: Auto-rotate on).
+      </div>
       <div id="send-badge" class="badge" hidden><span class="dot"></span><span id="send-text">Sending</span></div>
       <div class="stage-tools">
-        <button id="flip" type="button" class="round" aria-label="Switch front/back camera">⟲</button>
+        <button id="flip" type="button" class="pill-btn" aria-label="Switch between front and back camera">Front / Back</button>
         <button id="mute" type="button" class="round" aria-label="Mute microphone">🎙</button>
         <select id="quality" aria-label="Video quality">
           <option value="720">720p HD</option>

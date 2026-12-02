@@ -18,4 +18,8 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- 6 s Chromium MediaRecorder WebM (H.264 + Opus) that changes from 1280x720 to 720x1280 halfway (phone rotated). -->
+    <None Include="Assets\**\*" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

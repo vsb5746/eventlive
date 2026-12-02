@@ -184,4 +184,20 @@ public class PipelineBuilderTests
     [Fact]
     public void Other_sources_keep_stdin_for_the_graceful_quit_key() =>
         PipelineBuilder.BuildLive(Dshow(), Out).InputFromStdin.Should().BeFalse();
+
+    [Theory]
+    [InlineData(SourceKind.Phone, true)]
+    [InlineData(SourceKind.Network, true)]
+    [InlineData(SourceKind.DirectShow, false)]
+    public void Master_keeps_a_fixed_frame_for_sources_that_can_change_size(SourceKind kind, bool fitted)
+    {
+        var p = Dshow() with
+        {
+            Source = new SourceSpec { Kind = kind, VideoDevice = "cam", Url = "rtsp://x/y" },
+            CaptureWidth = 1280, CaptureHeight = 720,
+        };
+        var graph = Graph(PipelineBuilder.BuildLive(p, Out));
+        graph.Contains("[vmaster0]scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1[vmaster]")
+            .Should().Be(fitted, "a rotated phone must not be stretched in the recording");
+    }
 }
