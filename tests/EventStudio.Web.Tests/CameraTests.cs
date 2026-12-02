@@ -138,6 +138,21 @@ public sealed class CameraTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Page_scripts_are_revalidated_so_an_upgrade_takes_effect_at_once()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var phone = NewPhone();
+        var r = await phone.Client.GetAsync("/assets/camera.js", ct);
+        r.StatusCode.Should().Be(HttpStatusCode.OK);
+        r.Headers.CacheControl!.NoCache.Should().BeTrue();
+        var etag = r.Headers.ETag;
+        etag.Should().NotBeNull("unchanged files are answered with 304");
+        using var again = new HttpRequestMessage(HttpMethod.Get, "/assets/camera.js");
+        again.Headers.IfNoneMatch.Add(etag!);
+        (await phone.Client.SendAsync(again, ct)).StatusCode.Should().Be(HttpStatusCode.NotModified);
+    }
+
+    [Fact]
     public async Task Only_camera_pages_may_use_the_camera()
     {
         var ct = TestContext.Current.CancellationToken;

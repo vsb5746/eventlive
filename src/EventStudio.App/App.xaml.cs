@@ -248,15 +248,19 @@ public partial class App : Application
         }
     }
 
+    private readonly HashSet<string> _shownUiErrors = [];
+
     private void OnUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
     {
+        e.Handled = true; // a UI error must never take the stream or the guest web server down
+        Log.Error(e.Exception, "Unhandled UI exception");
+        // Show each kind of error once per session; repeats (e.g. on every mouse move) only go to the log.
+        if (!_shownUiErrors.Add(e.Exception.GetType().FullName + ": " + e.Exception.Message)) return;
         WriteCrashReport(e.Exception);
-        Log.Fatal(e.Exception, "Unhandled UI exception");
         MessageBox.Show(
             $"Something went wrong: {e.Exception.Message}\n\nWhat to do: the details are saved in the logs folder. " +
             "If you were live, check the stream on your phone.",
             "EventStudio", MessageBoxButton.OK, MessageBoxImage.Error);
-        e.Handled = true;
     }
 
     protected override async void OnExit(ExitEventArgs e)

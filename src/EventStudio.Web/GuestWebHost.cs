@@ -104,7 +104,9 @@ public static class GuestWebHost
                 {
                     FileProvider = new PhysicalFileProvider(dir),
                     RequestPath = "/" + folder,
-                    OnPrepareResponse = ctx => ctx.Context.Response.Headers.CacheControl = "public, max-age=3600",
+                    // Revalidate every time (304 when unchanged): after an upgrade phones and guests get the new
+                    // scripts at once instead of mixing a cached old script with a new page.
+                    OnPrepareResponse = ctx => ctx.Context.Response.Headers.CacheControl = "no-cache",
                 });
             }
         }
