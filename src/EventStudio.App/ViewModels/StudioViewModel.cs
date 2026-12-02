@@ -861,5 +861,13 @@ public sealed partial class StudioViewModel : ObservableObject
         var kind = useCamera && VideoDevices.Count > 0 ? SourceKind.DirectShow : SourceKind.TestPattern;
         SelectedSourceKind = SourceKinds.First(s => s.Kind == kind);
         SelectedResolution = ResolutionOption.P720;
+        if (kind == SourceKind.TestPattern)
+        {
+            // The generated pattern plus two 720p encodes ran at ~0.78× real time on the 2-core CI runner, so the
+            // measured delay grew to 17 s (D-055). 480p checks the same path at about half the CPU; the camera
+            // self-test keeps covering 720p.
+            SelectedResolution = new ResolutionOption(854, 480, "480p (854×480)");
+            SelectedPreset = QualityPresets.Weak;
+        }
     }
 }
