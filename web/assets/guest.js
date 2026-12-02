@@ -93,7 +93,10 @@
     currentSrc = i.mediaUrl;
     var isReplay = i.state === 'replay';
     if (useHlsJs) {
-      hls = new window.Hls({ liveSyncDurationCount: 3, enableWorker: true, startPosition: isReplay ? 0 : -1 });
+      // Live: stay ~3 segments behind the edge; after a stall, play up to 10% faster to catch up, and jump back if
+      // more than 6 segments behind — the delay never drifts upwards during a long event (NFR-01, D-054).
+      hls = new window.Hls({ liveSyncDurationCount: 3, liveMaxLatencyDurationCount: 6, maxLiveSyncPlaybackRate: 1.1,
+        enableWorker: true, startPosition: isReplay ? 0 : -1 });
       window.esHls = hls;
       hls.loadSource(i.mediaUrl);
       hls.attachMedia(video);

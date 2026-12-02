@@ -3,13 +3,10 @@ name: Installer test
 # AT-M3 #5 + D-041 on a clean Windows runner, separate from the long E2E run so installer problems neither hide
 # nor are hidden by the playback tests: install, run, upgrade, uninstall (keep / delete data), then
 # "Install for me only" + run + uninstall with administrator rights removed.
-# Runs on pull requests to main and on main (D-044). On main it also publishes the downloadable installer
-# (artifact "EventStudio-Setup", maximum compression); pull requests use fast compression.
+# Runs on pull requests to main (D-044, D-053); the downloadable installer is published by release.yml on main.
+# Results are in the job log (no artifacts: the free plan's artifact storage fills up, D-052).
 on:
   pull_request:
-    branches: [main]
-    paths-ignore: ["docs/**", "**/*.md"]
-  push:
     branches: [main]
     paths-ignore: ["docs/**", "**/*.md"]
   workflow_dispatch:
@@ -39,10 +36,8 @@ jobs:
           if (-not $iscc) { choco install innosetup -y --no-progress; $iscc = & $find }  # the runner image usually has it
           if (-not $iscc) { $iscc = (Get-Command iscc -ErrorAction Stop).Source }
           $v = ([xml](Get-Content Directory.Build.props)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
-          # Downloadable installer (main): smallest file. Test builds: fast compression.
-          $release = "${{ github.ref }}" -eq "refs/heads/main"
-          $compression = if ($release) { "lzma2/max" } else { "lzma2/fast" }
-          & $iscc /Q "/DAppVersion=$v" "/DPublishDir=$PWD\publish" "/DCompression=$compression" installer\EventStudio.iss
+          # Test build: fast compression (release.yml builds the download with maximum compression).
+          & $iscc /Q "/DAppVersion=$v" "/DPublishDir=$PWD\publish" "/DCompression=lzma2/fast" installer\EventStudio.iss
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
           & $iscc /Q "/DAppVersion=$v.1" "/DPublishDir=$PWD\publish" "/DCompression=lzma2/fast" "/FEventStudio-Setup-upgrade-test" installer\EventStudio.iss
           if ($LASTEXITCODE -ne 0) { throw "ISCC (upgrade build) failed" }
@@ -54,20 +49,3 @@ jobs:
           $v1 = Get-ChildItem installer\Output -Filter "EventStudio-Setup-*.exe" | Where-Object { $_.Name -match '^EventStudio-Setup-\d' } | Select-Object -First 1
           $v2 = Get-Item installer\Output\EventStudio-Setup-upgrade-test.exe
           tests/E2E/windows-installer.ps1 -SetupV1 $v1.FullName -SetupV2 $v2.FullName -OutDir "$PWD/installer-out"
-
-      # Uploaded only after the installer passed its tests (D-052); a full artifact store never hides test results.
-      - name: Upload installer (download this to install on a Windows PC/VM)
-        if: github.ref == 'refs/heads/main'
-        uses: actions/upload-artifact@v7
-        with:
-          name: EventStudio-Setup
-          path: installer/Output/EventStudio-Setup-[0-9]*.exe
-          retention-days: 7
-
-      - uses: actions/upload-artifact@v7
-        if: always()
-        continue-on-error: true
-        with:
-          name: installer-test-logs
-          path: installer-out
-          retention-days: 5

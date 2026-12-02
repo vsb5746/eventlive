@@ -38,8 +38,14 @@ function Save-Screenshot([string]$path) {
 
 function Get-Status([string]$url) {
     # curl.exe reports redirects as-is (Invoke-WebRequest throws on a 302 when redirects are disabled).
-    $code = & curl.exe -s -o NUL -w "%{http_code}" --max-time 5 $url
-    return [int]$code
+    # 0 = no answer at all: on the 2-core runner at ~99% CPU while live the first request can take >5 s (D-053), so
+    # try again; any real answer (404, 302, 200, …) is returned at once and judged by the caller.
+    for ($try = 1; $try -le 3; $try++) {
+        $code = [int](& curl.exe -s -o NUL -w "%{http_code}" --max-time 15 $url)
+        if ($code -ne 0) { return $code }
+        Start-Sleep -Seconds 2
+    }
+    return 0
 }
 
 $sourceArg = if ($Source -eq "camera") { "--self-test=camera" } else { "--self-test" }
