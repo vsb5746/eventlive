@@ -328,8 +328,11 @@ public partial class App : Application
                 // Stop FFmpeg cleanly but leave the event Live: on next start the operator can resume (FR-OPS-04).
                 await _host.Services.GetRequiredService<LiveSessionService>().SuspendForShutdownAsync();
                 await _host.Services.GetRequiredService<WebHostController>().StopAsync();
+                // Stop the phone relay explicitly (the job object also ends it if anything below fails, D-056).
+                await _host.Services.GetRequiredService<EventStudio.Media.Phone.PhoneRelay>().DisposeAsync();
                 await _host.StopAsync(TimeSpan.FromSeconds(5));
-                _host.Dispose();
+                // Async: some services (the phone relay) only support asynchronous disposal.
+                if (_host is IAsyncDisposable asyncHost) await asyncHost.DisposeAsync(); else _host.Dispose();
             }
         }
         catch (Exception ex)

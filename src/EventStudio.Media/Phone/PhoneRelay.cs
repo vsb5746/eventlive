@@ -125,6 +125,9 @@ public sealed class PhoneRelay : IPhoneRelay, IAsyncDisposable
                 psi.ArgumentList.Add(config);
                 var p = SysProcess.Start(psi) ?? throw new InvalidOperationException("MediaMTX did not start.");
                 _process = p;
+                // Ends with the app, even after a crash: never leaves the ports taken (D-056).
+                if (OperatingSystem.IsWindows() && !EventStudio.Media.Process.ChildProcessJob.Attach(p))
+                    _logger.LogWarning("Phone relay could not be tied to EventStudio's lifetime");
                 await File.WriteAllTextAsync(Path.Combine(dir, "relay.pid"), $"{p.Id} {Environment.ProcessId}", ct).ConfigureAwait(false);
                 _restart = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 _ = PumpAsync(p.StandardOutput);
