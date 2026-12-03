@@ -42,7 +42,9 @@ internal static class PhoneTcpFallback
     }
 
     /// <param name="target">Local TCP port of the phone relay's ICE-TCP listener, or null while the fallback is off.</param>
-    public static void Use(ListenOptions listen, Func<int?> target, ILogger logger) => listen.Use(next => async ctx =>
+    public static void Use(ListenOptions listen, Func<int?> target, ILogger logger) => listen.Use(Middleware(target, logger));
+
+    internal static Func<ConnectionDelegate, ConnectionDelegate> Middleware(Func<int?> target, ILogger logger) => next => async ctx =>
     {
         if (target() is not { } port) { await next(ctx); return; }
         var input = ctx.Transport.Input;
@@ -65,6 +67,12 @@ internal static class PhoneTcpFallback
             {
                 // Silent client: HTTPS handles it exactly as before (its own handshake timeout applies).
                 await next(ctx);
+                return;
+            }
+            catch (IOException)
+            {
+                // The client left before sending anything (scanners, dropped mobile connections, abandoned preconnects).
+                // Nothing to serve and nothing wrong: without this the web server logs it as an unhandled error.
                 return;
             }
         }
@@ -101,7 +109,7 @@ internal static class PhoneTcpFallback
         await stop.CancelAsync();
         try { await Task.WhenAll(up, down); } catch (Exception ex) when (ex is OperationCanceledException or IOException or SocketException) { }
         ctx.Abort();
-    });
+    };
 
     private static async Task PumpAsync(PipeReader input, NetworkStream to, CancellationToken ct)
     {

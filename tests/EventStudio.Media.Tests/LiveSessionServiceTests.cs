@@ -102,7 +102,9 @@ public class LiveSessionServiceTests
         var dead = Profile with { Source = new SourceSpec { Kind = SourceKind.Network, Url = "rtsp://127.0.0.1:9/none" } };
         var live = new LiveSessionService(store, runner, Locator, paths, NullLogger<LiveSessionService>.Instance)
         {
-            Notifier = notifier, StableAfter = TimeSpan.FromSeconds(4),
+            // A refused RTSP connect hangs on Windows until the watchdog: keep the old 10 s first-frame limit here
+            // (this test is about pausing and recovering, not the D-067 start-up allowance).
+            Notifier = notifier, StableAfter = TimeSpan.FromSeconds(4), StartupTimeout = TimeSpan.FromSeconds(10),
             RestartProfileOverride = p => cameraBack ? Profile : dead,
         };
         var healed = 0;
@@ -171,7 +173,7 @@ public class LiveSessionServiceTests
         await using var runner = new LivePipelineRunner(Locator, paths, NullLoggerFactory.Instance);
         var live = new LiveSessionService(store, runner, Locator, paths, NullLogger<LiveSessionService>.Instance)
         {
-            Notifier = new RecordingNotifier(), StallTimeout = TimeSpan.FromSeconds(3),
+            Notifier = new RecordingNotifier(), StallTimeout = TimeSpan.FromSeconds(3), StartupTimeout = TimeSpan.FromSeconds(3),
         };
         var stalled = new List<SourceKind>();
         live.SourceStalled += (_, kind) => { lock (stalled) stalled.Add(kind); };
@@ -179,6 +181,31 @@ public class LiveSessionServiceTests
         await live.GoLiveAsync(ev.Id, silent, ct);
         await WaitForAsync(() => { lock (stalled) return stalled.Count > 0; }, ct, seconds: 20);
         lock (stalled) stalled[0].Should().Be(SourceKind.Network);
+        await (await live.EndAsync(ct)).WaitAsync(TimeSpan.FromSeconds(60), ct);
+    }
+
+    [Fact]
+    public async Task A_slow_start_gets_more_time_than_a_stall()
+    {
+        // D-067: the first frames may take ~10 s (phone just connected); only a source still silent after the startup
+        // allowance counts as stalled.
+        Assert.SkipWhen(Locator.FindFfmpeg() is null, "FFmpeg not installed");
+        var ct = TestContext.Current.CancellationToken;
+        var paths = new AppPaths(Directory.CreateTempSubdirectory("es-slow").FullName);
+        var store = new FakeStore();
+        var ev = store.Add(new LiveEvent { Title = "Slow", State = EventState.Scheduled });
+        await using var runner = new LivePipelineRunner(Locator, paths, NullLoggerFactory.Instance);
+        var live = new LiveSessionService(store, runner, Locator, paths, NullLogger<LiveSessionService>.Instance)
+        {
+            Notifier = new RecordingNotifier(), StallTimeout = TimeSpan.FromSeconds(2), StartupTimeout = TimeSpan.FromSeconds(8),
+        };
+        var stalls = 0;
+        live.SourceStalled += (_, _) => Interlocked.Increment(ref stalls);
+        var silent = Profile with { Source = new SourceSpec { Kind = SourceKind.Network, Url = "srt://127.0.0.1:39002?mode=listener" } };
+        await live.GoLiveAsync(ev.Id, silent, ct);
+        await Task.Delay(5000, ct);
+        Volatile.Read(ref stalls).Should().Be(0, "no frames yet, but still within the startup allowance");
+        await WaitForAsync(() => Volatile.Read(ref stalls) > 0, ct, seconds: 20);
         await (await live.EndAsync(ct)).WaitAsync(TimeSpan.FromSeconds(60), ct);
     }
 
@@ -191,12 +218,14 @@ public class LiveSessionServiceTests
         var store = new FakeStore();
         var ev = store.Add(new LiveEvent { Title = "Disk", State = EventState.Scheduled });
         await using var runner = new LivePipelineRunner(Locator, paths, NullLoggerFactory.Instance);
-        var live = new LiveSessionService(store, runner, Locator, paths, NullLogger<LiveSessionService>.Instance);
+        var mirror = new RecordingMirror();
+        var live = new LiveSessionService(store, runner, Locator, paths, NullLogger<LiveSessionService>.Instance) { Mirror = mirror };
 
         await live.GoLiveAsync(ev.Id, Profile, ct);
         await Task.Delay(3000, ct);
         await live.StopMasterRecordingAsync();
         runner.IsRunning.Should().BeTrue("NFR-05: the live stream continues");
+        mirror.Stops.Should().Be(0, "the cloud upload continues too (D-065)");
         runner.CurrentCommand!.MasterPath.Should().BeNull();
         live.MasterRecordingStopped.Should().BeTrue();
         store.Incidents.Should().Contain(i => i.Type == IncidentType.DiskLow);
@@ -289,6 +318,16 @@ public class LiveSessionServiceTests
         }
     }
 
+
+    private sealed class RecordingMirror : ILiveMirror
+    {
+        public int Stops;
+        public void Start(Guid eventId) { }
+        public bool IsActive(Guid eventId) => false;
+        public bool IsReady(Guid eventId) => false;
+        public Task FinishAsync(Guid eventId) => Task.CompletedTask;
+        public Task StopAsync() { Interlocked.Increment(ref Stops); return Task.CompletedTask; }
+    }
     internal sealed class FakeStore : ILiveEventStore
     {
         public Dictionary<Guid, LiveEvent> Events { get; } = [];

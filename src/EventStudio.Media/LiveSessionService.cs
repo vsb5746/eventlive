@@ -16,7 +16,8 @@ public sealed record LiveMarker(Guid EventId, StreamProfile Profile, bool Closed
 /// alive without the operator (G6, NFR-02):
 /// <list type="bullet">
 /// <item>FFmpeg exits unexpectedly → restart with back-off 1, 2, 5, 10, 10… s into the same playlist (FR-LIVE-07).</item>
-/// <item>No new frames for <see cref="StallTimeout"/> (camera unplugged / frozen) → kill and restart (FR-SRC-09).</item>
+/// <item>No new frames for <see cref="StallTimeout"/> (camera unplugged / frozen; <see cref="StartupTimeout"/> before the
+/// first frame) → kill and restart (FR-SRC-09).</item>
 /// <item>Repeated quick failures (device gone) → guests see "We'll be right back"; when the stream has run steadily
 ///   for <see cref="StableAfter"/> it switches back to Live by itself.</item>
 /// <item>Low disk → master recording can be stopped while the live stream continues (NFR-05).</item>
@@ -53,8 +54,9 @@ public sealed class LiveSessionService
     public Func<SourceKind, bool>? SourceReady { get; set; }
 
     /// <summary>
-    /// The stall watchdog fired (no new video frames). For the phone camera the app asks the phone to restart its camera:
-    /// an iPhone can stop its camera while the connection and the sound carry on, which no FFmpeg restart fixes (D-056).
+    /// The stall watchdog fired (no new video frames); the pipeline restarts anyway. For the phone camera the app also
+    /// asks the phone to restart its camera when only sound is arriving — an iPhone can stop its camera while the
+    /// connection and the sound carry on, which no FFmpeg restart fixes (D-056, D-067).
     /// </summary>
     public event Action<Guid, SourceKind>? SourceStalled;
 
@@ -86,6 +88,14 @@ public sealed class LiveSessionService
 
     /// <summary>No new frames for this long while running → treat as stalled (FR-SRC-09).</summary>
     public TimeSpan StallTimeout { get; set; } = TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// D-067: how long a (re)started pipeline may take to its FIRST frame. Reading the phone relay right after the phone
+    /// starts sending, FFmpeg's first frames came about 10 s after the phone started (measured) — exactly the stall
+    /// limit, so a start could be killed just as it began (a real 33-second outage). Stalls after video has started
+    /// are still caught after <see cref="StallTimeout"/>.
+    /// </summary>
+    public TimeSpan StartupTimeout { get; set; } = TimeSpan.FromSeconds(20);
 
     /// <summary>Running this long after a restart = healed (back to Live if auto-paused).</summary>
     public TimeSpan StableAfter { get; set; } = TimeSpan.FromSeconds(10);
@@ -199,7 +209,7 @@ public sealed class LiveSessionService
         if (LiveEventId is not { } eventId || !_runner.IsRunning) return;
         var now = DateTimeOffset.UtcNow;
 
-        if (now - _lastFrameAt > StallTimeout)
+        if (now - _lastFrameAt > (_lastFrame == 0 ? StartupTimeout : StallTimeout))
         {
             _logger.LogWarning("No new video frames for {Seconds:0}s — restarting the pipeline", (now - _lastFrameAt).TotalSeconds);
             _lastFrameAt = now; // don't kill twice
@@ -318,8 +328,8 @@ public sealed class LiveSessionService
             if (!_runner.IsRunning) return;
             _logger.LogWarning("Low disk space: stopping the master recording for {EventId}; live stream continues", eventId);
             await AddIncidentAsync(IncidentType.DiskLow, "Master recording stopped: less than 2 GB free");
+            // The playlist stays open and the new FFmpeg continues it, so the cloud upload (D-065) keeps running.
             await _runner.StopAsync(endPlaylist: false);
-        if (Mirror is { } mirror) await mirror.StopAsync();
             StartPipeline(eventId);
         }
         finally

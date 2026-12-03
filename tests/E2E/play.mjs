@@ -18,6 +18,18 @@ let navigations = 0;
 page.on('framenavigated', f => { if (f === page.mainFrame()) navigations++; });
 
 const result = { url, channel, ok: false };
+
+// Delay: wall-clock of the frame on screen = PROGRAM-DATE-TIME of the first segment + currentTime (runs in the page).
+async function measureLatency() {
+  const v = document.querySelector('video');
+  const h = window.esHls;
+  try {
+    const src = h ? h.url : v.currentSrc;
+    const text = await (await fetch(src, { cache: 'no-store' })).text();
+    const m = text.match(/#EXT-X-PROGRAM-DATE-TIME:(\S+)/);
+    return m ? Math.round(Date.now() - (Date.parse(m[1]) + v.currentTime * 1000)) : null;
+  } catch { return null; }
+}
 try {
   const t0 = Date.now();
   const resp = await page.goto(url, { waitUntil: 'domcontentloaded' });
@@ -33,14 +45,6 @@ try {
   Object.assign(result, await page.evaluate(async () => {
     const v = document.querySelector('video');
     const h = window.esHls;
-    // Delay: wall-clock of the frame on screen = PROGRAM-DATE-TIME of the first segment + currentTime.
-    let latencyMs = null;
-    try {
-      const src = h ? h.url : v.currentSrc;
-      const text = await (await fetch(src, { cache: 'no-store' })).text();
-      const m = text.match(/#EXT-X-PROGRAM-DATE-TIME:(\S+)/);
-      if (m) latencyMs = Math.round(Date.now() - (Date.parse(m[1]) + v.currentTime * 1000));
-    } catch { /* leave null */ }
     return {
       title: document.getElementById('title').textContent,
       currentTime: v.currentTime,
@@ -51,9 +55,9 @@ try {
       liveBadge: !document.getElementById('live-badge').hidden,
       unmuteButtonVisible: !document.getElementById('unmute').hidden,
       player: h ? 'hls.js' : 'native',
-      latencyMs,
     };
   }));
+  result.latencyMs = await page.evaluate(measureLatency);
   await page.screenshot({ path: join(outDir, 'player-live.png') });
 
   // M2: chat as a guest, see the host's message and the viewer count (FR-WEB-05/06).
@@ -76,8 +80,16 @@ try {
   } catch (e) {
     result.chatError = String(e);
   }
-  if (!result.hostMessageSeen || !result.chatRoundTrip) { result.ok = false; result.error = result.error || 'chat check failed'; }
+  // NFR-01 is about the delay guests settle at. On the 2-core runner (browser, FFmpeg and the app share it) the player
+  // can stall at the start and then catch up (D-054), so a first reading above 15 s gets up to 30 s more to come down.
+  result.latencyFirstMs = result.latencyMs;
+  const settleUntil = Date.now() + 30_000;
+  while (result.latencyMs !== null && result.latencyMs > 15_000 && Date.now() < settleUntil) {
+    await page.waitForTimeout(2_000);
+    result.latencyMs = await page.evaluate(measureLatency);
+  }
   result.ok = result.videoWidth > 0 && result.currentTime > 5 && !result.paused && result.liveBadge;
+  if (!result.hostMessageSeen || !result.chatRoundTrip) { result.ok = false; result.error = result.error || 'chat check failed'; }
   if (result.latencyMs !== null && result.latencyMs > 15_000) { result.ok = false; result.error = 'delay above 15 s (NFR-01)'; }
   if (result.firstFrameMs > 10_000) { result.ok = false; result.error = 'first frame took more than 10 s'; }
 

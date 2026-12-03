@@ -14,6 +14,28 @@ public sealed record CloudDeliveryConfig(Uri UploadUrl, Uri MediaUrl, string Upl
         return new CloudDeliveryConfig(up, media, key.Trim());
     }
 
+    /// <summary>
+    /// Why <see cref="From"/> gives no config, in words for the operator; null when it would give one. Problem = the
+    /// operator turned cloud delivery on but it can't work (worth a warning); otherwise it is simply not turned on.
+    /// </summary>
+    public static CloudOffReason? WhyOff(bool enabled, string? uploadUrl, string? mediaUrl, string? key)
+    {
+        if (!enabled)
+        {
+            var setUp = !string.IsNullOrWhiteSpace(uploadUrl) || !string.IsNullOrWhiteSpace(mediaUrl) || !string.IsNullOrWhiteSpace(key);
+            return new CloudOffReason(setUp
+                ? "cloud delivery is set up but not turned on (Settings → Cloud delivery: tick \"Guests download the video from the cloud\", then Save)"
+                : "cloud delivery is not set up (Settings → Cloud delivery)", false);
+        }
+        if (!TryHttps(uploadUrl, out _))
+            return new("cloud delivery is on but the upload address is missing or not https:// (Settings → Cloud delivery)", true);
+        if (!TryHttps(mediaUrl, out _))
+            return new("cloud delivery is on but the media address is missing or not https:// (Settings → Cloud delivery)", true);
+        if (string.IsNullOrWhiteSpace(key))
+            return new("cloud delivery is on but no upload key is saved (Settings → Cloud delivery)", true);
+        return null;
+    }
+
     /// <summary>Only https:// addresses without a query (guests' browsers refuse http media on an https page).</summary>
     public static bool TryHttps(string? text, out Uri uri)
     {
@@ -28,6 +50,9 @@ public sealed record CloudDeliveryConfig(Uri UploadUrl, Uri MediaUrl, string Upl
     /// <summary>scheme://host[:port] guests' players fetch from — added to the guest page's CSP.</summary>
     public string MediaOrigin => MediaUrl.GetLeftPart(UriPartial.Authority);
 }
+
+/// <summary>Why guests watch from the PC instead of the cloud (shown in the Studio and the log at Go Live).</summary>
+public sealed record CloudOffReason(string Text, bool Problem);
 
 /// <summary>Where guests' players should fetch an event's playlist from when it is not the PC (D-065).</summary>
 public interface ICloudMedia
