@@ -257,7 +257,39 @@ public sealed class CloudMirrorTests : IDisposable
         mirror.IsActive(_event).Should().BeFalse();
         mirror.PlaylistUrl(_event).Should().BeNull();
         mirror.Origin.Should().BeNull();
+        mirror.Status.OffReason.Should().NotBeNull("the Studio and the log say why guests watch from the PC");
     }
+
+    [Fact]
+    public void Off_status_carries_the_reason_from_settings()
+    {
+        _config = null;
+        using var mirror = NewMirror();
+        var reason = new CloudOffReason("no key", true);
+        mirror.OffReason = () => reason;
+        mirror.Start(_event);
+        mirror.Status.Active.Should().BeFalse();
+        mirror.Status.OffReason.Should().Be(reason);
+    }
+
+    [Theory]
+    [InlineData(false, "", "", "", false, "not set up")]
+    [InlineData(false, "https://up.example", "https://media.example", "k", false, "not turned on")]
+    [InlineData(true, "http://up.example", "https://media.example", "k", true, "upload address")]
+    [InlineData(true, "https://up.example", "", "k", true, "media address")]
+    [InlineData(true, "https://up.example", "https://media.example", " ", true, "no upload key")]
+    public void Says_why_cloud_delivery_is_off(bool enabled, string up, string media, string key, bool problem, string words)
+    {
+        var why = CloudDeliveryConfig.WhyOff(enabled, up, media, key);
+        why.Should().NotBeNull();
+        why!.Problem.Should().Be(problem);
+        why.Text.Should().Contain(words);
+        CloudDeliveryConfig.From(enabled, up, media, key).Should().BeNull();
+    }
+
+    [Fact]
+    public void No_reason_when_cloud_delivery_works() =>
+        CloudDeliveryConfig.WhyOff(true, "https://up.example", "https://media.example", "k").Should().BeNull();
 
     [Fact]
     public void Event_folder_is_stable_per_key_and_unguessable_without_it()

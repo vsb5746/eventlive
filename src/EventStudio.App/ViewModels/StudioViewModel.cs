@@ -663,8 +663,8 @@ public sealed partial class StudioViewModel : ObservableObject
 
     private string? CloudStatusText(EventStudio.Media.Cloud.CloudMirrorStatus s, DateTimeOffset now)
     {
-        CloudProblem = s.Active && !s.Healthy;
-        if (!s.Active) return null;
+        CloudProblem = s.Active ? !s.Healthy : s.OffReason?.Problem == true;
+        if (!s.Active) return s.OffReason is { } off ? $"🖥️ Guests watch from this PC — {off.Text}." : null;
         if (!s.Healthy)
             return $"⚠️ Cloud uploads are failing — new guests watch from this PC (limited by your upload). {s.LastError}";
         if (s.LastUploadAt is not { } last) return "☁️ Cloud delivery: starting the first upload…";

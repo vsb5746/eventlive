@@ -119,7 +119,8 @@ download from there — any number of guests, about 3 Mbps upload at 720p, about
    - Upload key: from the file you were given (keep it private — anyone with it can upload to the bucket).
 3. Press **Test connection** (should say ✅), then **Save settings**. It applies from the next **Go Live**.
 
-While live, the Studio shows "☁️ Guests watch from the cloud" with the last upload time. If uploads fail for more than
+While live, the Studio shows "☁️ Guests watch from the cloud" with the last upload time. If it shows "🖥️ Guests
+watch from this PC" instead, the message says why (most often: the box isn't ticked, or Save wasn't pressed). If uploads fail for more than
 about 12 seconds it shows a warning and guests switch to watching from the PC by themselves; when uploads work again
 they switch back to the cloud. Chat, reactions and the event page always come from the PC.
 

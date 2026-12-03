@@ -153,7 +153,11 @@ public partial class App : Application
         {
             var secrets = sp.GetRequiredService<ISecretStore>();
             return new EventStudio.Media.Cloud.CloudMirror(new HttpClient { Timeout = TimeSpan.FromSeconds(20) }, paths, secrets,
-                () => CloudConfig(settings, secrets), TimeProvider.System, sp.GetRequiredService<ILogger<EventStudio.Media.Cloud.CloudMirror>>());
+                () => CloudConfig(settings, secrets), TimeProvider.System, sp.GetRequiredService<ILogger<EventStudio.Media.Cloud.CloudMirror>>())
+            {
+                OffReason = () => EventStudio.Core.Media.CloudDeliveryConfig.WhyOff(settings.CloudDelivery, settings.CloudUploadUrl,
+                    settings.CloudMediaUrl, CloudKey(secrets)),
+            };
         });
         builder.Services.AddSingleton<AcmeChallengeStore>();
         builder.Services.AddSingleton<ReachabilityProbe>();
@@ -200,7 +204,7 @@ public partial class App : Application
             var live = _host.Services.GetRequiredService<LiveSessionService>();
             var relay = _host.Services.GetRequiredService<EventStudio.Media.Phone.PhoneRelay>();
             live.SourceReady = kind => kind != EventStudio.Core.Media.SourceKind.Phone || relay.Status.Connected;
-            live.SourceStalled += (_, kind) => { if (kind == EventStudio.Core.Media.SourceKind.Phone) relay.RequestCameraRestart(); };
+            live.SourceStalled += (_, kind) => { if (kind == EventStudio.Core.Media.SourceKind.Phone) relay.OnPipelineStalled(); };
             var cloud = _host.Services.GetRequiredService<EventStudio.Media.Cloud.CloudMirror>(); // D-065
             live.Mirror = cloud;
             // Cloud usable or not any more: guests re-check /info and move to the PC or back to the cloud.
@@ -263,14 +267,16 @@ public partial class App : Application
         }
     }
 
-    /// <summary>Daily housekeeping (FR-REC-04, PRIV-01/03): at startup, then every 24 hours.</summary>
     /// <summary>D-065: the cloud delivery settings, or null while it is off or not fully set up.</summary>
     internal static EventStudio.Core.Media.CloudDeliveryConfig? CloudConfig(AppSettings settings, ISecretStore secrets) =>
         settings.CloudDelivery
-            ? EventStudio.Core.Media.CloudDeliveryConfig.From(true, settings.CloudUploadUrl, settings.CloudMediaUrl,
-                System.Text.Encoding.UTF8.GetString(secrets.GetOrCreate(EventStudio.Media.Cloud.CloudMirror.UploadKeySecret, () => [])))
+            ? EventStudio.Core.Media.CloudDeliveryConfig.From(true, settings.CloudUploadUrl, settings.CloudMediaUrl, CloudKey(secrets))
             : null;
 
+    private static string CloudKey(ISecretStore secrets) =>
+        System.Text.Encoding.UTF8.GetString(secrets.GetOrCreate(EventStudio.Media.Cloud.CloudMirror.UploadKeySecret, () => []));
+
+    /// <summary>Daily housekeeping (FR-REC-04, PRIV-01/03): at startup, then every 24 hours.</summary>
     private static async Task RunRetentionLoopAsync(RetentionService retention)
     {
         while (true)

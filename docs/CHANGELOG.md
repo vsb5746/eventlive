@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.11.2 — 2026-12-03 — Clearer cloud status, faster recovery
+
+- **The Studio says when guests watch from this PC** instead of the cloud, and why (for example "set up but not turned
+  on — tick the box in Settings → Cloud delivery"). The log says it too, at Go Live.
+- **Going live right after the phone connects** no longer risks a false "no video" restart (guests could see "We'll be
+  right back" for about 30 seconds). The first picture may take up to 20 seconds to arrive before the app reacts.
+- **If the stream freezes while the phone is still sending video**, only the PC's video process restarts (about 2
+  seconds) instead of the phone's camera (about 20 seconds).
+- When the PC runs low on disk space during an event, the cloud upload now keeps going (it stopped before, sending
+  guests to the PC).
+- No more red "connection forcibly closed" errors in the log when a device drops its connection to port 443.
+
 ## 0.11.1 — 2026-12-03 — Cloud delivery: smarter fallback, smaller playlist, delete
 
 - Guests now move from the cloud to the PC **only when the cloud really fails** (the PC notices uploads failing for

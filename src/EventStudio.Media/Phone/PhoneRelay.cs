@@ -72,14 +72,48 @@ public sealed class PhoneRelay : IPhoneRelay, IAsyncDisposable
     }
 
     /// <summary>
-    /// No video frames from a connected phone (the live stall watchdog): ask the phone page to restart its camera. An
-    /// iPhone can stop its camera (Control Center, an interruption) while the connection and the sound carry on (D-056).
+    /// No video frames from a connected phone (the live stall watchdog). An iPhone can stop its camera (Control Center,
+    /// an interruption) while the connection and the sound carry on (D-056): then only a camera restart helps. But when
+    /// the phone is still sending video, FFmpeg is the one stuck (D-067): the pipeline restart alone fixes it in about
+    /// 2 seconds, while a camera restart takes the phone about 20. A second stall within a minute restarts the camera.
     /// </summary>
-    public void RequestCameraRestart()
+    public void OnPipelineStalled()
     {
         if (!Status.Connected) return;
-        _logger.LogWarning("No video from the phone although it is connected: asking it to restart its camera");
+        var now = DateTimeOffset.UtcNow;
+        double? kbps;
+        lock (_lock) kbps = Kbps(_samples, now, RateWindow);
+        if (!RestartCamera(kbps, _lastPipelineOnlyRestart, now))
+        {
+            _lastPipelineOnlyRestart = now;
+            _logger.LogWarning("The phone is still sending video ({Kbps:0} kbps): restarting only the pipeline, not the phone's camera", kbps);
+            return;
+        }
+        _logger.LogWarning(kbps is { } k
+            ? "No video from the phone although it is connected ({Kbps:0} kbps arriving): asking it to restart its camera"
+            : "No video from the phone although it is connected: asking it to restart its camera", kbps);
         CameraRestartRequested?.Invoke();
+    }
+
+    /// <summary>Sound alone (Opus) is well below this; any video is well above it.</summary>
+    internal const double VideoKbps = 300;
+    internal static readonly TimeSpan RateWindow = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan PipelineOnlyCooldown = TimeSpan.FromMinutes(1);
+    private DateTimeOffset? _lastPipelineOnlyRestart;
+    private readonly Queue<(DateTimeOffset At, long Bytes)> _samples = new(); // under _lock
+
+    /// <summary>Whether a stall needs the phone's camera restarted (pure, unit-tested).</summary>
+    internal static bool RestartCamera(double? kbps, DateTimeOffset? lastPipelineOnlyRestart, DateTimeOffset now) =>
+        kbps is not { } k || k < VideoKbps || (lastPipelineOnlyRestart is { } last && now - last < PipelineOnlyCooldown);
+
+    /// <summary>What the phone sent over the last <paramref name="window"/>, from the once-a-second byte counts.</summary>
+    internal static double? Kbps(IEnumerable<(DateTimeOffset At, long Bytes)> samples, DateTimeOffset now, TimeSpan window)
+    {
+        var recent = samples.Where(x => now - x.At <= window + TimeSpan.FromSeconds(1)).ToList();
+        if (recent.Count < 2) return null;
+        var (first, last) = (recent[0], recent[^1]);
+        var seconds = (last.At - first.At).TotalSeconds;
+        return seconds < 1 || last.Bytes < first.Bytes ? null : (last.Bytes - first.Bytes) * 8 / seconds / 1000;
     }
     public PhoneFeedStatus Status { get { lock (_lock) return _status; } }
     public string? UnavailableReason { get { lock (_lock) return _unavailable; } }
@@ -278,6 +312,7 @@ public sealed class PhoneRelay : IPhoneRelay, IAsyncDisposable
             if (path is not { } p || !p.TryGetProperty("online", out var online) || !online.GetBoolean())
             {
                 after = before.Connected || before.FeedingPipeline ? new PhoneFeedStatus(false, null, null, null, 0, false) : before;
+                _samples.Clear();
             }
             else
             {
@@ -292,6 +327,9 @@ public sealed class PhoneRelay : IPhoneRelay, IAsyncDisposable
                 var now = DateTimeOffset.UtcNow;
                 after = new PhoneFeedStatus(true, string.IsNullOrEmpty(tracks) ? null : tracks, since,
                     bytes > before.BytesReceived ? now : before.LastDataAt, bytes, readers > 0);
+                if (bytes < before.BytesReceived) _samples.Clear(); // a new phone session counts from 0
+                _samples.Enqueue((now, bytes));
+                while (_samples.Count > 20) _samples.Dequeue();
             }
             _status = after;
         }

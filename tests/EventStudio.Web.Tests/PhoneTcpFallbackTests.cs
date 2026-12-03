@@ -9,6 +9,7 @@ using EventStudio.Data;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace EventStudio.Web.Tests;
@@ -24,6 +25,7 @@ public sealed class PhoneTcpFallbackTests : IAsyncLifetime
     private int _httpsPort;
     private bool _fallbackOn = true;
     private readonly System.Collections.Concurrent.ConcurrentQueue<byte[]> _relayReceived = new();
+    private readonly ErrorLog _errors = new();
 
     /// <summary>RFC 4571 frame (2-byte length) around a 20-byte STUN Binding request with the magic cookie.</summary>
     private static readonly byte[] StunFrame = Frame();
@@ -98,6 +100,7 @@ public sealed class PhoneTcpFallbackTests : IAsyncLifetime
         {
             b.Services.AddSingleton(events);
             b.Services.AddSingleton(paths);
+            b.Logging.AddProvider(_errors);
         });
         await _app.StartAsync();
     }
@@ -178,6 +181,57 @@ public sealed class PhoneTcpFallbackTests : IAsyncLifetime
         try { await s.ReadAsync(buf, ct).AsTask().WaitAsync(TimeSpan.FromSeconds(15), ct); } catch (IOException) { }
         _relayReceived.Should().BeEmpty();
         (await HttpsGetAsync("/healthz", ct)).Should().Be("ok");
+    }
+
+    [Fact]
+    public async Task A_visitor_that_leaves_before_sending_anything_is_not_an_error()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        for (var i = 0; i < 3; i++)
+        {
+            using var tcp = new TcpClient { LingerState = new LingerOption(true, 0) }; // close = reset, like a dropped phone
+            await tcp.ConnectAsync(IPAddress.Loopback, _httpsPort, ct);
+            await Task.Delay(100, ct);
+            tcp.Close();
+        }
+        await Task.Delay(500, ct);
+        _errors.Messages.Should().BeEmpty("a connection reset during the first-bytes check is normal on the internet");
+        (await HttpsGetAsync("/healthz", ct)).Should().Be("ok");
+    }
+
+    [Fact]
+    public async Task A_reset_during_the_first_bytes_check_ends_the_connection_quietly()
+    {
+        // Windows reports a visitor that drops the connection before sending anything as a failed read (seen in a
+        // real log as an unhandled error); Linux reports it as a normal close, so this is checked on the middleware.
+        var input = new System.IO.Pipelines.Pipe();
+        input.Writer.Complete(new Microsoft.AspNetCore.Connections.ConnectionResetException("forcibly closed by the remote host"));
+        var output = new System.IO.Pipelines.Pipe();
+        var ctx = new Microsoft.AspNetCore.Connections.DefaultConnectionContext("c1",
+            new Duplex(input.Reader, output.Writer), new Duplex(output.Reader, input.Writer));
+        var nextCalled = false;
+        var app = PhoneTcpFallback.Middleware(() => 9, NullLogger.Instance)(_ => { nextCalled = true; return Task.CompletedTask; });
+
+        await app(ctx); // must not throw: the web server would log it as an error
+
+        nextCalled.Should().BeFalse("there is nothing for HTTPS to serve");
+        _relayReceived.Should().BeEmpty();
+    }
+
+    private sealed record Duplex(System.IO.Pipelines.PipeReader Input, System.IO.Pipelines.PipeWriter Output) : System.IO.Pipelines.IDuplexPipe;
+
+    /// <summary>Collects error-level log entries (with their exception) from the web host.</summary>
+    private sealed class ErrorLog : ILoggerProvider, ILogger
+    {
+        public System.Collections.Concurrent.ConcurrentQueue<string> Messages { get; } = new();
+        public ILogger CreateLogger(string categoryName) => this;
+        public void Dispose() { }
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Error;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (IsEnabled(logLevel)) Messages.Enqueue(formatter(state, exception) + " " + exception?.GetType().Name);
+        }
     }
 
     private sealed class CameraTestsFactory(DbContextOptions<EventStudioDbContext> o) : IDbContextFactory<EventStudioDbContext>

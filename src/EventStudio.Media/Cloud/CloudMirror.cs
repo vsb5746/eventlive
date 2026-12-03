@@ -18,7 +18,8 @@ public sealed record CloudMirrorStatus(
     DateTimeOffset? LastUploadAt,
     int SegmentsUploaded,
     long BytesUploaded,
-    string? LastError)
+    string? LastError,
+    CloudOffReason? OffReason = null)
 {
     public static readonly CloudMirrorStatus Off = new(false, true, null, 0, 0, null);
 }
@@ -91,6 +92,9 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
     /// <summary>How long <see cref="FinishAsync"/> keeps trying to upload the end of the event.</summary>
     public TimeSpan FinishTimeout { get; set; } = TimeSpan.FromSeconds(60);
 
+    /// <summary>Why cloud delivery is off, for the log and the Studio at Go Live (set by the app from Settings).</summary>
+    public Func<CloudOffReason?>? OffReason { get; set; }
+
     public CloudMirrorStatus Status { get { lock (_lock) return _status; } }
 
     public event Action<CloudMirrorStatus>? StatusChanged;
@@ -133,7 +137,11 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
         _ = StopAsync(); // a different event (or a restart of this one): the old loop ends on its own
         if (_config() is not { } config)
         {
-            SetStatus(CloudMirrorStatus.Off);
+            // Say so: an unticked box or a missing key otherwise looks exactly like working cloud delivery.
+            var why = OffReason?.Invoke() ?? new CloudOffReason("cloud delivery is off", false);
+            _logger.Log(why.Problem ? LogLevel.Warning : LogLevel.Information,
+                "Cloud delivery is off for event {EventId}: {Reason}. Guests watch from this PC", eventId, why.Text);
+            SetStatus(CloudMirrorStatus.Off with { OffReason = why });
             return;
         }
         var run = new Run(eventId, config, _paths.EventLiveDir(eventId), ReadMarker(_paths.EventLiveDir(eventId)));
