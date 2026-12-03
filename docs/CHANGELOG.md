@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.10.1 — 2026-12-03 — Phone camera: safer "‹ Events", clearer log
+
+- While live, tapping **‹ Events** on the camera page now asks first: leaving the page stops the camera, and guests
+  would see "We'll be right back" until it starts again.
+- The log now says **why** the phone ended its video connection (Stop camera pressed, page left or phone locked,
+  network lost, camera restarted after a pause, …), so every "Failed reading RTSP data" warning has a cause next to it.
+- The log no longer shows "undefined" for the PC's address on iPhone (Safari hides it).
+
 ## 0.10.0 — 2026-12-03 — Host page on your phone; signed as "EventStudio Live"
 
 - **Host page on your phone:** create events, share the guest link (and PIN), and turn the same phone into the camera

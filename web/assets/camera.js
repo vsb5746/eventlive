@@ -87,6 +87,11 @@
       $('view-camera').hidden = false;
       $('event-title').textContent = res.body.title;
       $('host-link').hidden = !res.body.host;
+      // Leaving this page ends the phone's video: while on air, guests would see "We'll be right back" (0.10.1).
+      $('host-link').addEventListener('click', function (e) {
+        if (!wantCamera || !(state === 'live' || state === 'paused')) return;
+        if (!window.confirm('Leave the camera?\n\nThis stops the camera — guests see "We\'ll be right back" until you start it again.')) e.preventDefault();
+      });
       setState(res.body.state);
       connectHub();
       watchBattery();
@@ -168,7 +173,7 @@
   }
 
   function watchTrack(t) {
-    t.onended = function () { if (wantCamera && t === currentVideo()) { warn('The camera stopped (another app may be using it).'); reconnectSoon(true); } };
+    t.onended = function () { if (wantCamera && t === currentVideo()) { warn('The camera stopped (another app may be using it).'); reconnectSoon(true, 'the camera ended (another app may be using it)'); } };
     // iOS pauses the camera (muted) e.g. while Control Center is open; the diagnosis goes to the PC's log (D-056).
     var mutedAt = 0;
     t.onmute = function () { if (t === currentVideo()) { mutedAt = Date.now(); report('info: camera paused by the phone (track muted)'); } };
@@ -179,7 +184,7 @@
       report('info: camera resumed after ' + Math.round(paused / 1000) + ' s');
       // After a pause of more than a moment the video often doesn't pick up again on the PC until the camera starts
       // afresh (0.8.2 log: ~25 s until the PC asked). Restart it now: ~2 s gap instead (D-059).
-      if (paused > 2000 && wantCamera) { retryDelay = 500; reconnectSoon(true); }
+      if (paused > 2000 && wantCamera) { retryDelay = 500; reconnectSoon(true, 'restarting the camera after a pause of ' + Math.round(paused / 1000) + ' s'); }
     };
   }
   function currentVideo() { return stream && stream.getVideoTracks()[0]; }
@@ -212,11 +217,11 @@
       if (pc !== peer) return;
       var s = peer.connectionState;
       if (s === 'connected') onConnected(peer);
-      else if (s === 'failed') { report('webrtc failed'); reconnectSoon(); }
+      else if (s === 'failed') { reconnectSoon(false, 'WebRTC connection failed (network)'); }
       else if (s === 'disconnected') {
         // Often recovers by itself (Wi-Fi hiccup); give it a few seconds before starting over.
         clearTimeout(lostTimer);
-        lostTimer = setTimeout(function () { if (pc === peer && peer.connectionState !== 'connected') reconnectSoon(); }, 5000);
+        lostTimer = setTimeout(function () { if (pc === peer && peer.connectionState !== 'connected') reconnectSoon(false, 'network connection lost for 5 s'); }, 5000);
       }
     };
 
@@ -243,15 +248,15 @@
         report('webrtc: no connection after the answer (' + peer.iceConnectionState + ')');
         warn('The PC answered, but the video can\'t get through. On mobile data the PC\'s router must forward port 8189 ' +
           '(UDP and TCP) — see EventStudio Settings → Internet access. On the same Wi-Fi as the PC it works without.');
-        reconnectSoon();
+        reconnectSoon(false, 'no connection 15 s after the answer');
       }, 15000);
     }).catch(function (err) {
       if (pc !== peer) return;
       var msg = err && err.message ? err.message : String(err);
-      if (msg === 'unpaired') { warn('This phone is no longer connected to the event. Scan the QR code in EventStudio again.'); stopCamera(); return; }
+      if (msg === 'unpaired') { warn('This phone is no longer connected to the event. Scan the QR code in EventStudio again.'); stopCamera('no longer paired'); return; }
       report('webrtc offer: ' + msg);
       warn('Could not connect to EventStudio: ' + msg);
-      reconnectSoon();
+      reconnectSoon(false, 'offer refused: ' + msg);
     });
   }
 
@@ -284,12 +289,15 @@
         if (s.type === 'remote-candidate') remote[s.id] = s;
       });
       var l = pair && local[pair.localCandidateId], r = pair && remote[pair.remoteCandidateId];
-      report('info: connected over WebRTC' + (r ? ' to ' + (r.address || r.ip) + ':' + r.port + ' ' + (r.protocol || '') : '') +
+            // Safari hides candidate addresses (privacy): show only what the browser gives.
+      report('info: connected over WebRTC' + (r ? ' to ' + ((r.address || r.ip) ? (r.address || r.ip) + ':' : 'port ') + r.port + ' ' + (r.protocol || '') : '') +
         (l ? ' from a ' + l.candidateType + ' address' : ''));
     }).catch(function () { report('info: connected over WebRTC'); });
   }
 
-  function closePeer() {
+  // reason: why this phone ends its video connection; goes to the PC's log, so every drop there has a cause (0.10.1).
+  function closePeer(reason) {
+    if (pc && reason) report('info: video connection closed by the phone: ' + reason);
     clearTimeout(connectTimer);
     clearTimeout(lostTimer);
     clearInterval(qualityTimer);
@@ -300,10 +308,10 @@
     if (peer) { try { peer.close(); } catch (e) { /* closed */ } }
   }
 
-  function stopCamera() {
+  function stopCamera(reason) {
     wantCamera = false;
     clearTimeout(retryTimer);
-    closePeer();
+    closePeer(reason || 'camera stopped');
     stopTracks();
     releaseWakeLock();
     setStatus('Camera is off.');
@@ -311,8 +319,8 @@
   }
 
   // withNewCamera: the camera itself stopped, open it again too.
-  function reconnectSoon(withNewCamera) {
-    closePeer();
+  function reconnectSoon(withNewCamera, reason) {
+    closePeer(reason || 'reconnecting');
     if (!wantCamera) return;
     if (withNewCamera) stopTracks();
     setStatus('Connection lost — reconnecting in ' + Math.round(retryDelay / 1000) + ' s…');
@@ -350,7 +358,7 @@
     }).catch(function (err) {
       report('camera change: ' + (err && err.message || err));
       warn('Could not switch the camera — restarting it.');
-      reconnectSoon(true);
+      reconnectSoon(true, 'camera switch failed');
     }).then(function () { changing = false; });
   }
 
@@ -393,7 +401,7 @@
           warn('The camera stopped sending — restarting it…');
           stuckChecks = 0;
           retryDelay = 1000;
-          reconnectSoon(true);
+          reconnectSoon(true, 'no new video frames for 6 s');
         }
       }).catch(function () { /* closed */ });
     }, 2000);
@@ -414,7 +422,7 @@
       requestWakeLock();
       if (!pc || !stream || currentVideo().readyState === 'ended') {
         warn('The page was in the background, so the camera paused. Reconnecting…');
-        reconnectSoon(true);
+        reconnectSoon(true, 'back from the background');
       }
     }
   });
@@ -504,7 +512,7 @@
     pill.textContent = s === 'live' ? 'Live' : s === 'paused' ? 'Be right back' : s === 'ended' ? 'Ended' : 'Not live yet';
     $('send-badge').classList.toggle('live', s === 'live');
     if (s === 'ended') {
-      stopCamera();
+      stopCamera('the event ended');
       setStatus('The event has ended. Thank you!');
     }
     updateButtons();
@@ -530,7 +538,7 @@
     p.then(function (msg) { if (msg) warn(msg); }).catch(function (e) { warn(e && e.message ? e.message.replace(/^.*HubException: /, '') : 'Not connected to EventStudio.'); });
   }
 
-  $('camera-toggle').addEventListener('click', function () { if (wantCamera) stopCamera(); else { clearWarn(); startCamera(); } });
+  $('camera-toggle').addEventListener('click', function () { if (wantCamera) stopCamera('Stop camera pressed'); else { clearWarn(); startCamera(); } });
   $('go-live').addEventListener('click', function () {
     if (!wantCamera) { warn('Start the camera first.'); return; }
     // PRIV-04: the same consent confirmation the PC's pre-flight checklist asks for, every time.
@@ -570,10 +578,10 @@
       report('info: the PC asked for a camera restart (no video arriving)');
       warn('EventStudio is not receiving video — restarting the camera…');
       retryDelay = 1000;
-      reconnectSoon(true);
+      reconnectSoon(true, 'the PC asked for a camera restart');
     });
     hub.on('Unpaired', function () {
-      stopCamera();
+      stopCamera('disconnected on the PC');
       showMessage('This phone was disconnected', [text('The camera was disconnected from EventStudio on the PC. To use it again, click '),
         bold('Use a phone as camera'), text(' on the PC and scan the new QR code.')]);
     });
@@ -655,7 +663,7 @@
   }
   function clearWarn() { $('warning').hidden = true; }
 
-  window.addEventListener('pagehide', function () { if (wantCamera) stopCamera(); });
+  window.addEventListener('pagehide', function () { if (wantCamera) stopCamera('page closed or left (or the phone locked)'); });
 
   start();
 })();
