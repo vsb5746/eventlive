@@ -40,6 +40,9 @@ public sealed class WebHostController(
 
     /// <summary>Phone camera pairing of the running web server (FR-PHONE-01); null while it is stopped.</summary>
     public EventStudio.Web.Camera.CameraAccessService? Cameras => _web?.Services.GetService<EventStudio.Web.Camera.CameraAccessService>();
+
+    /// <summary>Host page sign-in (D-062); null while the web server is stopped.</summary>
+    public EventStudio.Web.Host.HostAccessService? Hosts => _web?.Services.GetService<EventStudio.Web.Host.HostAccessService>();
     public string? LastError { get; private set; }
     public bool InternetMode => !string.IsNullOrWhiteSpace(settings.Domain);
 

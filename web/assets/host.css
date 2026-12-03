@@ -1,0 +1,23 @@
+/* Host page (D-062). Builds on camera.css (colours, cards, buttons). */
+.host h1 { font-size: 1.2rem; margin: 0; }
+.logo.small { width: 28px; height: 28px; font-size: .9rem; }
+.panel { background: var(--surface); border: 1px solid var(--stroke); border-radius: var(--radius); padding: 14px 16px; margin: 12px 0; }
+.panel h2 { font-size: 1rem; margin: 0 0 10px; color: var(--text2); text-transform: uppercase; letter-spacing: .06em; }
+.form label { display: flex; flex-direction: column; gap: 4px; font-size: .85rem; color: var(--text2); margin-bottom: 10px; flex: 1; min-width: 0; }
+.form input, .form select {
+  background: var(--surface2); color: var(--fg); border: 1px solid var(--stroke); border-radius: 12px;
+  padding: 11px 12px; font-size: 1rem; width: 100%; min-height: 46px;
+}
+.form .row { display: flex; gap: 10px; }
+.form .btn { width: 100%; }
+.events { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.event { background: var(--surface2); border: 1px solid var(--stroke); border-radius: 14px; padding: 12px 14px; }
+.event-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.event-title { font-size: 1.05rem; overflow-wrap: anywhere; }
+.event-when { margin: 4px 0; }
+.event-link { display: block; color: var(--cyan); font-size: .85rem; overflow-wrap: anywhere; margin: 6px 0; }
+.event-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.event-actions .camera { flex: 1 1 100%; }
+.event-actions .small { flex: 1 1 40%; }
+.note { color: var(--text2); font-size: .85rem; margin: 4px 0; }
+.event-pin { color: var(--amber); font-weight: 600; }

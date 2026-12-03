@@ -5,7 +5,7 @@
 ## Install EventStudio
 
 1. Download **EventStudio-Setup** from the latest green **Installer test** run on `main` (GitHub → Actions), unzip it and
-   run `EventStudio-Setup-x.y.z.exe`. Windows SmartScreen: **More info → Run anyway** (the installer is not signed yet).
+   run `EventStudio-Setup-x.y.z.exe`. Windows SmartScreen: **More info → Run anyway** (the installer is signed as "EventStudio Live", a self-signed certificate; see *Trust the EventStudio Live signature* below).
 2. The installer asks **who to install for**:
    - **Install for all users (recommended)** — needs an administrator once. Installs to Program Files and allows
      guests through Windows Firewall automatically.
@@ -60,6 +60,19 @@ when the page is open again. **Disconnect phone** on the PC stops the phone at o
 Wi-Fi as the PC nothing more is needed; over mobile data the router must forward 8189 to the PC (see the setup guide,
 step 5). Front/Back and 720p/1080p switch instantly while live.
 Optional: on the phone, "Add to Home Screen" gives the camera page an app icon.
+
+## Set up and go live from your phone (host page)
+
+1. In EventStudio on the PC, **Studio → Host page on phone**. A QR code and link appear (works once, for 10 minutes).
+2. Scan it with **your own** phone and tap **Sign in on this device**. The phone stays signed in for 30 days.
+3. On the host page: **Create event** (title, type, start, hours, optional PIN). Each event shows its guest link and
+   PIN — **Share guest link** opens the phone's share sheet (WhatsApp, Messages…), **Copy link** copies it.
+4. **Use this phone as the camera** opens the camera page for that event: **Start camera**, then **Go live**.
+   **‹ Events** goes back to the host page.
+5. Lost the phone or lent it out? On the PC press **Sign out all phones**.
+
+The PC must stay on with EventStudio open (it does the streaming); the host page needs your domain set up (https).
+Editing or deleting events, moderation settings and recordings stay on the PC.
 
 ## Let guests watch from anywhere (one-time setup)
 
@@ -151,6 +164,19 @@ goes live with a test pattern and writes the guest link to `selftest.json` in th
 | – | Preview and sound meters move in the app | |
 
 If something fails, send the newest file from `%ProgramData%\EventStudio\logs\`.
+
+## Trust the EventStudio Live signature (optional, once per PC)
+
+Each release page also has **EventStudio-Live.cer**. On a PC where you install EventStudio, download it next to the
+installer, open PowerShell **as administrator** in that folder and run:
+
+```powershell
+Import-Certificate EventStudio-Live.cer -CertStoreLocation Cert:\LocalMachine\TrustedPublisher
+Import-Certificate EventStudio-Live.cer -CertStoreLocation Cert:\LocalMachine\Root
+```
+
+Windows then shows the publisher as **EventStudio Live** (verified) on that PC. Only trust a certificate you downloaded
+from your own release page. Other PCs still see SmartScreen until a purchased code-signing certificate is used.
 
 ## Troubleshooting
 
