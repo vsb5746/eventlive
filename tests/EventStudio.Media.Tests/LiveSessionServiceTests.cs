@@ -102,7 +102,9 @@ public class LiveSessionServiceTests
         var dead = Profile with { Source = new SourceSpec { Kind = SourceKind.Network, Url = "rtsp://127.0.0.1:9/none" } };
         var live = new LiveSessionService(store, runner, Locator, paths, NullLogger<LiveSessionService>.Instance)
         {
-            Notifier = notifier, StableAfter = TimeSpan.FromSeconds(4),
+            // A refused RTSP connect hangs on Windows until the watchdog: keep the old 10 s first-frame limit here
+            // (this test is about pausing and recovering, not the D-067 start-up allowance).
+            Notifier = notifier, StableAfter = TimeSpan.FromSeconds(4), StartupTimeout = TimeSpan.FromSeconds(10),
             RestartProfileOverride = p => cameraBack ? Profile : dead,
         };
         var healed = 0;
