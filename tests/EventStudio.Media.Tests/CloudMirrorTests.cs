@@ -37,12 +37,16 @@ public sealed class CloudMirrorTests : IDisposable
             if (!File.Exists(Path.Combine(Dir, name))) File.WriteAllBytes(Path.Combine(Dir, name), new byte[100 + n]);
             pl.Append("#EXTINF:2.000000,\n").Append(name).Append('\n');
         }
-        File.WriteAllText(Path.Combine(Dir, PipelineBuilder.PlaylistName), pl.ToString());
+        // Atomic replace like FFmpeg's: the mirror must never see a half-written playlist (CI caught that race).
+        var tmp = Path.Combine(Dir, PipelineBuilder.PlaylistName + ".tmp");
+        File.WriteAllText(tmp, pl.ToString());
+        File.Move(tmp, Path.Combine(Dir, PipelineBuilder.PlaylistName), overwrite: true);
     }
 
     private static async Task Until(Func<bool> condition)
     {
-        for (var i = 0; i < 200 && !condition(); i++) await Task.Delay(20, TestContext.Current.CancellationToken);
+        // Up to 10 s: CI runners can be slow.
+        for (var i = 0; i < 500 && !condition(); i++) await Task.Delay(20, TestContext.Current.CancellationToken);
         condition().Should().BeTrue();
     }
 
@@ -66,7 +70,8 @@ public sealed class CloudMirrorTests : IDisposable
         mirror.Origin.Should().Be("https://media.example.test");
 
         WriteSegments(0, 1, 2);
-        await Until(() => _uploads.Paths.Count == 5);
+        await Until(() => _uploads.Paths.Count >= 5);
+        _uploads.Paths.Should().HaveCount(5);
         _uploads.Paths[3].Should().EndWith("/seg_00002.ts");
         _uploads.Paths[4].Should().EndWith("/index.m3u8");
         await Task.Delay(150, TestContext.Current.CancellationToken);

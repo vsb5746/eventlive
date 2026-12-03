@@ -15,6 +15,7 @@ namespace EventStudio.Media.Tests;
 /// the phone), the relay reports it, the live pipeline reads it into HLS + a copied master, and a phone that leaves
 /// ends the pipeline by itself. Ports differ from the app's so a running EventStudio doesn't interfere.
 /// </summary>
+[Collection(RealtimeCollection.Name)]
 public sealed class PhonePipelineTests : IAsyncLifetime
 {
     private static readonly FfmpegLocator Locator = new();
