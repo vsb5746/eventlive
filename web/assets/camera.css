@@ -139,41 +139,70 @@ button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-v
 @keyframes pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .35; transform: scale(.8); } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 
-/* Phone held sideways: the picture fills the screen and the controls float over it, like the camera app.
-   The picture stays whole (contain, never cropped): what you see is what guests get. */
-@media (orientation: landscape) and (max-height: 520px) {
-  body { padding: 0; overflow: hidden; }
-  #view-camera.screen { max-width: none; padding: 0; }
-  .stage { position: fixed; inset: 0; z-index: 0; aspect-ratio: auto; border: 0; border-radius: 0; box-shadow: none; }
-  .topbar {
-    position: fixed; z-index: 2; margin: 0; top: max(8px, env(safe-area-inset-top));
-    left: max(10px, env(safe-area-inset-left)); right: calc(max(10px, env(safe-area-inset-right)) + 186px);
+/* ---- immersive camera view (D-059) ----
+   With the camera on, on a phone-sized screen (camera.js sets body.immersive): the picture fills the screen, upright
+   or sideways, and the controls float over it. They fade out after a few seconds without a touch (body.ui-hidden);
+   a tap anywhere brings them back — the first tap only shows them, so nothing is pressed by accident. The picture is
+   never cropped: what you see is what guests get. */
+/* iPhone Safari can let a playing <video> take taps over everything drawn above it: taps must reach the controls. */
+video { pointer-events: none; }
+body.immersive { padding: 0; overflow: hidden; }
+body.immersive #view-camera.screen { max-width: none; padding: 0; }
+body.immersive .stage { position: fixed; inset: 0; z-index: 0; aspect-ratio: auto; border: 0; border-radius: 0; box-shadow: none; }
+/* Own compositing layers above the video (iPhone draws a playing video on its own layer). */
+body.immersive .topbar, body.immersive .controls, body.immersive .stage-tools, body.immersive .status,
+body.immersive .chat, body.immersive .badge, body.immersive .hint {
+  -webkit-transform: translateZ(0); transform: translateZ(0); transition: opacity .3s ease;
+}
+body.immersive .title, body.immersive .stats .chip { background: rgba(11, 12, 26, .65); }
+body.immersive .title { padding: 4px 6px 4px 12px; border-radius: 999px; }
+body.immersive .btn.big { min-height: 48px; font-size: .95rem; }
+body.immersive .btn.ghost { background: rgba(11, 12, 26, .7); }
+body.immersive .foot { display: none; }
+body.immersive .topbar {
+  position: fixed; z-index: 2; margin: 0; top: max(8px, env(safe-area-inset-top));
+  left: max(10px, env(safe-area-inset-left)); right: max(10px, env(safe-area-inset-right));
+}
+body.immersive .badge { top: calc(max(8px, env(safe-area-inset-top)) + 42px); left: max(12px, env(safe-area-inset-left)); }
+body.immersive .hint { top: calc(max(8px, env(safe-area-inset-top)) + 80px); }
+body.immersive .warning {
+  position: fixed; z-index: 3; margin: 0; left: 50%; top: calc(max(8px, env(safe-area-inset-top)) + 84px);
+  -webkit-transform: translate(-50%, 0) translateZ(0); transform: translate(-50%, 0) translateZ(0);
+  width: min(86vw, 440px); padding: 8px 12px; border-radius: 12px; text-align: center; background: rgba(11, 12, 26, .88);
+}
+body.immersive .chat { position: fixed; z-index: 2; display: flex; flex-direction: column; max-height: 70vh; }
+body.immersive .chat summary { padding: 10px 14px; }
+body.immersive .messages { max-height: 40vh; }
+/* Controls hidden: the picture alone, plus the small Sending/LIVE dot and any warning. */
+body.immersive.ui-hidden .topbar, body.immersive.ui-hidden .controls, body.immersive.ui-hidden .stage-tools,
+body.immersive.ui-hidden .status, body.immersive.ui-hidden .chat, body.immersive.ui-hidden .hint {
+  opacity: 0; pointer-events: none;
+}
+
+/* Upright: buttons along the bottom, chat under the top bar on the right. */
+@media (orientation: portrait) {
+  body.immersive .controls {
+    position: fixed; z-index: 2; margin: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 8px;
+    left: max(12px, env(safe-area-inset-left)); right: max(12px, env(safe-area-inset-right)); bottom: max(12px, env(safe-area-inset-bottom));
   }
-  .title, .stats .chip { background: rgba(11, 12, 26, .65); }
-  .title { padding: 4px 6px 4px 12px; border-radius: 999px; }
-  .badge { top: calc(max(8px, env(safe-area-inset-top)) + 40px); left: max(12px, env(safe-area-inset-left)); }
-  .hint { top: calc(max(8px, env(safe-area-inset-top)) + 40px); }
-  .stage-tools { right: calc(max(10px, env(safe-area-inset-right)) + 186px); bottom: max(10px, env(safe-area-inset-bottom)); }
-  .controls {
+  body.immersive .stage-tools { right: max(12px, env(safe-area-inset-right)); bottom: calc(max(12px, env(safe-area-inset-bottom)) + 64px); }
+  body.immersive .status { display: none; } /* the Sending/LIVE dot says it; problems show as warnings */
+  body.immersive .chat { right: max(12px, env(safe-area-inset-right)); top: calc(max(8px, env(safe-area-inset-top)) + 42px); width: 150px; }
+  body.immersive .chat[open] { width: min(330px, calc(100vw - 24px)); }
+}
+
+/* Sideways: buttons in a column on the right, tools and chat along the bottom. */
+@media (orientation: landscape) {
+  body.immersive .topbar { right: calc(max(10px, env(safe-area-inset-right)) + 186px); }
+  body.immersive .controls {
     position: fixed; z-index: 2; margin: 0; width: 170px; display: flex; flex-direction: column; gap: 8px;
     right: max(10px, env(safe-area-inset-right)); top: max(8px, env(safe-area-inset-top));
   }
-  .btn.big { min-height: 48px; font-size: .95rem; }
-  .btn.ghost { background: rgba(11, 12, 26, .7); }
-  .status {
+  body.immersive .stage-tools { right: calc(max(10px, env(safe-area-inset-right)) + 186px); bottom: max(10px, env(safe-area-inset-bottom)); }
+  body.immersive .status {
     position: fixed; z-index: 2; margin: 0; max-width: 34vw; font-size: .78rem; padding: 4px 10px; border-radius: 10px;
     left: max(12px, env(safe-area-inset-left)); bottom: max(12px, env(safe-area-inset-bottom)); background: rgba(11, 12, 26, .65);
   }
-  .warning {
-    position: fixed; z-index: 3; margin: 0; left: 50%; transform: translateX(-50%); top: calc(max(8px, env(safe-area-inset-top)) + 84px);
-    width: min(60vw, 440px); padding: 8px 12px; border-radius: 12px; text-align: center; background: rgba(11, 12, 26, .88);
-  }
-  .chat {
-    position: fixed; z-index: 2; width: 170px; right: max(10px, env(safe-area-inset-right));
-    bottom: max(10px, env(safe-area-inset-bottom)); max-height: 70vh; display: flex; flex-direction: column;
-  }
-  .chat[open] { width: min(340px, 45vw); }
-  .chat summary { padding: 10px 14px; }
-  .messages { max-height: 40vh; }
-  .foot { display: none; }
+  body.immersive .chat { width: 170px; right: max(10px, env(safe-area-inset-right)); bottom: max(10px, env(safe-area-inset-bottom)); }
+  body.immersive .chat[open] { width: min(340px, 45vw); }
 }

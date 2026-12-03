@@ -12,6 +12,12 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const result = { pairUrl, guestUrl, channel, ok: false, steps: [] };
 const step = s => { result.steps.push(s); console.log('[phone]', s); };
 const logs = [];
+// D-059: with the camera on, the page's controls fade after a few seconds; a person taps the picture to bring them
+// back, then taps the button. The first tap only shows the controls.
+async function tap(page, selector) {
+  await page.mouse.click(4, 4);
+  await page.click(selector);
+}
 
 const browser = await chromium.launch({
   ...(channel === 'chromium' ? {} : { channel }),
@@ -47,7 +53,7 @@ try {
   await sleep(10_000);
 
   // 3. Go live from the phone (consent dialog accepted).
-  await phone.click('#go-live');
+  await tap(phone, '#go-live');
   await waitPill('Live', 45_000);
   flag('phone-live.flag');
   await phone.waitForFunction(() => document.querySelector('#pc-status').textContent.includes('receiving'), null, { timeout: 20_000 })
@@ -79,9 +85,9 @@ try {
   step('guest playing');
 
   // 5. Host message from the phone reaches the guest.
-  await phone.click('#chat-panel summary');
+  await tap(phone, '#chat-panel summary');
   await phone.fill('#host-input', 'Hello from the phone camera!');
-  await phone.click('#host-form button');
+  await tap(phone, '#host-form button');
   await guest.waitForFunction(() => document.body.textContent.includes('Hello from the phone camera!'), null, { timeout: 15_000 });
   result.hostChatToGuest = true;
   await guest.screenshot({ path: join(outDir, 'guest-live.png') });
@@ -89,17 +95,17 @@ try {
   step('host chat');
 
   // 6. Be right back from the phone, and back.
-  await phone.click('#pause');
+  await tap(phone, '#pause');
   await waitPill('Be right back');
   await guest.waitForSelector('#paused-overlay:not([hidden])', { timeout: 15_000 });
-  await phone.click('#pause');
+  await tap(phone, '#pause');
   await waitPill('Live');
   result.pauseFromPhone = true;
   step('pause and resume');
 
   // 7. Phone stops sending (app switched, signal lost): guests get "We'll be right back" by themselves,
   //    and the stream comes back when the camera restarts (FR-PHONE-05, D-035).
-  await phone.click('#camera-toggle');
+  await tap(phone, '#camera-toggle');
   await guest.waitForSelector('#paused-overlay:not([hidden])', { timeout: 90_000 });
   result.autoPausedWhenPhoneStopped = true;
   await phone.click('#camera-toggle');
@@ -110,7 +116,7 @@ try {
   await sleep(4_000);
 
   // 8. End from the phone → guest page switches to the replay without reloading.
-  await phone.click('#end');
+  await tap(phone, '#end');
   await waitPill('Ended', 60_000);
   flag('phone-ended.flag');
   await guest.waitForSelector('#replay-badge:not([hidden])', { timeout: 60_000 });

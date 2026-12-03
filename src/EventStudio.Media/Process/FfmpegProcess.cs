@@ -100,6 +100,16 @@ public sealed class FfmpegProcess : IAsyncDisposable
         }
     }
 
+    private bool _lastWasJoinNoise;
+
+    /// <summary>
+    /// Decoder messages from joining a live stream between keyframes ("non-existing PPS 0 referenced", "no frame!"):
+    /// harmless and gone within a second, but ~25 lines each time the phone pipeline (re)starts (D-059). Kept in
+    /// <see cref="RecentLog"/> for diagnostics, not written to the app log.
+    /// </summary>
+    internal static bool IsJoinNoise(string line) =>
+        line.Contains("non-existing PPS", StringComparison.Ordinal) || line.EndsWith("] no frame!", StringComparison.Ordinal);
+
     private void OnLogLine(string line)
     {
         lock (_recent)
@@ -107,6 +117,9 @@ public sealed class FfmpegProcess : IAsyncDisposable
             _recent.Enqueue(line);
             while (_recent.Count > 50) _recent.Dequeue();
         }
+        var noise = IsJoinNoise(line) || (_lastWasJoinNoise && line.TrimStart().StartsWith("Last message repeated", StringComparison.Ordinal));
+        _lastWasJoinNoise = noise;
+        if (noise) return;
         _logger.LogInformation("[ffmpeg] {Line}", line);
         Log?.Invoke(line);
     }

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.8.3 — 2026-12-03 — Full-screen phone camera view
+
+- **Full-screen camera view on the phone:** with the camera on, the picture fills the screen (upright or sideways) and
+  the buttons float over it. They fade away after a few seconds; tap anywhere to bring them back (the first tap only
+  shows them, so nothing is pressed by accident).
+- **iPhone held sideways:** the preview no longer freezes after turning the phone, and the buttons (Front/Back,
+  Be right back, End…) respond again.
+- After the iPhone pauses its camera (for example while Control Center is open), the camera restarts within about
+  2 seconds of coming back, instead of the PC noticing ~25 seconds later.
+- Tidier log: Safari's hidden "Script error" is marked as harmless, and FFmpeg's start-up decoder messages are left out.
+- Tip: **Share → Add to Home Screen** on the phone opens the camera page without Safari's address bar.
+
 ## 0.8.2 — 2026-12-03 — Phone camera fixes from the first full iPhone test
 
 - **The phone camera restarts itself when its video stops.** An iPhone can stop its camera (for example while Control
