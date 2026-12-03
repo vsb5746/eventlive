@@ -42,6 +42,11 @@ PrivilegesRequired=admin
 PrivilegesRequiredOverridesAllowed=dialog commandline
 UsedUserAreasWarning=no
 WizardStyle=modern
+#ifdef Sign
+; D-063: sign the installer and its uninstaller ("EventStudio Live"). ISCC gets /DSign and /Ses_sign=<signtool command>.
+SignTool=es_sign
+SignedUninstaller=yes
+#endif
 Compression={#Compression}
 SolidCompression=yes
 CloseApplications=yes

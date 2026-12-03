@@ -33,19 +33,35 @@ jobs:
       - name: Publish app
         run: dotnet publish src/EventStudio.App -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -o publish
 
+      # D-063: sign our own files, the installer and its uninstaller as "EventStudio Live".
+      - name: Sign app files
+        id: sign
+        shell: pwsh
+        env:
+          SIGNING_CERT_PFX: ${{ secrets.SIGNING_CERT_PFX }}
+          SIGNING_CERT_PASSWORD: ${{ secrets.SIGNING_CERT_PASSWORD }}
+        run: ./tools/signing/sign-release.ps1 -PublishDir publish -CerOut EventStudio-Live.cer
+
       - name: Build installer (Inno Setup, smallest download)
         id: build
         shell: pwsh
+        env:
+          SIGN_CMD: ${{ steps.sign.outputs.signtool }}
+          THUMBPRINT: ${{ steps.sign.outputs.thumbprint }}
         run: |
           $find = { @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1 }
           $iscc = & $find
           if (-not $iscc) { choco install innosetup -y --no-progress; $iscc = & $find }
           if (-not $iscc) { $iscc = (Get-Command iscc -ErrorAction Stop).Source }
           $v = ([xml](Get-Content Directory.Build.props)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
-          & $iscc /Q "/DAppVersion=$v" "/DPublishDir=$PWD\publish" "/DCompression=lzma2/max" installer\EventStudio.iss
+          & $iscc /Q "/DAppVersion=$v" "/DPublishDir=$PWD\publish" "/DCompression=lzma2/max" /DSign "/Ses_sign=$env:SIGN_CMD" installer\EventStudio.iss
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
           $exe = "installer\Output\EventStudio-Setup-$v.exe"
           if (-not (Test-Path $exe)) { throw "$exe was not built" }
+          $sig = Get-AuthenticodeSignature $exe
+          if ($sig.SignerCertificate.Thumbprint -ne $env:THUMBPRINT) { throw "The installer is not signed as EventStudio Live" }
+          if (-not $sig.TimeStamperCertificate) { throw "The installer signature has no timestamp" }
+          Write-Host "Installer signed by $($sig.SignerCertificate.Subject), timestamped by $($sig.TimeStamperCertificate.Subject)"
           "version=$v" >> $env:GITHUB_OUTPUT
           "exe=$exe" >> $env:GITHUB_OUTPUT
           Write-Host ("Built {0} ({1:N0} MB)" -f $exe, ((Get-Item $exe).Length / 1MB))
@@ -66,7 +82,12 @@ jobs:
             $end = ($rest | Select-String -Pattern '^## ' | Select-Object -First 1).LineNumber
             if ($end) { $rest[0..($end - 2)] } else { $rest }
           } else { @("See docs/CHANGELOG.md.") }
-          $notes += @("", "Built from commit $env:GITHUB_SHA. Download **EventStudio-Setup-$env:VERSION.exe** below and run it (Windows SmartScreen: More info → Run anyway).")
+          $trust = if ("${{ steps.sign.outputs.stable }}" -eq "true") {
+            "Signed by **EventStudio Live** (self-signed). To trust it on a PC once (PowerShell as administrator, in the download folder): ``Import-Certificate EventStudio-Live.cer -CertStoreLocation Cert:\LocalMachine\TrustedPublisher; Import-Certificate EventStudio-Live.cer -CertStoreLocation Cert:\LocalMachine\Root``"
+          } else {
+            "Signed by **EventStudio Live** with a certificate made for this build only (the owner hasn't set up the permanent one yet)."
+          }
+          $notes += @("", "Built from commit $env:GITHUB_SHA. Download **EventStudio-Setup-$env:VERSION.exe** below and run it (Windows SmartScreen: More info → Run anyway).", "", $trust)
           $notes | Set-Content -Encoding utf8 notes.md
           if ("${{ github.event_name }}" -eq "pull_request") {
             Write-Host "Dry run (pull request): would publish $tag with $env:EXE"
@@ -78,6 +99,6 @@ jobs:
           # Same version published again (no version bump): replace it so the tag points at this commit.
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) { gh release delete $tag --yes --cleanup-tag; if ($LASTEXITCODE -ne 0) { throw "delete failed" } }
-          gh release create $tag $env:EXE --title "EventStudio $env:VERSION" --notes-file notes.md --target $env:GITHUB_SHA --latest
+          gh release create $tag $env:EXE EventStudio-Live.cer --title "EventStudio $env:VERSION" --notes-file notes.md --target $env:GITHUB_SHA --latest
           if ($LASTEXITCODE -ne 0) { throw "release failed" }
           Write-Host "Published: https://github.com/${{ github.repository }}/releases/tag/$tag"

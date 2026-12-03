@@ -182,10 +182,11 @@ body.immersive.ui-hidden .status, body.immersive.ui-hidden .chat, body.immersive
 /* Upright: buttons along the bottom, chat under the top bar on the right. */
 @media (orientation: portrait) {
   body.immersive .controls {
-    position: fixed; z-index: 2; margin: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 8px;
+    position: fixed; z-index: 2; margin: 0; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px;
+    /* one row whatever is shown (2 buttons before live, 3 while live) so the tools above never overlap */
     left: max(12px, env(safe-area-inset-left)); right: max(12px, env(safe-area-inset-right)); bottom: max(12px, env(safe-area-inset-bottom));
   }
-  body.immersive .stage-tools { right: max(12px, env(safe-area-inset-right)); bottom: calc(max(12px, env(safe-area-inset-bottom)) + 64px); }
+  body.immersive .stage-tools { right: max(12px, env(safe-area-inset-right)); bottom: calc(max(12px, env(safe-area-inset-bottom)) + 80px); }
   body.immersive .status { display: none; } /* the Sending/LIVE dot says it; problems show as warnings */
   body.immersive .chat { right: max(12px, env(safe-area-inset-right)); top: calc(max(8px, env(safe-area-inset-top)) + 42px); width: 150px; }
   body.immersive .chat[open] { width: min(330px, calc(100vw - 24px)); }
@@ -206,3 +207,4 @@ body.immersive.ui-hidden .status, body.immersive.ui-hidden .chat, body.immersive
   body.immersive .chat { width: 170px; right: max(10px, env(safe-area-inset-right)); bottom: max(10px, env(safe-area-inset-bottom)); }
   body.immersive .chat[open] { width: min(340px, 45vw); }
 }
+a.chip { text-decoration: none; color: var(--fg); flex-shrink: 0; }

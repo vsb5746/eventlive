@@ -86,6 +86,7 @@
       $('view-message').hidden = true;
       $('view-camera').hidden = false;
       $('event-title').textContent = res.body.title;
+      $('host-link').hidden = !res.body.host;
       setState(res.body.state);
       connectHub();
       watchBattery();

@@ -26,7 +26,7 @@ public internet address from your provider (steps 3–6).
 
 1. On GitHub: **Releases** (right-hand side of the repository page) → the newest **EventStudio x.y.z** →
    download **EventStudio-Setup-x.y.z.exe**.
-2. Run `EventStudio-Setup-x.y.z.exe` (the newest version). Windows SmartScreen warns because the installer isn't signed yet:
+2. Run `EventStudio-Setup-x.y.z.exe` (the newest version). Windows SmartScreen warns because the installer is self-signed ("EventStudio Live", see the operator guide to trust it):
    **More info → Run anyway**.
 3. Choose **Install for all users (recommended)** — this needs an administrator once and also opens the Windows
    Firewall for guests. ("Install for me only" works without admin, but then an administrator must allow the

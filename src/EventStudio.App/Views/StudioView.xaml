@@ -172,10 +172,37 @@
                 <Image Source="{Binding PhoneQr}" Width="190" Height="190" RenderOptions.BitmapScalingMode="NearestNeighbor" />
               </Border>
               <TextBlock Text="{Binding PhoneHint}" TextWrapping="Wrap" Style="{StaticResource Hint}" Margin="0,6,0,0" />
-              <TextBox Text="{Binding PhonePairUrl, Mode=OneWay}" IsReadOnly="True" Margin="0,6,0,0" FontSize="11"
-                       Visibility="{Binding PhonePairUrl, Converter={StaticResource HasValue}}" />
+              <DockPanel Margin="0,6,0,0" Visibility="{Binding PhonePairUrl, Converter={StaticResource HasValue}}">
+                <Button DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Content="Open" Command="{Binding OpenPhonePairUrlCommand}" Margin="6,0,0,0"
+                        ToolTip="Open the pairing link in this PC's browser (uses this PC's webcam as the phone camera)." />
+                <Button DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Content="Copy" Command="{Binding CopyPhonePairUrlCommand}" Margin="6,0,0,0"
+                        ToolTip="Copy the pairing link to send it to the phone (works once, for 10 minutes)." />
+                <TextBox Text="{Binding PhonePairUrl, Mode=OneWay}" IsReadOnly="True" FontSize="11" VerticalContentAlignment="Center" />
+              </DockPanel>
               <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,8,0,0"
                          Text="On the phone: Start camera, then Go live — from the phone or from here. Keep the phone page open and plugged in." />
+            </StackPanel>
+
+            <!-- Host page on a phone (D-062): set up events and go live from the phone, no PC screen needed -->
+            <StackPanel Margin="0,16,0,0">
+              <TextBlock Style="{StaticResource SectionHeader}" Text="HOST PAGE ON PHONE" />
+              <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap"
+                         Text="Create events, share guest links and use the phone as the camera — straight from your phone." />
+              <WrapPanel Margin="0,8,0,0">
+                <Button Style="{StaticResource PrimaryButton}" Command="{Binding ShowHostLoginCommand}" Content="Host page on phone" Margin="0,0,8,8" />
+                <Button Style="{StaticResource GhostButton}" Command="{Binding SignOutHostDevicesCommand}" Content="Sign out all phones" Margin="0,0,0,8"
+                        ToolTip="Every phone signed in to the host page loses access at once." />
+              </WrapPanel>
+              <Border Visibility="{Binding HostQr, Converter={StaticResource HasValue}}" Background="White" CornerRadius="14"
+                      Padding="10" HorizontalAlignment="Left" Margin="0,4,0,0">
+                <Image Source="{Binding HostQr}" Width="190" Height="190" RenderOptions.BitmapScalingMode="NearestNeighbor" />
+              </Border>
+              <TextBlock Text="{Binding HostHint}" TextWrapping="Wrap" Style="{StaticResource Hint}" Margin="0,6,0,0" />
+              <DockPanel Margin="0,6,0,0" Visibility="{Binding HostLoginUrl, Converter={StaticResource HasValue}}">
+                <Button DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Content="Hide" Command="{Binding HideHostLoginCommand}" Margin="6,0,0,0" />
+                <Button DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Content="Copy" Command="{Binding CopyHostLoginCommand}" Margin="6,0,0,0" />
+                <TextBox Text="{Binding HostLoginUrl, Mode=OneWay}" IsReadOnly="True" FontSize="11" VerticalContentAlignment="Center" />
+              </DockPanel>
             </StackPanel>
           </StackPanel>
         </ScrollViewer>

@@ -803,6 +803,62 @@ public sealed partial class StudioViewModel : ObservableObject
             : $"Scan with the phone's camera app within 10 minutes (works once). The phone streams to \"{e.Title}\" only.";
     }
 
+    [RelayCommand]
+    private void CopyPhonePairUrl()
+    {
+        if (!string.IsNullOrEmpty(PhonePairUrl)) Clipboard.SetText(PhonePairUrl);
+        StatusMessage = "Pairing link copied — send it to the phone and open it there within 10 minutes (it works once).";
+    }
+
+    [RelayCommand]
+    private void OpenPhonePairUrl()
+    {
+        if (!string.IsNullOrEmpty(PhonePairUrl)) Process.Start(new ProcessStartInfo(PhonePairUrl) { UseShellExecute = true });
+    }
+
+    // ---- host page on a phone (D-062) ----------------------------------------------------
+    [ObservableProperty] public partial string? HostLoginUrl { get; set; }
+    [ObservableProperty] public partial BitmapImage? HostQr { get; set; }
+    [ObservableProperty] public partial string? HostHint { get; set; }
+
+    /// <summary>Single-use sign-in link (10 minutes) for the host page: create events, share links, use the phone as the camera.</summary>
+    [RelayCommand]
+    private void ShowHostLogin()
+    {
+        ClearError();
+        if (_web.Hosts is not { } hosts) { ReportError("The guest web server isn't running.", "Check Settings → Internet access, then try again."); return; }
+        HostLoginUrl = $"{_links.BaseUrl}/host/login/{hosts.CreateLoginCode()}";
+        HostQr = ToImage(EventService.QrPng(HostLoginUrl, 6));
+        HostHint = _links.IsLanOnly
+            ? "⚠ The host page needs a secure https:// address. Set up your domain in Settings → Internet access first."
+            : "Scan with your own phone within 10 minutes (works once). It stays signed in for 30 days. Only share this with people you trust to run your events.";
+    }
+
+    [RelayCommand]
+    private void CopyHostLogin()
+    {
+        if (string.IsNullOrEmpty(HostLoginUrl)) return;
+        Clipboard.SetText(HostLoginUrl);
+        StatusMessage = "Host sign-in link copied — open it on your phone within 10 minutes (it works once).";
+    }
+
+    [RelayCommand]
+    private void HideHostLogin()
+    {
+        HostLoginUrl = null;
+        HostQr = null;
+        HostHint = null;
+    }
+
+    [RelayCommand]
+    private void SignOutHostDevices()
+    {
+        if (_web.Hosts is not { } hosts) { ReportError("The guest web server isn't running.", "Check Settings → Internet access, then try again."); return; }
+        hosts.SignOutAll();
+        HideHostLogin();
+        StatusMessage = "All phones are signed out of the host page. Show a new sign-in link to sign one in again.";
+    }
+
     /// <summary>FR-PHONE-06: the phone loses access at once; pair again to reconnect.</summary>
     [RelayCommand]
     private async Task DisconnectPhoneAsync()

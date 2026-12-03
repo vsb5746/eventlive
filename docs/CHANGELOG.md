@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.10.0 — 2026-12-03 — Host page on your phone; signed as "EventStudio Live"
+
+- **Host page on your phone:** create events, share the guest link (and PIN), and turn the same phone into the camera
+  and go live — without touching the PC. On the PC press **Host page on phone** (Studio) and scan the QR code; tap
+  **Sign in on this device**. The phone stays signed in for 30 days; **Sign out all phones** on the PC ends that at once.
+- From the camera page, **‹ Events** goes back to the host page.
+- The phone **pairing link** on the PC can now be copied or opened (**Copy**, **Open**).
+- **Signed as "EventStudio Live":** the installer, uninstaller and app files are signed. Each release also has
+  `EventStudio-Live.cer`; trusting it on a PC makes Windows show the publisher as verified there. (Other PCs still see
+  SmartScreen's "More info → Run anyway" until a purchased certificate is used.)
+- Fixed: on an upright phone, while live, the camera page's bottom buttons overlapped Front/Back.
+
 ## 0.9.0 — 2026-12-03 — Phone's own video for guests; works on stricter venue Wi-Fi
 
 - **Guests get the phone's own video** (new, on by default): the PC no longer re-encodes the phone's picture — best

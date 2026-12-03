@@ -56,7 +56,11 @@ internal static class CameraEndpoints
                 ctx.Request.Cookies.ContainsKey(CameraAccessService.CookieName) ? "present" : "missing");
             return t is null
                 ? Results.Json(new { paired = false }, statusCode: StatusCodes.Status401Unauthorized)
-                : Results.Json(new { paired = true, title = t.Event.Title, state = t.Event.State.ToString().ToLowerInvariant(), accent = t.Event.AccentColor });
+                : Results.Json(new
+                {
+                    paired = true, title = t.Event.Title, state = t.Event.State.ToString().ToLowerInvariant(), accent = t.Event.AccentColor,
+                    host = ctx.RequestServices.GetRequiredService<EventStudio.Web.Host.HostAccessService>().IsHost(ctx), // D-062: link back to the host page
+                });
         });
 
         // Phone page problems, reported by the page itself (camera.js report()): plain text, 500 chars max, one line.
