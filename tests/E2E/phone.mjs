@@ -46,7 +46,8 @@ try {
   await phone.click('#camera-toggle');
   await phone.waitForSelector('#send-badge:not([hidden])', { timeout: 20_000 });
   result.sending = await phone.textContent('#status');
-  await phone.waitForFunction(() => document.querySelector('#pc-status').textContent.includes('ready to go live'), null, { timeout: 20_000 })
+  // "ready to go live", or already "receiving" when the Studio's phone preview (D-051) reads it before the first status.
+  await phone.waitForFunction(() => /ready to go live|receiving your video/.test(document.querySelector('#pc-status').textContent), null, { timeout: 20_000 })
     .then(() => { result.pcSeesCamera = true; }, () => { result.pcSeesCamera = false; });
   step('camera started');
   // Real use: the camera runs for a while before the operator goes live, so the PC's encoder starts mid-recording.
