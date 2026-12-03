@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.8.2 — 2026-12-03 — Phone camera fixes from the first full iPhone test
+
+- **The phone camera restarts itself when its video stops.** An iPhone can stop its camera (for example while Control
+  Center is open) while the sound and connection carry on; the stream then had no picture and kept restarting. The
+  phone page now notices within about 6 seconds and restarts the camera, and the PC asks it to if it gets no video.
+- **No more retry storm without a phone:** when the phone isn't connected (for example after EventStudio resumed an
+  event by itself), it waits quietly, guests see "We'll be right back", and it continues as soon as the phone is back.
+- **Pairing links can't be used up by chat apps:** opening the link now shows a "Use this phone as the camera" button.
+  Skype's link preview had used the one-time code before the phone got there ("already used").
+- **EventStudio runs once:** opening it again brings the running window to the front. Two copies had fought over the
+  phone relay.
+- The log now shows the picture size the phone sends (helps with rotation questions).
+- Faster checks on GitHub pull requests (optional tests moved to a manual "full" run).
+
 ## 0.8.1 — 2026-12-02 — Fix: 0.8.0 closed at start-up
 
 - Fix: EventStudio 0.8.0 closed with an error as soon as it started (the new phone preview was used before it was

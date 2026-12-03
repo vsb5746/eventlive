@@ -129,8 +129,8 @@ Links you sent **before** this step pointed to your Wi-Fi address — use **Copy
 
 1. **Studio** → choose the event → **Video source: Phone camera (web page)** → **Pair phone** (QR code, valid once
    for 10 minutes).
-2. Scan the QR with the phone's camera app → the EventStudio camera page opens (Safari on iPhone, Chrome on
-   Android) → allow camera and microphone.
+2. Scan the QR with the phone's camera app → tap **Use this phone as the camera** → the EventStudio camera page opens
+   (Safari on iPhone, Chrome on Android) → allow camera and microphone.
 3. **Start camera** on the phone; the Studio shows "Phone sending video" and the phone's picture. Then **Go live** (on the phone — it asks
    you to confirm consent — or on the PC).
 4. During the event the phone has **Be right back**, **End event**, the viewer count and the chat.

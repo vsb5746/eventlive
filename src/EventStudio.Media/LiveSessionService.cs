@@ -44,6 +44,22 @@ public sealed class LiveSessionService
     private bool _masterStopped;
     private bool _healing;
     private bool _killedByWatchdog;
+    private bool _waitingForSource;
+
+    /// <summary>
+    /// Whether the source can deliver video now (the phone camera: a phone is connected). While it can't, self-healing
+    /// waits instead of starting FFmpeg every few seconds, and guests see "We'll be right back" (D-056).
+    /// </summary>
+    public Func<SourceKind, bool>? SourceReady { get; set; }
+
+    /// <summary>
+    /// The stall watchdog fired (no new video frames). For the phone camera the app asks the phone to restart its camera:
+    /// an iPhone can stop its camera while the connection and the sound carry on, which no FFmpeg restart fixes (D-056).
+    /// </summary>
+    public event Action<Guid, SourceKind>? SourceStalled;
+
+    /// <summary>How often a waiting session checks whether the source is back.</summary>
+    public TimeSpan SourceWaitInterval { get; set; } = TimeSpan.FromSeconds(2);
 
     public LiveSessionService(ILiveEventStore store, LivePipelineRunner runner, FfmpegLocator locator, AppPaths paths, ILogger<LiveSessionService> logger)
     {
@@ -120,6 +136,7 @@ public sealed class LiveSessionService
             _attempt = 0;
             _autoPaused = false;
             _healing = false;
+            _waitingForSource = false;
             _masterStopped = false;
             LiveEventId = eventId;
             var cmd = StartPipeline(eventId);
@@ -184,6 +201,7 @@ public sealed class LiveSessionService
             _lastFrameAt = now; // don't kill twice
             _killedByWatchdog = true;
             await AddIncidentAsync(IncidentType.DeviceLost, "No video frames (camera disconnected or frozen)");
+            if (_profile is { } stalled) SourceStalled?.Invoke(eventId, stalled.Source.Kind);
             _runner.Kill(); // → OnExited(unexpected) → back-off restart
             return;
         }
@@ -233,21 +251,46 @@ public sealed class LiveSessionService
 
     private async Task RestartAsync(Guid eventId, CancellationToken token)
     {
+        var failed = false;
         await _gate.WaitAsync(CancellationToken.None);
         try
         {
             if (token.IsCancellationRequested || LiveEventId != eventId || _runner.IsRunning) return;
+            if (_profile is { } profile && SourceReady is { } ready && !ready(profile.Source.Kind))
+            {
+                // No source yet (phone not connected): wait quietly, guests see "We'll be right back" (D-056).
+                if (!_waitingForSource)
+                {
+                    _waitingForSource = true;
+                    _logger.LogInformation("Waiting for the {Source} to send video before restarting {EventId}", Describe(profile.Source.Kind), eventId);
+                    if (!_autoPaused && await SetStateIfAsync(eventId, EventState.Live, EventState.Paused)) _autoPaused = true;
+                }
+                _ = Task.Run(async () =>
+                {
+                    try { await Task.Delay(SourceWaitInterval, token); }
+                    catch (OperationCanceledException) { return; }
+                    await RestartAsync(eventId, token);
+                }, CancellationToken.None);
+                return;
+            }
+            if (_waitingForSource)
+            {
+                _waitingForSource = false;
+                _logger.LogInformation("The source is back: restarting {EventId}", eventId);
+            }
             _logger.LogInformation("Restarting pipeline for {EventId} (attempt {Attempt})", eventId, _attempt);
             StartPipeline(eventId);
         }
         catch (Exception ex) when (ex is InvalidOperationException or FileNotFoundException or System.ComponentModel.Win32Exception or ArgumentException)
         {
             _logger.LogError(ex, "Restart failed");
-            _gate.Release();
-            OnExited(-1, unexpected: true);
-            return;
+            failed = true;
         }
-        _gate.Release();
+        finally
+        {
+            _gate.Release(); // every path, including the early returns above
+        }
+        if (failed) OnExited(-1, unexpected: true);
     }
 
     /// <summary>
@@ -444,6 +487,13 @@ public sealed class LiveSessionService
     }
 
     // ---- helpers ----
+    private static string Describe(SourceKind kind) => kind switch
+    {
+        SourceKind.Phone => "phone camera",
+        SourceKind.Network => "network camera",
+        _ => "camera",
+    };
+
     private async Task<bool> SetStateIfAsync(Guid eventId, EventState from, EventState to, CancellationToken ct = default)
     {
         try

@@ -123,6 +123,65 @@ public class LiveSessionServiceTests
     }
 
     [Fact]
+    public async Task Waits_for_a_missing_source_without_starting_ffmpeg_then_recovers()
+    {
+        // D-056: with the phone gone, self-healing used to start FFmpeg every few seconds (404s flooding the log).
+        Assert.SkipWhen(Locator.FindFfmpeg() is null, "FFmpeg not installed");
+        var ct = TestContext.Current.CancellationToken;
+        var paths = new AppPaths(Directory.CreateTempSubdirectory("es-wait").FullName);
+        var store = new FakeStore();
+        var ev = store.Add(new LiveEvent { Title = "Wait", State = EventState.Scheduled });
+        await using var runner = new LivePipelineRunner(Locator, paths, NullLoggerFactory.Instance);
+        var sourceReady = true;
+        var live = new LiveSessionService(store, runner, Locator, paths, NullLogger<LiveSessionService>.Instance)
+        {
+            Notifier = new RecordingNotifier(), StableAfter = TimeSpan.FromSeconds(4),
+            SourceWaitInterval = TimeSpan.FromMilliseconds(200),
+            SourceReady = _ => Volatile.Read(ref sourceReady),
+        };
+        var healed = 0;
+        live.Healed += _ => Interlocked.Increment(ref healed);
+
+        await live.GoLiveAsync(ev.Id, Profile, ct);
+        await Task.Delay(2000, ct);
+        Volatile.Write(ref sourceReady, false);                      // the phone goes away…
+        var pid = GetPid(runner);
+        System.Diagnostics.Process.GetProcessById(pid).Kill();       // …and FFmpeg's input ends
+        await WaitForAsync(() => store.Events[ev.Id].State == EventState.Paused && !runner.IsRunning, ct);
+        await Task.Delay(3000, ct);
+        runner.IsRunning.Should().BeFalse("no FFmpeg is started while the source is missing");
+
+        Volatile.Write(ref sourceReady, true);                       // the phone is back
+        await WaitForAsync(() => runner.IsRunning, ct, seconds: 10);
+        await WaitForAsync(() => store.Events[ev.Id].State == EventState.Live && Volatile.Read(ref healed) >= 1, ct, seconds: 30);
+        await (await live.EndAsync(ct)).WaitAsync(TimeSpan.FromSeconds(60), ct);
+    }
+
+    [Fact]
+    public async Task Stall_watchdog_reports_the_stalled_source()
+    {
+        // D-056: for the phone camera the app asks the phone to restart its camera when video stops. A source that
+        // connects nothing (an SRT listener nobody calls) keeps FFmpeg alive without frames — a stall.
+        Assert.SkipWhen(Locator.FindFfmpeg() is null, "FFmpeg not installed");
+        var ct = TestContext.Current.CancellationToken;
+        var paths = new AppPaths(Directory.CreateTempSubdirectory("es-stall").FullName);
+        var store = new FakeStore();
+        var ev = store.Add(new LiveEvent { Title = "Stall", State = EventState.Scheduled });
+        await using var runner = new LivePipelineRunner(Locator, paths, NullLoggerFactory.Instance);
+        var live = new LiveSessionService(store, runner, Locator, paths, NullLogger<LiveSessionService>.Instance)
+        {
+            Notifier = new RecordingNotifier(), StallTimeout = TimeSpan.FromSeconds(3),
+        };
+        var stalled = new List<SourceKind>();
+        live.SourceStalled += (_, kind) => { lock (stalled) stalled.Add(kind); };
+        var silent = Profile with { Source = new SourceSpec { Kind = SourceKind.Network, Url = "srt://127.0.0.1:39001?mode=listener" } };
+        await live.GoLiveAsync(ev.Id, silent, ct);
+        await WaitForAsync(() => { lock (stalled) return stalled.Count > 0; }, ct, seconds: 20);
+        lock (stalled) stalled[0].Should().Be(SourceKind.Network);
+        await (await live.EndAsync(ct)).WaitAsync(TimeSpan.FromSeconds(60), ct);
+    }
+
+    [Fact]
     public async Task Low_disk_stops_master_but_keeps_live()
     {
         Assert.SkipWhen(Locator.FindFfmpeg() is null, "FFmpeg not installed");

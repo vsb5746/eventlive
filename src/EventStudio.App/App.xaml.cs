@@ -31,6 +31,47 @@ public partial class App : Application
 {
     private IHost? _host;
     private AppPaths? _paths;
+    private Mutex? _instance;
+
+    /// <summary>
+    /// One EventStudio per data folder (D-056): a second copy can't open the web ports and used to stop the first
+    /// copy's phone relay. Opening EventStudio again brings the running window to the front instead.
+    /// </summary>
+    private bool TakeSingleInstance(AppPaths paths)
+    {
+        var id = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(paths.DataRoot.ToUpperInvariant())))[..16];
+        _instance = new Mutex(initiallyOwned: true, $@"Global\EventStudio-{id}", out var first);
+        var activateName = $@"Local\EventStudio-{id}-activate";
+        if (!first)
+        {
+            if (EventWaitHandle.TryOpenExisting(activateName, out var other)) { other.Set(); other.Dispose(); }
+            else MessageBox.Show("EventStudio is already running (possibly for another Windows user on this PC).",
+                "EventStudio", MessageBoxButton.OK, MessageBoxImage.Information);
+            _instance.Dispose();
+            _instance = null;
+            return false;
+        }
+        var activate = new EventWaitHandle(false, EventResetMode.AutoReset, activateName);
+        var waiter = new Thread(() =>
+        {
+            while (activate.WaitOne())
+            {
+                Dispatcher.BeginInvoke(() =>
+                {
+                    if (MainWindow is not { } w) return;
+                    w.Show();
+                    if (w.WindowState == WindowState.Minimized) w.WindowState = WindowState.Normal;
+                    w.Activate();
+                    w.Topmost = true;  // bring it in front of other windows, then behave normally again
+                    w.Topmost = false;
+                    w.Focus();
+                });
+            }
+        }) { IsBackground = true, Name = "single-instance" };
+        waiter.Start();
+        return true;
+    }
 
     protected override async void OnStartup(StartupEventArgs e)
     {
@@ -41,6 +82,11 @@ public partial class App : Application
         var paths = new AppPaths(string.IsNullOrWhiteSpace(dataOverride) ? AppPaths.ResolveDefaultDataRoot() : dataOverride);
         Directory.CreateDirectory(paths.LogsDir);
         Directory.CreateDirectory(paths.EventsDir);
+        if (!TakeSingleInstance(paths))
+        {
+            Shutdown(0);
+            return;
+        }
 
         Log.Logger = new LoggerConfiguration()
             .MinimumLevel.Information()
@@ -141,6 +187,14 @@ public partial class App : Application
             return;
         }
         await _host.StartAsync();
+        {
+            // D-056: with the phone as the source, self-healing waits for the phone instead of retrying FFmpeg, and a
+            // stall with the phone still connected asks the phone to restart its camera.
+            var live = _host.Services.GetRequiredService<LiveSessionService>();
+            var relay = _host.Services.GetRequiredService<EventStudio.Media.Phone.PhoneRelay>();
+            live.SourceReady = kind => kind != EventStudio.Core.Media.SourceKind.Phone || relay.Status.Connected;
+            live.SourceStalled += (_, kind) => { if (kind == EventStudio.Core.Media.SourceKind.Phone) relay.RequestCameraRestart(); };
+        }
         _ = RunRetentionLoopAsync(_host.Services.GetRequiredService<RetentionService>());
 
         var window = _host.Services.GetRequiredService<MainWindow>();
@@ -274,8 +328,11 @@ public partial class App : Application
                 // Stop FFmpeg cleanly but leave the event Live: on next start the operator can resume (FR-OPS-04).
                 await _host.Services.GetRequiredService<LiveSessionService>().SuspendForShutdownAsync();
                 await _host.Services.GetRequiredService<WebHostController>().StopAsync();
+                // Stop the phone relay explicitly (the job object also ends it if anything below fails, D-056).
+                await _host.Services.GetRequiredService<EventStudio.Media.Phone.PhoneRelay>().DisposeAsync();
                 await _host.StopAsync(TimeSpan.FromSeconds(5));
-                _host.Dispose();
+                // Async: some services (the phone relay) only support asynchronous disposal.
+                if (_host is IAsyncDisposable asyncHost) await asyncHost.DisposeAsync(); else _host.Dispose();
             }
         }
         catch (Exception ex)
