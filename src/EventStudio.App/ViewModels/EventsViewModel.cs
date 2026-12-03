@@ -26,6 +26,7 @@ public sealed partial class EventsViewModel(
     LinkService links,
     AppSettings settings,
     AppPaths paths,
+    EventStudio.Media.Cloud.CloudMirror cloud,
     ILogger<EventsViewModel> logger) : ObservableObject
 {
     public ObservableCollection<EventRow> Rows { get; } = [];
@@ -178,12 +179,15 @@ public sealed partial class EventsViewModel(
         try
         {
             await events.DeleteAsync(e.Id, dialog.DeleteRecordings);
+            var cloudDeleted = await cloud.DeleteEventAsync(e.Id); // D-065: its cloud copy too (if cloud delivery is set up)
             Editor = null;
             SelectedRow = null;
             LinkUrl = "";
             QrImage = null;
             await LoadAsync();
-            Message = $"\"{e.Title}\" was deleted.";
+            Message = cloudDeleted || cloud.Origin is null
+                ? $"\"{e.Title}\" was deleted."
+                : $"\"{e.Title}\" was deleted on this PC. Its cloud copy could not be deleted now; it is removed automatically within 7 days.";
         }
         catch (InvalidOperationException ex)
         {

@@ -11,6 +11,7 @@ namespace EventStudio.Media.Tests;
 /// Runs the real pipeline with the test-pattern source (§0.4: validate FFmpeg commands by running them).
 /// Skipped when no FFmpeg is installed.
 /// </summary>
+[Collection(RealtimeCollection.Name)]
 public class FfmpegIntegrationTests
 {
     private static readonly FfmpegLocator Locator = new();

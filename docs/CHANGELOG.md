@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.11.1 — 2026-12-03 — Cloud delivery: smarter fallback, smaller playlist, delete
+
+- Guests now move from the cloud to the PC **only when the cloud really fails** (the PC notices uploads failing for
+  12 seconds), and **move back automatically** when it works again. A guest's own weak signal no longer moves them
+  to the PC.
+- While live, guests can rewind **10 minutes** (the cloud playlist lists only the last 10 minutes, so it stays small
+  all night). The full event is available as the replay after **End event**.
+- **Deleting an event also deletes its cloud copy.** Cloudflare may keep already-watched chunks up to a day.
+- Replays older than 6 days play from the PC (the cloud copy is removed after 7 days).
+
 ## 0.11.0 — 2026-12-03 — Cloud delivery: as many guests as you like
 
 - **Cloud delivery (Cloudflare R2):** turn it on in **Settings → Cloud delivery** and the PC uploads one copy of the

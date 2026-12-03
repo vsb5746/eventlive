@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace EventStudio.Media.Tests;
 
+[Collection(RealtimeCollection.Name)]
 public class LiveSessionServiceTests
 {
     private static readonly FfmpegLocator Locator = new();
@@ -317,6 +318,7 @@ public class LiveSessionServiceTests
     }
 }
 
+[Collection(RealtimeCollection.Name)]
 public class PauseTests
 {
     [Fact]

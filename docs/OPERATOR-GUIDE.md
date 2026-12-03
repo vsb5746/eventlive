@@ -120,10 +120,13 @@ download from there — any number of guests, about 3 Mbps upload at 720p, about
 3. Press **Test connection** (should say ✅), then **Save settings**. It applies from the next **Go Live**.
 
 While live, the Studio shows "☁️ Guests watch from the cloud" with the last upload time. If uploads fail for more than
-about 12 seconds it shows a warning and new guests are sent to the PC instead; guests already watching switch to the
-PC by themselves. Chat, reactions and the event page always come from the PC.
+about 12 seconds it shows a warning and guests switch to watching from the PC by themselves; when uploads work again
+they switch back to the cloud. Chat, reactions and the event page always come from the PC.
 
-Event video in the cloud is deleted after 7 days; the recording on the PC is the one to keep. The guest link and PIN
+While live, guests can rewind up to 10 minutes; after **End event** the whole event is available as the replay.
+
+Event video in the cloud is deleted after 7 days, or when you delete the event in EventStudio (Cloudflare may keep
+already-watched pieces up to a day). The recording on the PC is the one to keep. The guest link and PIN
 protect the cloud copy too: each event's video sits at a long random address that only a guest who passed the link
 and PIN check is given.
 

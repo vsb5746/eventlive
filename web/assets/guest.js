@@ -81,8 +81,11 @@
   var nativeHls = video.canPlayType('application/vnd.apple.mpegurl') !== '';
   var useHlsJs = window.Hls && window.Hls.isSupported() && !(isApple && nativeHls);
   var currentSrc = null;
-  // D-065: the video may come from the cloud copy; if that fails or stalls, play from the PC instead (and stay there).
-  var cloudFailed = false;
+  // D-065: the video may come from the cloud copy. The PC decides who uses it (/info gives the PC's address while
+  // uploads fail, and pushes a state refresh when that changes, so guests move both ways). A player that can't reach the
+  // cloud at all (fatal error after hls.js's own retries) uses the PC and tries the cloud again after 5 minutes.
+  // A plain stall (weak mobile signal) never switches: the PC wouldn't be faster for that guest.
+  var cloudFailed = false, cloudRetry = null;
   function mediaSrc(i) { return cloudFailed && i.fallbackMediaUrl ? i.fallbackMediaUrl : i.mediaUrl; }
   function onCloud() { return !!(info && info.fallbackMediaUrl && currentSrc === info.mediaUrl && !cloudFailed); }
   function useFallback() {
@@ -90,6 +93,11 @@
     cloudFailed = true;
     currentSrc = null;
     startPlayer(info);
+    clearTimeout(cloudRetry);
+    cloudRetry = setTimeout(function () {
+      cloudFailed = false;
+      if (info && (info.state === 'live' || info.state === 'paused' || info.state === 'replay')) startPlayer(info);
+    }, 5 * 60 * 1000);
     return true;
   }
 
@@ -156,14 +164,6 @@
   });
   video.addEventListener('playing', function () { if (!useHlsJs) $('reconnecting').hidden = true; });
 
-  // D-065: a cloud copy that stops moving (the PC can't upload) → switch to the PC after 15 s without progress.
-  var lastTime = -1, stuckFor = 0;
-  setInterval(function () {
-    var playing = onCloud() && info.state === 'live' && !video.paused && !document.hidden;
-    stuckFor = playing && video.currentTime === lastTime ? stuckFor + 5 : 0;
-    lastTime = video.currentTime;
-    if (stuckFor >= 15) { stuckFor = 0; useFallback(); }
-  }, 5000);
 
   function play() {
     var p = video.play();

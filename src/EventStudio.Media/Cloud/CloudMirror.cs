@@ -44,7 +44,7 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
     private readonly TimeProvider _time;
     private readonly ILogger<CloudMirror> _logger;
     private readonly Lock _lock = new();
-    private readonly HashSet<Guid> _complete = [];
+    private readonly Dictionary<Guid, DateTimeOffset> _complete = [];
 
     private Run? _run;
     private CloudMirrorStatus _status = CloudMirrorStatus.Off;
@@ -68,6 +68,25 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
 
     /// <summary>Delays between attempts of one upload.</summary>
     public TimeSpan[] RetryDelays { get; set; } = [TimeSpan.FromMilliseconds(500), TimeSpan.FromSeconds(1)];
+
+    /// <summary>
+    /// While live the cloud playlist lists only the newest chunks (default 300 = 10 minutes): the full playlist grows to
+    /// ~560 KB by hour 3 and is uploaded every 2 s and fetched by every guest every 2 s. At End the full playlist is
+    /// uploaded for the replay. Guests can rewind within this window while live.
+    /// </summary>
+    public int LiveWindowSegments { get; set; } = 300;
+
+    /// <summary>
+    /// Finished events are served from the cloud this long; the bucket deletes objects after 7 days, so afterwards
+    /// guests go to the PC instead of hitting missing files.
+    /// </summary>
+    public TimeSpan ReplayLifetime { get; set; } = TimeSpan.FromDays(6);
+
+    /// <summary>
+    /// Whether guests of this event should use the cloud changed (first upload, uploads failing, recovered). The app
+    /// tells guests to re-check, so they move to the PC and back without waiting for their own player to fail.
+    /// </summary>
+    public event Action<Guid>? UsableChanged;
 
     /// <summary>How long <see cref="FinishAsync"/> keeps trying to upload the end of the event.</summary>
     public TimeSpan FinishTimeout { get; set; } = TimeSpan.FromSeconds(60);
@@ -93,7 +112,8 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
         lock (_lock)
         {
             var live = _run is { } r && r.EventId == eventId && r.Ready && Healthy(r);
-            if (!live && !_complete.Contains(eventId)) return null;
+            var replay = _complete.TryGetValue(eventId, out var at) && _time.GetUtcNow() - at < ReplayLifetime;
+            if (!live && !replay) return null;
         }
         return $"{c.MediaUrl.AbsoluteUri.TrimEnd('/')}/{EventKey(eventId)}/{PipelineBuilder.PlaylistName}";
     }
@@ -117,6 +137,8 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
             return;
         }
         var run = new Run(eventId, config, _paths.EventLiveDir(eventId), ReadMarker(_paths.EventLiveDir(eventId)));
+        // Health also changes with time alone (a stuck upload): re-check every second, not only after each attempt.
+        run.HealthTimer = new Timer(_ => Publish(run), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
         lock (_lock)
         {
             _complete.Remove(eventId);
@@ -154,7 +176,7 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
         bool idle;
         lock (_lock)
         {
-            if (done) _complete.Add(eventId);
+            if (done) _complete[eventId] = _time.GetUtcNow();
             if (_run == run) _run = null;
             idle = _run is null;
         }
@@ -212,7 +234,7 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
     {
         var playlistPath = Path.Combine(run.Dir, PipelineBuilder.PlaylistName);
         var text = ReadShared(playlistPath);
-        if (text is null || text == run.UploadedPlaylist) return;
+        if (text is null || text == run.SourcePlaylist) return;
         lock (_lock) run.PendingSince ??= _time.GetUtcNow();
 
         var key = EventKey(run.EventId);
@@ -235,12 +257,14 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
             WriteMarker(run.Dir, number);
         }
 
-        await PutAsync(run.Config, $"{key}/{PipelineBuilder.PlaylistName}", Encoding.UTF8.GetBytes(text), "application/vnd.apple.mpegurl", ct)
+        var upload = text.Contains(HlsPlaylist.EndTag, StringComparison.Ordinal) ? text : LiveWindow(text, LiveWindowSegments);
+        await PutAsync(run.Config, $"{key}/{PipelineBuilder.PlaylistName}", Encoding.UTF8.GetBytes(upload), "application/vnd.apple.mpegurl", ct)
             .ConfigureAwait(false);
         var now = _time.GetUtcNow();
         lock (_lock)
         {
-            run.UploadedPlaylist = text;
+            run.SourcePlaylist = text;
+            run.UploadedPlaylist = upload;
             run.PendingSince = null;
             run.Ready = true;
             run.LastUploadAt = now;
@@ -297,12 +321,98 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
     private void Publish(Run run)
     {
         CloudMirrorStatus s;
+        bool usableChanged;
         lock (_lock)
         {
             if (_run != run) return;
-            s = new CloudMirrorStatus(true, Healthy(run), run.LastUploadAt, run.Segments, run.Bytes, run.LastError);
+            var healthy = Healthy(run);
+            s = new CloudMirrorStatus(true, healthy, run.LastUploadAt, run.Segments, run.Bytes, run.LastError);
+            var usable = run.Ready && healthy;
+            usableChanged = usable != run.Usable;
+            run.Usable = usable;
         }
         SetStatus(s);
+        if (usableChanged)
+        {
+            _logger.LogInformation("Cloud delivery: guests of event {EventId} now watch from {Where}", run.EventId, s.Healthy ? "the cloud" : "this PC");
+            UsableChanged?.Invoke(run.EventId);
+        }
+    }
+
+    /// <summary>
+    /// Deletes the event's files from the cloud (event deleted on the PC). Cloudflare's edge may keep already-fetched
+    /// chunks up to a day (cache rule). Returns false when cloud delivery isn't set up or the delete failed.
+    /// </summary>
+    public async Task<bool> DeleteEventAsync(Guid eventId, CancellationToken ct = default)
+    {
+        lock (_lock) _complete.Remove(eventId);
+        if (_config() is not { } config) return false;
+        var url = new Uri($"{config.UploadUrl.AbsoluteUri.TrimEnd('/')}/{EventKey(eventId)}");
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Delete, url);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", config.UploadKey);
+            using var response = await _http.SendAsync(request, ct).ConfigureAwait(false);
+            if (response.IsSuccessStatusCode)
+            {
+                _logger.LogInformation("Cloud delivery: deleted event {EventId} from the cloud", eventId);
+                return true;
+            }
+            _logger.LogWarning("Cloud delivery: deleting event {EventId} from the cloud failed ({Status})", eventId, (int)response.StatusCode);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            _logger.LogWarning("Cloud delivery: deleting event {EventId} from the cloud failed: {Message}", eventId, ex.Message);
+        }
+        return false;
+    }
+
+    private static bool IsSegmentTag(string line) =>
+        line.StartsWith("#EXTINF", StringComparison.Ordinal) || line.StartsWith("#EXT-X-PROGRAM-DATE-TIME", StringComparison.Ordinal)
+        || line == "#EXT-X-DISCONTINUITY" || line.StartsWith("#EXT-X-BYTERANGE", StringComparison.Ordinal) || line == "#EXT-X-GAP";
+
+    /// <summary>
+    /// The newest <paramref name="keep"/> chunks of a live playlist as a sliding-window playlist. Chunk sequence numbers
+    /// (EXT-X-MEDIA-SEQUENCE, EXT-X-DISCONTINUITY-SEQUENCE) stay those of the full playlist, so players move seamlessly
+    /// to the full playlist uploaded at End. EXT-X-PLAYLIST-TYPE:EVENT is dropped (an EVENT playlist may not lose chunks).
+    /// </summary>
+    internal static string LiveWindow(string playlist, int keep)
+    {
+        var header = new List<string>();
+        var blocks = new List<List<string>>();
+        var current = new List<string>();
+        long mediaSequence = 0, discontinuitySequence = 0;
+        foreach (var raw in playlist.Split('\n'))
+        {
+            var line = raw.TrimEnd('\r');
+            if (line.Length == 0) continue;
+            if (blocks.Count == 0 && current.Count == 0 && line[0] == '#' && !IsSegmentTag(line))
+            {
+                if (line.StartsWith("#EXT-X-MEDIA-SEQUENCE:", StringComparison.Ordinal)) long.TryParse(line.AsSpan(22), System.Globalization.CultureInfo.InvariantCulture, out mediaSequence);
+                else if (line.StartsWith("#EXT-X-DISCONTINUITY-SEQUENCE:", StringComparison.Ordinal)) long.TryParse(line.AsSpan(30), System.Globalization.CultureInfo.InvariantCulture, out discontinuitySequence);
+                else if (!line.StartsWith("#EXT-X-PLAYLIST-TYPE", StringComparison.Ordinal)) header.Add(line);
+                continue;
+            }
+            if (line == HlsPlaylist.EndTag) continue;
+            current.Add(line);
+            if (line[0] != '#')
+            {
+                blocks.Add(current);
+                current = [];
+            }
+        }
+
+        var skip = Math.Max(0, blocks.Count - Math.Max(1, keep));
+        for (var i = 0; i < skip; i++)
+            if (blocks[i].Contains("#EXT-X-DISCONTINUITY")) discontinuitySequence++;
+        var sb = new StringBuilder();
+        foreach (var h in header) sb.Append(h).Append('\n');
+        sb.Append("#EXT-X-MEDIA-SEQUENCE:").Append((mediaSequence + skip).ToString(System.Globalization.CultureInfo.InvariantCulture)).Append('\n');
+        if (discontinuitySequence > 0)
+            sb.Append("#EXT-X-DISCONTINUITY-SEQUENCE:").Append(discontinuitySequence.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append('\n');
+        for (var i = skip; i < blocks.Count; i++)
+            foreach (var l in blocks[i]) sb.Append(l).Append('\n');
+        return sb.ToString();
     }
 
     private void SetStatus(CloudMirrorStatus s)
@@ -378,7 +488,11 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
         public CloudDeliveryConfig Config { get; } = config;
         public string Dir { get; } = dir;
         public int LastSegment { get; set; } = lastSegment;
+        /// <summary>The local playlist last mirrored, and what was uploaded for it (a live window of it, or all of it).</summary>
+        public string? SourcePlaylist { get; set; }
         public string? UploadedPlaylist { get; set; }
+        public bool Usable { get; set; }
+        public Timer? HealthTimer { get; set; }
         public DateTimeOffset? PendingSince { get; set; }
         public DateTimeOffset? LastUploadAt { get; set; }
         public bool Ready { get; set; }
@@ -391,6 +505,7 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
 
         public async Task CancelAsync()
         {
+            HealthTimer?.Dispose();
             if (!_cts.IsCancellationRequested) await _cts.CancelAsync().ConfigureAwait(false);
             if (Loop is { } loop)
             {
