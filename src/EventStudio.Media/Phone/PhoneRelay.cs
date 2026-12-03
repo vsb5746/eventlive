@@ -34,6 +34,13 @@ public sealed class PhoneRelay : IPhoneRelay, IAsyncDisposable
     private SysProcess? _process;
     private TaskCompletionSource _restart = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private IReadOnlyList<string> _publicHosts = [];
+    private (string Host, int Port)? _tcpFallback;
+
+    /// <summary>
+    /// D-060: offer phones a last-resort route on the HTTPS port (the web server passes it through to the media port).
+    /// <paramref name="host"/> is the domain or public IP; null turns it off.
+    /// </summary>
+    public void SetTcpFallback(string? host, int port) => _tcpFallback = string.IsNullOrWhiteSpace(host) ? null : (host.Trim(), port);
     private PhoneFeedStatus _status = new(false, null, null, null, 0, false);
     private string? _unavailable = "The phone camera relay has not started yet.";
 
@@ -49,6 +56,20 @@ public sealed class PhoneRelay : IPhoneRelay, IAsyncDisposable
 
     public event Action? StatusChanged;
     public event Action? CameraRestartRequested;
+    public event Action? LimitsChanged;
+    private PhoneLimits? _limits;
+
+    /// <summary>Limits for the phone (pass-through: the Studio's preset, D-061); null lets the phone choose.</summary>
+    public PhoneLimits? Limits => _limits;
+
+    public void SetLimits(PhoneLimits? limits)
+    {
+        if (limits == _limits) return;
+        _limits = limits;
+        _logger.LogInformation(limits is null ? "Phone quality: chosen on the phone" : "Phone quality set by the Studio: {Width}×{Height}, up to {Kbps} kbps",
+            limits?.Width, limits?.Height, limits?.MaxKbps);
+        LimitsChanged?.Invoke();
+    }
 
     /// <summary>
     /// No video frames from a connected phone (the live stall watchdog): ask the phone page to restart its camera. An
@@ -325,12 +346,29 @@ public sealed class PhoneRelay : IPhoneRelay, IAsyncDisposable
             var location = resp.Headers.Location?.OriginalString ?? "";
             var session = location[(location.LastIndexOf('/') + 1)..];
             _logger.LogInformation("Phone camera WebRTC session {Session} accepted", session);
+            if (_tcpFallback is { } fallback) body = await AddTcpFallbackAsync(body, fallback.Host, fallback.Port, ct).ConfigureAwait(false);
             return new WhipResult(201, body, session, null);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
         {
             _logger.LogWarning(ex, "Phone relay did not answer the WebRTC offer");
             return new WhipResult(503, null, null, "The phone camera relay on the PC is not answering. Try again in a moment.");
+        }
+    }
+
+    private async Task<string> AddTcpFallbackAsync(string answer, string host, int port, CancellationToken ct)
+    {
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(2));
+            var ips = IPAddress.TryParse(host, out var ip) ? [ip] : await Dns.GetHostAddressesAsync(host, timeout.Token).ConfigureAwait(false);
+            return SdpCandidates.AddTcpFallback(answer, ips, port);
+        }
+        catch (Exception ex) when (ex is System.Net.Sockets.SocketException or OperationCanceledException && !ct.IsCancellationRequested)
+        {
+            _logger.LogInformation("Phone video fallback on port {Port} not offered: {Host} didn't resolve ({Reason})", port, host, ex.Message);
+            return answer;
         }
     }
 

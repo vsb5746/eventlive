@@ -19,6 +19,12 @@ public sealed class WebServerOptions
     /// <summary>Current certificate, read on every TLS handshake so renewals apply without a restart (FR-NET-09).</summary>
     public Func<X509Certificate2?> Certificate { get; set; } = () => null;
 
+    /// <summary>
+    /// D-060: local TCP port of the phone relay's media listener, for phone video arriving on the HTTPS port when a
+    /// network blocks the media port; null turns the fallback off. Read per connection (relay restarts, settings).
+    /// </summary>
+    public Func<int?> PhoneFallbackPort { get; set; } = () => null;
+
     /// <summary>Static guest assets; defaults to <c>wwwroot</c> next to the app.</summary>
     public string WebRoot { get; set; } = Path.Combine(AppContext.BaseDirectory, "wwwroot");
 

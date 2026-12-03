@@ -88,6 +88,7 @@ public sealed partial class StudioViewModel : ObservableObject
         Deinterlace = settings.Deinterlace;
         Rotation = settings.RotationDegrees;
         Mirror = settings.Mirror;
+        PhonePassThrough = settings.PhonePassThrough;
 
         _runner.Progress += p => _ui.BeginInvoke(() => _lastProgress = p);
         _runner.Levels += OnLevels;
@@ -323,7 +324,28 @@ public sealed partial class StudioViewModel : ObservableObject
 
     partial void OnSelectedVideoChanged(DeviceOption? value) => _ = LoadCapabilitiesAsync(value?.Device);
 
-    partial void OnSelectedSourceKindChanged(SourceKindOption value) => UpdatePhonePreview();
+    partial void OnSelectedSourceKindChanged(SourceKindOption value)
+    {
+        UpdatePhonePreview();
+        UpdatePhoneLimits();
+    }
+
+    /// <summary>
+    /// D-061: send the phone's own video to guests (no re-encode). The phone then sends at the Studio's quality preset
+    /// (its resolution and bitrate) — what guests download. Off: the PC re-encodes into a fixed 16:9 frame as before.
+    /// </summary>
+    [ObservableProperty] public partial bool PhonePassThrough { get; set; }
+
+    partial void OnPhonePassThroughChanged(bool value) => UpdatePhoneLimits();
+    partial void OnSelectedPresetChanged(PresetSettings value) => UpdatePhoneLimits();
+
+    private void UpdatePhoneLimits()
+    {
+        if (_phone is null || SelectedPreset is null || SelectedSourceKind is null) return; // during construction
+        _phone.SetLimits(IsPhone && PhonePassThrough
+            ? new EventStudio.Core.Phone.PhoneLimits(SelectedPreset.Width, SelectedPreset.Height, SelectedPreset.VideoKbps)
+            : null);
+    }
     partial void OnIsLiveChanged(bool value) => UpdatePhonePreview();
 
     /// <summary>
@@ -510,7 +532,7 @@ public sealed partial class StudioViewModel : ObservableObject
                 break;
             case SourceKind.Phone:
                 // Read from the WebRTC relay (D-050). The page always sends an audio track (silent if the mic is refused).
-                source = new SourceSpec { Kind = SourceKind.Phone, Url = _phone.ReadUrl, NetworkHasAudio = true };
+                source = new SourceSpec { Kind = SourceKind.Phone, Url = _phone.ReadUrl, NetworkHasAudio = true, PassThrough = PhonePassThrough };
                 break;
             default:
                 source = SourceSpec.TestPattern();
@@ -698,6 +720,7 @@ public sealed partial class StudioViewModel : ObservableObject
         _settings.Deinterlace = Deinterlace;
         _settings.RotationDegrees = Rotation;
         _settings.Mirror = Mirror;
+        _settings.PhonePassThrough = PhonePassThrough;
         try
         {
             _store.Save(_settings);

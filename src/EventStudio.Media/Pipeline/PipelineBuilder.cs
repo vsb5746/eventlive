@@ -21,6 +21,7 @@ public static class PipelineBuilder
     {
         Validate(profile);
         if (outputs.HlsDir is null) throw new ArgumentException("HlsDir is required for a live pipeline.", nameof(outputs));
+        if (profile.Source.Kind == SourceKind.Phone && profile.Source.PassThrough) return BuildPhonePassThrough(profile, outputs);
 
         var preset = QualityPresets.Get(profile.Preset);
         var recordMaster = profile.RecordMaster && outputs.MasterDir is not null;
@@ -133,6 +134,55 @@ public static class PipelineBuilder
         }
 
         return new FfmpegCommand(args, Path.Combine(outputs.HlsDir, PlaylistName), masterPath, profile.EmitPreview);
+    }
+
+    /// <summary>
+    /// Phone pass-through (D-061): the phone's H.264 is copied into the guest stream — no decode/re-encode for guests
+    /// (the heavy part: ~1–1.5 cores at 720p on a PC without a graphics chip). Segments start at the phone's keyframes,
+    /// which the relay requests every 2 s. Audio is still converted (Opus → AAC, which players need) and metered; the
+    /// Studio preview decodes a small low-rate picture. The master is the same copy as with re-encoding. Not possible
+    /// here: delaying the picture (negative sound/picture sync) — the audio delay (positive) still works.
+    /// </summary>
+    private static FfmpegCommand BuildPhonePassThrough(StreamProfile profile, LiveOutputs outputs)
+    {
+        var preset = QualityPresets.Get(profile.Preset);
+        var recordMaster = profile.RecordMaster && outputs.MasterDir is not null;
+        var args = new List<string> { "-hide_banner", "-loglevel", "warning", "-stats_period", "1", "-progress", "pipe:2" };
+        var (videoIn, audioIn) = AddInputs(args, profile);
+
+        var graph = new List<string>();
+        if (profile.EmitPreview)
+        {
+            graph.Add($"[{videoIn}]fps={I(profile.PreviewFps)},scale={I(profile.PreviewWidth)}:-2,format=yuvj420p[vprev]");
+        }
+        var achain = new List<string> { "aresample=async=1", "aformat=sample_rates=48000:channel_layouts=stereo" };
+        if (profile.AudioDelayMs > 0) achain.Add($"adelay=delays={I(profile.AudioDelayMs)}:all=1");
+        achain.Add("asplit=2[alive][ameter]");
+        graph.Add($"[{audioIn}]{string.Join(',', achain)}");
+        graph.Add("[ameter]asetnsamples=n=4800,astats=metadata=1:reset=1:measure_perchannel=Peak_level:measure_overall=none," +
+                  "ametadata=mode=print:file='pipe\\:2',anullsink");
+        args.Add("-filter_complex");
+        args.Add(string.Join(';', graph));
+
+        // ---- output 1: live HLS, the phone's video as is -------------------------------
+        args.AddRange(["-map", videoIn, "-c:v", "copy", "-map", "[alive]"]);
+        args.AddRange(["-c:a", "aac", "-b:a", $"{I(preset.AudioKbps)}k", "-ar", "48000", "-ac", "2"]);
+        AddHls(args, profile, outputs);
+
+        // ---- output 2: master (copy, as with re-encoding) ------------------------------
+        string? masterPath = null;
+        if (recordMaster)
+        {
+            masterPath = Path.Combine(outputs.MasterDir!, MasterFileName(outputs.StartedAt));
+            args.AddRange(["-map", videoIn]);
+            if (audioIn == "0:a") args.AddRange(["-map", audioIn]);
+            args.AddRange(["-c", "copy", "-f", "mp4", "-movflags", "+frag_keyframe+empty_moov+default_base_moof", masterPath]);
+        }
+
+        // ---- output 3: preview frames on stdout ----------------------------------------
+        if (profile.EmitPreview) args.AddRange(["-map", "[vprev]", "-c:v", "mjpeg", "-q:v", "6", "-f", "mjpeg", "pipe:1"]);
+
+        return new FfmpegCommand(args, Path.Combine(outputs.HlsDir!, PlaylistName), masterPath, profile.EmitPreview);
     }
 
     /// <summary>

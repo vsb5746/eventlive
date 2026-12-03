@@ -41,6 +41,15 @@ public sealed class AppSettings
     public int PublicHttpPort { get; set; } = 80;
     public int PublicHttpsPort { get; set; } = 443;
 
+    /// <summary>
+    /// D-060: phone video may fall back to the HTTPS port when a network blocks the media port (8189). Only with a
+    /// domain set up (443 in use). Turn off here if it ever causes trouble.
+    /// </summary>
+    public bool PhoneVideoOverHttpsPort { get; set; } = true;
+
+    /// <summary>D-061: send the phone's own video to guests (no re-encode on the PC). On by default.</summary>
+    public bool PhonePassThrough { get; set; } = true;
+
     /// <summary>Upload speed from the ISP plan or a speed test, in Mbps (FR-NET-07 Mode A). 0 = unknown.</summary>
     public double UploadMbps { get; set; }
 

@@ -200,6 +200,34 @@ public class PipelineBuilderTests
     }
 
     [Fact]
+    public void Phone_pass_through_copies_the_video_converts_only_the_audio()
+    {
+        // D-061: no video re-encode for guests; audio → AAC; a small preview decode; the master is the same copy.
+        var p = Dshow() with { Source = new SourceSpec { Kind = SourceKind.Phone, Url = PhoneUrl, NetworkHasAudio = true, PassThrough = true }, AudioDelayMs = 120 };
+        var c = PipelineBuilder.BuildLive(p, Out);
+        c.Arguments.Should().ContainInOrder("-rtsp_transport", "tcp", "-i", PhoneUrl);
+        c.Arguments.Should().ContainInOrder("-map", "0:v", "-c:v", "copy", "-map", "[alive]", "-c:a", "aac");
+        c.Arguments.Should().NotContain("libx264").And.NotContain("-force_key_frames").And.NotContain("-fps_mode");
+        c.Arguments.Count(a => a == "-c:v").Should().Be(2, "copy for guests + MJPEG preview");
+        Graph(c).Should().Contain("[0:v]fps=10,scale=640:-2,format=yuvj420p[vprev]").And.Contain("adelay=delays=120:all=1")
+            .And.NotContain("yadif").And.NotContain("pad=");
+        c.MasterPath.Should().NotBeNull();
+        c.Arguments.Should().ContainInOrder("-c", "copy", "-f", "mp4");
+        c.Arguments.Should().ContainInOrder("-f", "hls", "-hls_time", "2");
+    }
+
+    [Fact]
+    public void Phone_without_pass_through_is_re_encoded_exactly_as_before()
+    {
+        var reencode = PipelineBuilder.BuildLive(Dshow() with { Source = new SourceSpec { Kind = SourceKind.Phone, Url = PhoneUrl, NetworkHasAudio = true } }, Out);
+        reencode.Arguments.Should().Contain("libx264");
+        Graph(reencode).Should().Contain("pad=1280:720");
+        // Other sources ignore the flag.
+        var cam = PipelineBuilder.BuildLive(Dshow() with { Source = Dshow().Source with { PassThrough = true } }, Out);
+        cam.Arguments.Should().Contain("libx264").And.NotContain("copy");
+    }
+
+    [Fact]
     public void Phone_preview_is_a_small_picture_from_the_relay_on_this_pc()
     {
         var c = PipelineBuilder.BuildPhonePreview(PhoneUrl);

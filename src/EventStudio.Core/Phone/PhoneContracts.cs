@@ -12,6 +12,13 @@ public sealed record PhoneFeedStatus(
     long BytesReceived,
     bool FeedingPipeline);
 
+/// <summary>
+/// What the phone should send (D-061): with pass-through its video goes to guests as is, so the Studio's quality preset
+/// becomes the phone's resolution and maximum bitrate. Width/height are the landscape size; the phone swaps them when
+/// held upright.
+/// </summary>
+public sealed record PhoneLimits(int Width, int Height, int MaxKbps);
+
 /// <summary>Answer to a WHIP publish request (RFC 9725), relayed to the phone page.</summary>
 /// <param name="StatusCode">HTTP status for the phone (201 on success).</param>
 /// <param name="AnswerSdp">The relay's SDP answer (on success).</param>
@@ -42,6 +49,10 @@ public interface IPhoneRelay
 
     /// <summary>The PC gets no video from a connected phone: the phone page should restart its camera (D-056).</summary>
     event Action? CameraRestartRequested;
+
+    /// <summary>Limits the phone must keep to (pass-through, D-061); null: the phone's own quality choice applies.</summary>
+    PhoneLimits? Limits { get; }
+    event Action? LimitsChanged;
 }
 
 /// <summary>

@@ -28,6 +28,29 @@
   };
 
   var state = 'scheduled', facing = 'environment', micMuted = false;
+
+  // D-061: when the PC sends the phone's own video to guests (pass-through), the Studio's quality preset decides what
+  // the phone sends (resolution + maximum bitrate); the phone's quality menu then shows "set by EventStudio".
+  var limits = null;
+  function currentQuality() {
+    if (limits) return { width: limits.width, height: limits.height, bps: limits.maxKbps * 1000 };
+    return QUALITY[$('quality').value] || QUALITY['720'];
+  }
+  function applyLimits(l) {
+    var same = JSON.stringify(l || null) === JSON.stringify(limits);
+    limits = l || null;
+    var sel = $('quality'), pc = sel.querySelector('option[value="pc"]');
+    if (limits) {
+      if (!pc) { pc = document.createElement('option'); pc.value = 'pc'; sel.appendChild(pc); }
+      pc.textContent = limits.height + 'p · set by EventStudio';
+      sel.value = 'pc';
+    } else if (pc) {
+      sel.removeChild(pc);
+      sel.value = '720';
+    }
+    sel.disabled = !!limits;
+    if (!same && wantCamera) changeCamera(); // new size/bitrate on the open connection, no reconnect
+  }
   var stream = null, pc = null, videoSender = null, sessionUrl = null, hub = null, wakeLock = null, changing = false;
   var wantCamera = false, retryTimer = null, retryDelay = 2000, connectTimer = null, lostTimer = null, qualityTimer = null, silentCtx = null;
 
@@ -75,7 +98,7 @@
 
   // ---------------------------------------------------------------- camera + mic
   function constraints(withAudio) {
-    var q = QUALITY[$('quality').value];
+    var q = currentQuality();
     return {
       video: { facingMode: { ideal: facing }, width: { ideal: q.width }, height: { ideal: q.height }, frameRate: { ideal: 30, max: 30 } },
       audio: withAudio ? { echoCancellation: false, noiseSuppression: false, autoGainControl: true } : false
@@ -174,7 +197,7 @@
 
   function connect() {
     closePeer();
-    var q = QUALITY[$('quality').value];
+    var q = currentQuality();
     var peer = new RTCPeerConnection({ bundlePolicy: 'max-bundle' }); // no outside STUN/TURN servers (NFR-08)
     pc = peer;
     setStatus('Connecting to EventStudio…');
@@ -315,7 +338,7 @@
       $('preview').srcObject = stream;
       watchTrack(t);
       if (!videoSender) return null;
-      var q = QUALITY[$('quality').value];
+      var q = currentQuality();
       return videoSender.replaceTrack(t).then(function () {
         var prm = videoSender.getParameters();
         if (prm.encodings && prm.encodings[0]) { prm.encodings[0].maxBitrate = q.bps; return videoSender.setParameters(prm); }
@@ -497,7 +520,7 @@
     $('pause').hidden = !onAir;
     $('pause').textContent = state === 'paused' ? 'Back live' : 'Be right back';
     $('end').hidden = !onAir;
-    $('quality').disabled = false;
+    $('quality').disabled = !!limits;
   }
 
   function call(method, arg) {
@@ -539,6 +562,7 @@
     hub.on('ChatDeleted', function (id) { var li = document.querySelector('[data-id="' + Number(id) + '"]'); if (li) li.remove(); updateCount(); });
     hub.on('Pinned', setPinned);
     hub.on('Feed', showFeed);
+    hub.on('Limits', applyLimits);
     // The PC got no video for 10 s although this phone is connected (D-056): start the camera afresh.
     hub.on('RestartCamera', function () {
       if (!wantCamera) return;
@@ -566,6 +590,7 @@
       s.chat.forEach(addMessage);
       setPinned(s.pinned);
       showFeed(s.feed);
+      applyLimits(s.limits || null);
     }).catch(function () { /* the next reconnect tries again */ });
   }
 

@@ -340,6 +340,8 @@ public sealed class CameraTests : IAsyncLifetime
         public string? UnavailableReason => Unavailable;
         public event Action? StatusChanged { add { } remove { } }
         public event Action? CameraRestartRequested { add { } remove { } }
+        public PhoneLimits? Limits => new(1280, 720, 2500);
+        public event Action? LimitsChanged { add { } remove { } }
         public Task<WhipResult> PublishAsync(string offerSdp, string? userAgent, CancellationToken ct = default)
         {
             if (Unavailable is { } why) return Task.FromResult(new WhipResult(503, null, null, why));

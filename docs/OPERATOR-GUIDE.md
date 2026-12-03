@@ -39,9 +39,11 @@ folders and run `EventStudio.exe` — also no administrator needed, same firewal
    than sending the link through a chat app.
 4. On the phone press **Start camera**. The Studio shows "Phone sending video" and the phone's picture.
 5. Press **Go live** — on the phone (it asks you to confirm consent) or on the PC.
-6. With the camera on, the phone shows the picture full screen; the buttons fade after a few seconds — tap the screen
+6. **Send the phone's own video to guests** (on by default) passes the phone's picture straight to guests: best
+   quality, very little load on the PC. The Studio's stream quality then sets what the phone sends.
+7. With the camera on, the phone shows the picture full screen; the buttons fade after a few seconds — tap the screen
    to bring them back.
-7. During the event the phone can also do **Be right back**, **End event**, see how many are watching, and delete/pin
+8. During the event the phone can also do **Be right back**, **End event**, see how many are watching, and delete/pin
    chat messages or post as the host.
 
 Tips: turn the phone **sideways** before pressing Start camera — guests watch a wide (16:9) picture, so an upright
