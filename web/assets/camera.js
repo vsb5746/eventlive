@@ -15,6 +15,9 @@
     } catch (e) { /* nothing more we can do */ }
   }
   window.addEventListener('error', function (e) {
+    // Safari hides errors from code it didn't load from this page (its own features, extensions) as "Script error."
+    // with no file: not ours, so logged as information (D-059).
+    if (e.message === 'Script error.' && !e.filename) { report('info: browser-internal script error (details hidden by Safari, not from this page)'); return; }
     report('error: ' + (e.message || e) + ' @' + (e.filename || '').split('/').pop() + ':' + (e.lineno || 0) +
       (e.error && e.error.stack ? ' ' + String(e.error.stack).slice(0, 300) : ''));
   });
@@ -143,8 +146,17 @@
   function watchTrack(t) {
     t.onended = function () { if (wantCamera && t === currentVideo()) { warn('The camera stopped (another app may be using it).'); reconnectSoon(true); } };
     // iOS pauses the camera (muted) e.g. while Control Center is open; the diagnosis goes to the PC's log (D-056).
-    t.onmute = function () { if (t === currentVideo()) report('info: camera paused by the phone (track muted)'); };
-    t.onunmute = function () { if (t === currentVideo()) report('info: camera resumed'); };
+    var mutedAt = 0;
+    t.onmute = function () { if (t === currentVideo()) { mutedAt = Date.now(); report('info: camera paused by the phone (track muted)'); } };
+    t.onunmute = function () {
+      if (t !== currentVideo()) return;
+      var paused = mutedAt ? Date.now() - mutedAt : 0;
+      mutedAt = 0;
+      report('info: camera resumed after ' + Math.round(paused / 1000) + ' s');
+      // After a pause of more than a moment the video often doesn't pick up again on the PC until the camera starts
+      // afresh (0.8.2 log: ~25 s until the PC asked). Restart it now: ~2 s gap instead (D-059).
+      if (paused > 2000 && wantCamera) { retryDelay = 500; reconnectSoon(true); }
+    };
   }
   function currentVideo() { return stream && stream.getVideoTracks()[0]; }
 
@@ -411,6 +423,55 @@
     show();
   }
 
+  // ---------------------------------------------------------------- immersive view (D-059)
+  // With the camera on, a phone-sized screen shows only the picture with floating controls (camera.css). They fade
+  // after a few seconds without a touch; any tap brings them back (hidden controls ignore taps, so the first tap can't
+  // press a button). Not while the chat is open or something is being typed.
+  var IDLE_MS = 4000, idleTimer = null;
+  var phoneSized = window.matchMedia('(max-width: 900px), (max-height: 520px)');
+  function updateImmersive() {
+    var on = wantCamera && phoneSized.matches;
+    document.body.classList.toggle('immersive', on);
+    if (on) showUi(); else { clearTimeout(idleTimer); document.body.classList.remove('ui-hidden'); }
+  }
+  function showUi() {
+    document.body.classList.remove('ui-hidden');
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(hideUi, IDLE_MS);
+  }
+  function hideUi() {
+    if (!document.body.classList.contains('immersive')) return;
+    var a = document.activeElement;
+    var busy = $('chat-panel').open || (a && (a.tagName === 'INPUT' || a.tagName === 'SELECT' || a.tagName === 'TEXTAREA'));
+    if (busy) { idleTimer = setTimeout(hideUi, IDLE_MS); return; }
+    document.body.classList.add('ui-hidden');
+  }
+  document.addEventListener('pointerdown', showUi, true);
+  document.addEventListener('keydown', showUi, true);
+  if (phoneSized.addEventListener) phoneSized.addEventListener('change', updateImmersive);
+
+  // iPhone Safari can stop drawing the live preview after the page re-lays out (turning the phone): the camera and the
+  // stream carry on, only the preview freezes. Hand it its stream again after each turn (no effect on what is sent).
+  var kickTimer = null, lastWide = window.innerWidth > window.innerHeight;
+  function kickPreview() {
+    var wide = window.innerWidth > window.innerHeight;
+    if (wide === lastWide) return; // Safari also fires resize when its address bar shows/hides: only real turns count
+    lastWide = wide;
+    clearTimeout(kickTimer);
+    kickTimer = setTimeout(function () {
+      var v = $('preview'), src = v.srcObject;
+      if (!src) return;
+      v.srcObject = null;
+      v.srcObject = src;
+      var p = v.play();
+      if (p && p.catch) p.catch(function () { /* autoplay: muted + playsinline, retried on next turn */ });
+    }, 300);
+    if (document.body.classList.contains('immersive')) showUi();
+  }
+  window.addEventListener('orientationchange', kickPreview);
+  if (screen.orientation && screen.orientation.addEventListener) screen.orientation.addEventListener('change', kickPreview);
+  window.addEventListener('resize', kickPreview);
+
   // ---------------------------------------------------------------- controls (FR-PHONE-04)
   function setState(s) {
     state = s;
@@ -426,6 +487,7 @@
   }
 
   function updateButtons() {
+    updateImmersive();
     var onAir = state === 'live' || state === 'paused';
     $('camera-toggle').textContent = wantCamera ? 'Stop camera' : 'Start camera';
     $('camera-toggle').className = 'btn big ' + (wantCamera ? 'ghost' : 'primary');
