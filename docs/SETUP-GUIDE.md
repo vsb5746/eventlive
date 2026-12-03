@@ -94,7 +94,7 @@ Guests on the internet must be able to reach your PC, so your connection needs i
 
    Port 80 is needed for the free certificate (Let's Encrypt checks it) and redirects guests to the secure address.
    Port 8189 carries the phone camera's video (WebRTC) when the phone uses **mobile data**; a phone on the same Wi-Fi
-   as the PC doesn't need it. On a cloud PC (e.g. Azure), allow the same ports in its network security group.
+   as the PC doesn't need it. If a venue's Wi-Fi blocks 8189, the phone falls back to 443 by itself (0.9.0). On a cloud PC (e.g. Azure), allow the same ports in its network security group.
 3. **Tip:** many routers support "UPnP"; EventStudio's network check tries to open the ports (including 8189) automatically. If it
    reports the ports open, you can skip the manual rules (manual rules are more reliable).
 4. If something else on your network already uses ports 80/443 (another web server, a NAS), it must be moved.

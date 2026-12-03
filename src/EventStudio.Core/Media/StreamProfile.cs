@@ -76,6 +76,13 @@ public sealed record SourceSpec
     /// <summary>Capture mode chosen by <c>CapabilitySelector</c>; null = let the driver decide.</summary>
     public VideoCapability? Capability { get; init; }
 
+    /// <summary>
+    /// Phone only (D-061): the phone's own H.264 goes to guests as is — no decode/re-encode on the PC (low CPU, the
+    /// phone's quality). The guest bitrate is then set at the phone (Studio preset → phone limits). Audio is still
+    /// converted to AAC. False: today's re-encode into a fixed 16:9 frame at the preset's bitrate.
+    /// </summary>
+    public bool PassThrough { get; init; }
+
     public static SourceSpec TestPattern() => new() { Kind = SourceKind.TestPattern };
 }
 

@@ -34,11 +34,19 @@ public static class GuestWebHost
             if (options.InternetMode)
             {
                 k.ListenAnyIP(options.PublicHttpPort);
-                k.ListenAnyIP(options.PublicHttpsPort, lo => lo.UseHttps(h =>
+                k.ListenAnyIP(options.PublicHttpsPort, lo =>
                 {
-                    h.SslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13; // SEC-02
-                    h.ServerCertificateSelector = (_, _) => options.Certificate();
-                }));
+                    // D-060: phone video can fall back to this port when venue Wi-Fi blocks the media port. Runs before
+                    // TLS and diverts only WebRTC connectivity checks; everything else continues to HTTPS unchanged.
+                    var log = k.ApplicationServices.GetService<Microsoft.Extensions.Logging.ILoggerFactory>()?.CreateLogger("EventStudio.Web.PhoneTcpFallback")
+                              ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
+                    PhoneTcpFallback.Use(lo, options.PhoneFallbackPort, log);
+                    lo.UseHttps(h =>
+                    {
+                        h.SslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13; // SEC-02
+                        h.ServerCertificateSelector = (_, _) => options.Certificate();
+                    });
+                });
             }
             k.Limits.MaxRequestBodySize = 16 * 1024; // guests only post tiny JSON (SEC-06)
         });

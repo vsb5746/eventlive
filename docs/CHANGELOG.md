@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.9.0 — 2026-12-03 — Phone's own video for guests; works on stricter venue Wi-Fi
+
+- **Guests get the phone's own video** (new, on by default): the PC no longer re-encodes the phone's picture — best
+  quality and almost no load on the PC (a small VM or basic PC is enough). The Studio's stream quality now sets what
+  the phone sends (the phone shows "set by EventStudio"). Untick **Send the phone's own video to guests** in the
+  Studio to go back to re-encoding into a fixed 16:9 picture.
+- **Phone video gets through stricter networks:** when venue Wi-Fi blocks the phone camera's video port (8189), the
+  phone now falls back to the HTTPS port (443), which the PC already uses for the guest page. No extra router setup.
+  Guests and the guest page are not affected.
+- The log shows which way the phone's video arrived (direct, or via the HTTPS port).
+
 ## 0.8.3 — 2026-12-03 — Full-screen phone camera view
 
 - **Full-screen camera view on the phone:** with the camera on, the picture fills the screen (upright or sideways) and

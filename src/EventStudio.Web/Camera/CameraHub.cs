@@ -12,7 +12,8 @@ public sealed record CameraSnapshot(
     IReadOnlyList<ChatDto> Chat,
     ChatDto? Pinned,
     PhoneFeedStatus? Feed,
-    string? BusinessName);
+    string? BusinessName,
+    PhoneLimits? Limits = null);
 
 /// <summary>
 /// FR-PHONE-04 control channel (<c>/hubs/camera</c>). Only a paired phone (camera cookie) may connect, and every
@@ -47,7 +48,7 @@ public sealed class CameraHub(
         var pinned = await chat.PinnedAsync(t.EventId, Context.ConnectionAborted);
         return new CameraSnapshot(t.Event.Title, t.Event.State.ToString().ToLowerInvariant(), viewers.Count(t.EventId),
             [.. recent.Select(ChatDto.From)], pinned is null ? null : ChatDto.From(pinned),
-            services.GetService<IPhoneRelay>()?.Status, options.BusinessName);
+            services.GetService<IPhoneRelay>()?.Status, options.BusinessName, services.GetService<IPhoneRelay>()?.Limits);
     }
 
     public async Task<string?> GoLive() => await controller.GoLiveAsync((await RequireAsync()).EventId, Context.ConnectionAborted);
@@ -115,6 +116,7 @@ public sealed class CameraNotifier
         {
             relay.StatusChanged += () => _ = hub.Clients.All.SendAsync("Feed", relay.Status);
             relay.CameraRestartRequested += () => _ = hub.Clients.All.SendAsync("RestartCamera");
+            relay.LimitsChanged += () => _ = hub.Clients.All.SendAsync("Limits", relay.Limits);
         }
     }
 }

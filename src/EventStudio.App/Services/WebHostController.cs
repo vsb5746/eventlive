@@ -50,6 +50,9 @@ public sealed class WebHostController(
         string[] publicHosts = InternetMode ? [settings.Domain!.Trim().ToLowerInvariant()] : [];
         phoneRelay.Start(publicHosts);
         phoneRelay.SetPublicHosts(publicHosts);
+        // D-060: phone video falls back to the HTTPS port where the media port is blocked (domain set up = 443 in use).
+        var fallback = InternetMode && settings.PhoneVideoOverHttpsPort;
+        phoneRelay.SetTcpFallback(fallback ? publicHosts[0] : null, settings.PublicHttpsPort);
         certificates.Settings = new CertificateSettings(settings.Domain?.Trim().ToLowerInvariant(), settings.AcmeEmail, settings.AcmeStaging);
         certificates.LoadExisting();
 
@@ -62,6 +65,8 @@ public sealed class WebHostController(
             PublicHttpsPort = settings.PublicHttpsPort,
             Certificate = () => certificates.Current,
             LogoPath = settings.LogoFile is { } logo ? Path.Combine(paths.DataRoot, "assets", logo) : null,
+            PhoneFallbackPort = () => settings.PhoneVideoOverHttpsPort && phoneRelay.UnavailableReason is null
+                ? phoneRelay.Options.MediaPort : null,
         };
         try
         {

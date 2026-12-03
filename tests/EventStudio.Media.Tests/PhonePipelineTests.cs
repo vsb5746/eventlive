@@ -173,6 +173,54 @@ public sealed class PhonePipelineTests : IAsyncLifetime
         phone.Kill();
     }
 
+    [Fact]
+    public async Task Pass_through_sends_the_phones_own_video_to_guests_across_a_rotation()
+    {
+        // D-061: no re-encode — guests get the phone's H.264 as is, including its orientation change; the watchdog still
+        // sees frame progress, the Studio preview still gets pictures, and the recording is the same copy.
+        var ct = TestContext.Current.CancellationToken;
+        var relay = await StartRelayAsync(ct);
+        var sample = Path.Combine(AppContext.BaseDirectory, "Assets", "phone-rotation.webm");
+        using var phone = StartFfmpeg(["-re", "-stream_loop", "2", "-i", sample, "-c", "copy", "-f", "rtsp", "-rtsp_transport", "tcp", relay.LocalPublishUrl]);
+        await WaitForAsync(() => relay.Status.Connected, ct, because: () => "not publishing: " + phone.StandardError.ReadToEnd());
+
+        await using var runner = new LivePipelineRunner(Locator, _paths, NullLoggerFactory.Instance);
+        long frames = 0;
+        var previews = 0;
+        runner.Progress += p => Interlocked.Exchange(ref frames, p.Frame);
+        runner.PreviewFrame += _ => Interlocked.Increment(ref previews);
+        var exited = false;
+        runner.Exited += (_, _) => exited = true;
+        var profile = Profile with { Source = Profile.Source with { PassThrough = true }, EmitPreview = true, PreviewFps = 5 };
+        var cmd = runner.Start("pass", profile, freshPlaylist: true, continuePlaylist: false);
+        cmd.Arguments.Should().ContainInOrder("-map", "0:v", "-c:v", "copy").And.NotContain("libx264");
+        await WaitForAsync(() => Interlocked.Read(ref frames) > 30 && Volatile.Read(ref previews) > 3, ct,
+            because: () => $"frames {frames}, previews {previews}; ffmpeg: {string.Join(" | ", runner.RecentLog)}");
+        await phone.WaitForExitAsync(ct);
+        await WaitForAsync(() => exited, ct);
+
+        // Guests' segments: the phone's own pictures (both orientations), H.264 copied, AAC audio.
+        var hls = cmd.HlsPlaylistPath!;
+        await HlsPlaylist.EnsureEndedAsync(hls, ct); // as End does: otherwise a reader waits for more live segments
+        var playlist = await File.ReadAllTextAsync(hls, ct);
+        playlist.Split('\n').Count(l => l.StartsWith("seg_")).Should().BeGreaterThan(3);
+        var sizes = await FrameSizesAsync(hls, ct);
+        sizes.Should().Contain("1280x720").And.Contain("720x1280", "no fixed 16:9 frame: the phone's own pictures");
+        var codecs = await ProbeCodecsAsync(Path.Combine(Path.GetDirectoryName(hls)!, "seg_00001.ts"), ct);
+        codecs.Should().Contain("h264").And.Contain("aac");
+        File.Exists(cmd.MasterPath).Should().BeTrue();
+    }
+
+    private static async Task<string> ProbeCodecsAsync(string file, CancellationToken ct)
+    {
+        var psi = new ProcessStartInfo(Locator.RequireFfmpeg()) { RedirectStandardError = true };
+        foreach (var a in new[] { "-hide_banner", "-i", file }) psi.ArgumentList.Add(a);
+        using var p = SysProcess.Start(psi)!;
+        var err = await p.StandardError.ReadToEndAsync(ct);
+        await p.WaitForExitAsync(ct);
+        return err;
+    }
+
     [Theory]
     [InlineData(false, true)]  // its EventStudio is gone: the leftover relay is stopped
     [InlineData(true, false)]  // another EventStudio still runs it: left alone (D-056)
