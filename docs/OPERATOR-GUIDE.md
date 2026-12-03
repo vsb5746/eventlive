@@ -61,6 +61,20 @@ Wi-Fi as the PC nothing more is needed; over mobile data the router must forward
 step 5). Front/Back and 720p/1080p switch instantly while live.
 Optional: on the phone, "Add to Home Screen" gives the camera page an app icon.
 
+## Before your first real event (checklist)
+
+1. **Upload speed decides how many guests can watch.** Every guest gets their own copy from your PC: about
+   2.5 Mbps each at 720p (Normal). Run a speed test (speedtest.net) and divide the **upload** figure by 2.5, leaving
+   about 20% spare — e.g. 20 Mbps up ≈ 6 guests, 50 Mbps ≈ 16, 100 Mbps ≈ 32. Set the event's **viewer limit** to
+   that, or choose Weak (480p) for more guests.
+2. **Check you're not behind CGNAT:** Settings → Internet access runs the check (your router's WAN address must match
+   your public address). If it fails, guests on the internet can't reach the PC.
+3. **Test with the real phone** (iPhone/Android): pair, turn it sideways and back, press the buttons sideways, lock and
+   unlock it once.
+4. **Dress rehearsal on mobile data:** phone on 4G/5G (Wi-Fi off), two or three guests on other networks, at least
+   30 minutes. Afterwards look at the log (Settings → Open logs folder) for "video connection closed by the phone" and
+   "Self-healing" lines — each one says why.
+
 ## Set up and go live from your phone (host page)
 
 1. In EventStudio on the PC, **Studio → Host page on phone**. A QR code and link appear (works once, for 10 minutes).
