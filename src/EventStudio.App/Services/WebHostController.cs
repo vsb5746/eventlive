@@ -31,6 +31,7 @@ public sealed class WebHostController(
     EventStudio.Web.Engagement.ViewerTracker viewers,
     EventStudio.Media.Phone.PhoneRelay phoneRelay,
     EventStudio.Core.Phone.IPhoneCameraController phoneControls,
+    EventStudio.Media.Cloud.CloudMirror cloud,
     ILogger<WebHostController> logger) : IAsyncDisposable
 {
     private WebApplication? _web;
@@ -85,6 +86,7 @@ public sealed class WebHostController(
                 b.Services.AddSingleton(viewers);
                 b.Services.AddSingleton<EventStudio.Core.Phone.IPhoneRelay>(phoneRelay); // FR-PHONE-03
                 b.Services.AddSingleton(phoneControls); // FR-PHONE-04
+                b.Services.AddSingleton<Core.Media.ICloudMedia>(cloud); // D-065
             });
             await web.StartAsync();
             _web = web;

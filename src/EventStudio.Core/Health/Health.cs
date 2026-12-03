@@ -33,7 +33,8 @@ public sealed record PreflightInput(
     TimeSpan PlannedDuration,
     double UploadMbps,
     int ExpectedViewers,
-    SystemSnapshot System);
+    SystemSnapshot System,
+    bool CloudDelivery = false);
 
 public sealed record HealthWarning(string Key, CheckStatus Level, string Message, string WhatToDo);
 
@@ -77,7 +78,16 @@ public static class HealthRules
                 i.LinksWorkOnInternet ? "Running and reachable by link." : "Running, but links only work on this Wi-Fi (no domain set up).")
             : new("Guest website", CheckStatus.Fail, "The guest website is not running — guests can't watch. Check Settings → ports.", Critical: true));
 
-        if (i.UploadMbps > 0)
+        if (i.CloudDelivery)
+        {
+            // D-065: one upload serves every guest; only a single copy has to fit.
+            var oneCopy = i.Preset.PerViewerMbps;
+            items.Add(i.UploadMbps <= 0 || i.UploadMbps * CapacityPlanner.UsableUploadFraction >= oneCopy
+                ? new("Upload speed", CheckStatus.Ok, $"Cloud delivery is on: this PC uploads one copy ({oneCopy:0.#} Mbps) for any number of viewers.")
+                : new("Upload speed", CheckStatus.Warning,
+                    $"Cloud delivery needs about {oneCopy:0.#} Mbps upload at {i.Preset.Label}; yours is {i.UploadMbps:0.#} Mbps. Choose a lower quality."));
+        }
+        else if (i.UploadMbps > 0)
         {
             var cap = CapacityPlanner.MaxViewers(i.UploadMbps, i.Preset);
             items.Add(cap >= i.ExpectedViewers

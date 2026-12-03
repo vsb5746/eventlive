@@ -45,11 +45,14 @@ public sealed partial class SettingsViewModel : ObservableObject
     private readonly BackupService _backup;
     private readonly DiagnosticsBundle _diagnostics;
     private readonly LiveSessionService _live;
+    private readonly EventStudio.Core.Security.ISecretStore _secrets;
 
     public SettingsViewModel(AppSettings settings, SettingsStore store, AppPaths paths, WebHostController web,
         CertificateService certificates, NetworkCheckService network, ReachabilityProbe probe, LinkService links,
-        BackupService backup, DiagnosticsBundle diagnostics, LiveSessionService live, ILogger<SettingsViewModel> logger)
+        BackupService backup, DiagnosticsBundle diagnostics, LiveSessionService live, EventStudio.Core.Security.ISecretStore secrets,
+        ILogger<SettingsViewModel> logger)
     {
+        _secrets = secrets;
         _backup = backup;
         _diagnostics = diagnostics;
         _live = live;
@@ -69,6 +72,10 @@ public sealed partial class SettingsViewModel : ObservableObject
         AcmeStaging = settings.AcmeStaging;
         UploadMbps = settings.UploadMbps > 0 ? settings.UploadMbps.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) : "";
         WordFilter = string.Join(Environment.NewLine, settings.ChatWordFilter);
+        CloudDelivery = settings.CloudDelivery;
+        CloudUploadUrl = settings.CloudUploadUrl ?? "";
+        CloudMediaUrl = settings.CloudMediaUrl ?? "";
+        UpdateCloudKeyText();
         UpdateLogo();
         HttpPort = settings.HttpPort;
         PublicHttpPort = settings.PublicHttpPort;
@@ -242,6 +249,57 @@ public sealed partial class SettingsViewModel : ObservableObject
     public ObservableCollection<CapacityRow> Capacity { get; } = [];
     [ObservableProperty] public partial string RecommendedPreset { get; set; } = "";
 
+    // ---- cloud delivery (D-065) ----
+    [ObservableProperty] public partial bool CloudDelivery { get; set; }
+    [ObservableProperty] public partial string CloudUploadUrl { get; set; } = "";
+    [ObservableProperty] public partial string CloudMediaUrl { get; set; } = "";
+    /// <summary>A new upload key to save; blank keeps the saved one.</summary>
+    [ObservableProperty] public partial string CloudKey { get; set; } = "";
+    [ObservableProperty] public partial string CloudKeyText { get; set; } = "";
+    [ObservableProperty] public partial string CloudTestResult { get; set; } = "";
+
+    partial void OnCloudDeliveryChanged(bool value) => UpdateCapacity();
+
+    private string SavedCloudKey => System.Text.Encoding.UTF8.GetString(_secrets.GetOrCreate(EventStudio.Media.Cloud.CloudMirror.UploadKeySecret, () => []));
+
+    private void UpdateCloudKeyText() => CloudKeyText = SavedCloudKey.Length > 0
+        ? "An upload key is saved. Paste a new one only to replace it."
+        : "No upload key saved yet.";
+
+    /// <summary>Checks the upload address accepts the key and the media address answers (no files are written).</summary>
+    [RelayCommand]
+    private async Task TestCloudAsync()
+    {
+        var key = string.IsNullOrWhiteSpace(CloudKey) ? SavedCloudKey : CloudKey.Trim();
+        if (!Core.Media.CloudDeliveryConfig.TryHttps(CloudUploadUrl, out var upload) || !Core.Media.CloudDeliveryConfig.TryHttps(CloudMediaUrl, out var media))
+        {
+            CloudTestResult = "❌ Both addresses must start with https://";
+            return;
+        }
+        if (key.Length == 0)
+        {
+            CloudTestResult = "❌ Paste the upload key first.";
+            return;
+        }
+        CloudTestResult = "Testing…";
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, new Uri(upload.AbsoluteUri.TrimEnd('/') + "/check"));
+            req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", key);
+            using var r = await http.SendAsync(req);
+            if (r.StatusCode == System.Net.HttpStatusCode.Unauthorized) { CloudTestResult = "❌ The upload address refused the key. Check the key."; return; }
+            if (!r.IsSuccessStatusCode) { CloudTestResult = $"❌ The upload address answered {(int)r.StatusCode}. Check the address."; return; }
+            using var m = await http.GetAsync(media); // any answer (usually 404 for the bare address) means it is reachable over HTTPS
+            CloudTestResult = "✅ Upload key accepted and the media address is reachable. Press Save settings, then go live as usual.";
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            _logger.LogWarning(ex, "Cloud delivery test failed");
+            CloudTestResult = "❌ Could not reach the addresses: " + ex.Message;
+        }
+    }
+
     // ---- storage ----
     [ObservableProperty] public partial string StorageText { get; set; } = "";
 
@@ -272,6 +330,16 @@ public sealed partial class SettingsViewModel : ObservableObject
             ErrorMessage = "Upload speed must be a number in Mbps, e.g. 20.";
             return;
         }
+        if (CloudDelivery && (!Core.Media.CloudDeliveryConfig.TryHttps(CloudUploadUrl, out _) || !Core.Media.CloudDeliveryConfig.TryHttps(CloudMediaUrl, out _)))
+        {
+            ErrorMessage = "Cloud delivery: both addresses must start with https://";
+            return;
+        }
+        if (CloudDelivery && string.IsNullOrWhiteSpace(CloudKey) && SavedCloudKey.Length == 0)
+        {
+            ErrorMessage = "Cloud delivery: paste the upload key.";
+            return;
+        }
 
         var networkChanged = domain != _settings.Domain || HttpPort != _settings.HttpPort || PublicHttpPort != _settings.PublicHttpPort
                              || PublicHttpsPort != _settings.PublicHttpsPort || AcmeStaging != _settings.AcmeStaging
@@ -281,6 +349,15 @@ public sealed partial class SettingsViewModel : ObservableObject
         _settings.AcmeEmail = string.IsNullOrWhiteSpace(AcmeEmail) ? null : AcmeEmail.Trim();
         _settings.AcmeStaging = AcmeStaging;
         _settings.UploadMbps = upload;
+        _settings.CloudDelivery = CloudDelivery;
+        _settings.CloudUploadUrl = string.IsNullOrWhiteSpace(CloudUploadUrl) ? null : CloudUploadUrl.Trim();
+        _settings.CloudMediaUrl = string.IsNullOrWhiteSpace(CloudMediaUrl) ? null : CloudMediaUrl.Trim();
+        if (!string.IsNullOrWhiteSpace(CloudKey))
+        {
+            _secrets.Set(EventStudio.Media.Cloud.CloudMirror.UploadKeySecret, System.Text.Encoding.UTF8.GetBytes(CloudKey.Trim()));
+            CloudKey = "";
+        }
+        UpdateCloudKeyText();
         _settings.ChatWordFilter = WordFilter.Split(['\r', '\n', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         _settings.HttpPort = HttpPort;
@@ -426,6 +503,14 @@ public sealed partial class SettingsViewModel : ObservableObject
             Capacity.Add(new CapacityRow(p.Label, $"{p.PerViewerMbps:0.##} Mbps", CapacityPlanner.MaxViewers(mbps, p).ToString(System.Globalization.CultureInfo.CurrentCulture)));
         }
         var normal = CapacityPlanner.MaxViewers(mbps, QualityPresets.Normal);
+        if (CloudDelivery)
+        {
+            // D-065: one upload serves everyone; the PC only needs room for a single copy.
+            RecommendedPreset = mbps * CapacityPlanner.UsableUploadFraction >= QualityPresets.Strong.PerViewerMbps
+                ? "Cloud delivery is on: guests download from the cloud, so any number can watch. Your upload easily carries one copy, even at Strong (1080p)."
+                : "Cloud delivery is on: guests download from the cloud, so any number can watch. Your upload carries one copy at Normal (720p).";
+            return;
+        }
         RecommendedPreset = normal >= 10
             ? $"Recommended: Normal (720p) — up to {normal} viewers at once."
             : $"Recommended: Weak (480p) — up to {CapacityPlanner.MaxViewers(mbps, QualityPresets.Weak)} viewers. A faster upload plan allows more.";

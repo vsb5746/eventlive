@@ -90,6 +90,7 @@ public static class GuestWebHost
         configure?.Invoke(builder);
         // The desktop app registers the real controller and the phone video sink (FR-PHONE-03/04).
         builder.Services.TryAddSingleton<IPhoneCameraController>(NullPhoneCameraController.Instance);
+        builder.Services.TryAddSingleton<EventStudio.Core.Media.ICloudMedia>(EventStudio.Core.Media.NoCloudMedia.Instance); // D-065
 
         var app = builder.Build();
         // Chat/viewer services may be shared with the desktop app: point them at this server's SignalR hub.
@@ -97,7 +98,8 @@ public static class GuestWebHost
         app.Services.GetRequiredService<ChatService>().Broadcaster = broadcaster;
         app.Services.GetRequiredService<ViewerTracker>().Broadcaster = broadcaster;
         app.Services.GetRequiredService<CameraNotifier>(); // subscribes to chat/viewers/state for the phone page
-        app.UseSecurityHeaders();
+        var cloud = app.Services.GetRequiredService<EventStudio.Core.Media.ICloudMedia>();
+        app.UseSecurityHeaders(() => cloud.Origin);
         if (options.InternetMode) app.UsePublicHttpRules(options);
         app.UseRateLimiter();
         app.UseResponseCompression();

@@ -76,6 +76,9 @@ public sealed class LiveSessionService
     /// <summary>Set once the web server is up (it starts after the desktop host).</summary>
     public IGuestNotifier Notifier { get; set; } = NullGuestNotifier.Instance;
 
+    /// <summary>D-065: copies the live output to the cloud while live (null = off).</summary>
+    public ILiveMirror? Mirror { get; set; }
+
     public Guid? LiveEventId { get; private set; }
     public bool IsStreaming => _runner.IsRunning;
     public bool IsHealing => _healing;
@@ -140,6 +143,7 @@ public sealed class LiveSessionService
             _masterStopped = false;
             LiveEventId = eventId;
             var cmd = StartPipeline(eventId);
+            Mirror?.Start(eventId);
 
             if (!resuming) await _store.SetStateAsync(eventId, EventState.Live, "Operator", ct);
             _session = await _store.StartSessionAsync(new StreamSession
@@ -315,6 +319,7 @@ public sealed class LiveSessionService
             _logger.LogWarning("Low disk space: stopping the master recording for {EventId}; live stream continues", eventId);
             await AddIncidentAsync(IncidentType.DiskLow, "Master recording stopped: less than 2 GB free");
             await _runner.StopAsync(endPlaylist: false);
+        if (Mirror is { } mirror) await mirror.StopAsync();
             StartPipeline(eventId);
         }
         finally
@@ -330,6 +335,9 @@ public sealed class LiveSessionService
             if (File.Exists(playlist) && (await ReadShared(playlist)).Contains(".ts", StringComparison.Ordinal)) break;
             await Task.Delay(500);
         }
+        // D-065: give the first upload a moment so guests start on the cloud copy instead of all starting on the PC.
+        for (var i = 0; i < 20 && Mirror is { } m && m.IsActive(eventId) && !m.IsReady(eventId) && _runner.IsRunning; i++)
+            await Task.Delay(500);
         await SafeNotify(eventId, EventState.Live);
     }
 
@@ -350,6 +358,7 @@ public sealed class LiveSessionService
             _healing = false;
             await _runner.StopAsync();
             await HlsPlaylist.EnsureEndedAsync(Path.Combine(_paths.EventLiveDir(eventId), PipelineBuilder.PlaylistName), ct);
+            if (Mirror is { } mirror) _ = Task.Run(() => mirror.FinishAsync(eventId), CancellationToken.None); // the finished playlist (D-065)
 
             var e = await _store.GetAsync(eventId, ct);
             if (e is not null && EventStateMachine.IsOnAir(e.State)) await _store.SetStateAsync(eventId, EventState.Ended, "Operator", ct);
