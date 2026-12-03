@@ -151,6 +151,98 @@ public sealed class CloudMirrorTests : IDisposable
     }
 
     [Fact]
+    public async Task While_live_only_the_newest_chunks_are_listed_and_the_end_lists_all()
+    {
+        using var mirror = NewMirror();
+        mirror.LiveWindowSegments = 2;
+        WriteSegments(0, 1, 2, 3);
+        mirror.Start(_event);
+        await Until(() => mirror.IsReady(_event));
+        _uploads.Paths.Count(p => p.EndsWith(".ts", StringComparison.Ordinal)).Should().Be(4, "every chunk is uploaded");
+        var live = _uploads.Bodies[^1];
+        CloudMirror.Segments(live).Select(x => x.Number).Should().Equal(2, 3);
+        live.Should().Contain("#EXT-X-MEDIA-SEQUENCE:2");
+
+        await HlsPlaylist.EnsureEndedAsync(Path.Combine(Dir, PipelineBuilder.PlaylistName), TestContext.Current.CancellationToken);
+        await mirror.FinishAsync(_event);
+        CloudMirror.Segments(_uploads.Bodies[^1]).Select(x => x.Number).Should().Equal(0, 1, 2, 3);
+        _uploads.Bodies[^1].Should().Contain(HlsPlaylist.EndTag);
+    }
+
+    [Fact]
+    public void Live_window_keeps_sequence_numbers_of_the_full_playlist()
+    {
+        const string full = "#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:EVENT\n" +
+                            "#EXT-X-INDEPENDENT-SEGMENTS\n" +
+                            "#EXTINF:2.0,\n#EXT-X-PROGRAM-DATE-TIME:2026-12-03T10:00:00.000+0000\nseg_00000.ts\n" +
+                            "#EXT-X-DISCONTINUITY\n#EXTINF:2.0,\nseg_00001.ts\n" +
+                            "#EXTINF:2.0,\nseg_00002.ts\n" +
+                            "#EXT-X-DISCONTINUITY\n#EXTINF:2.0,\nseg_00003.ts\n";
+        var w = CloudMirror.LiveWindow(full, 2);
+        w.Should().StartWith("#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-TARGETDURATION:2\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-MEDIA-SEQUENCE:2\n#EXT-X-DISCONTINUITY-SEQUENCE:1\n");
+        w.Should().NotContain("PLAYLIST-TYPE").And.NotContain("seg_00001.ts");
+        w.Should().EndWith("#EXTINF:2.0,\nseg_00002.ts\n#EXT-X-DISCONTINUITY\n#EXTINF:2.0,\nseg_00003.ts\n");
+
+        var all = CloudMirror.LiveWindow(full, 300);
+        all.Should().Contain("#EXT-X-MEDIA-SEQUENCE:0").And.Contain("seg_00000.ts").And.Contain("PROGRAM-DATE-TIME").And.NotContain("DISCONTINUITY-SEQUENCE");
+    }
+
+    [Fact]
+    public async Task Guests_are_told_when_the_cloud_becomes_usable_or_not()
+    {
+        using var mirror = NewMirror();
+        mirror.UnhealthyAfter = TimeSpan.FromMilliseconds(300);
+        var changes = 0;
+        mirror.UsableChanged += id => { id.Should().Be(_event); Interlocked.Increment(ref changes); };
+        WriteSegments(0);
+        mirror.Start(_event);
+        await Until(() => Volatile.Read(ref changes) == 1); // first upload: guests move to the cloud
+
+        _uploads.Fail = HttpStatusCode.ServiceUnavailable;
+        WriteSegments(0, 1);
+        await Until(() => Volatile.Read(ref changes) == 2); // failing: guests move to the PC
+        mirror.PlaylistUrl(_event).Should().BeNull();
+
+        _uploads.Fail = null;
+        await Until(() => Volatile.Read(ref changes) == 3); // recovered: back to the cloud
+        mirror.PlaylistUrl(_event).Should().NotBeNull();
+        await mirror.StopAsync();
+    }
+
+    [Fact]
+    public async Task Replays_stop_pointing_at_the_cloud_before_the_bucket_deletes_them()
+    {
+        using var mirror = NewMirror();
+        mirror.ReplayLifetime = TimeSpan.FromMilliseconds(300);
+        WriteSegments(0);
+        mirror.Start(_event);
+        await Until(() => mirror.IsReady(_event));
+        await HlsPlaylist.EnsureEndedAsync(Path.Combine(Dir, PipelineBuilder.PlaylistName), TestContext.Current.CancellationToken);
+        await mirror.FinishAsync(_event);
+        mirror.PlaylistUrl(_event).Should().NotBeNull();
+        await Until(() => mirror.PlaylistUrl(_event) is null);
+    }
+
+    [Fact]
+    public async Task Deleting_an_event_deletes_its_cloud_folder()
+    {
+        using var mirror = NewMirror();
+        WriteSegments(0);
+        mirror.Start(_event);
+        await Until(() => mirror.IsReady(_event));
+        var folder = _uploads.Paths[0].Split('/')[1];
+        await mirror.StopAsync();
+
+        (await mirror.DeleteEventAsync(_event, TestContext.Current.CancellationToken)).Should().BeTrue();
+        _uploads.Deletes.Should().Equal("/" + folder);
+
+        _uploads.Fail = HttpStatusCode.ServiceUnavailable;
+        (await mirror.DeleteEventAsync(_event, TestContext.Current.CancellationToken)).Should().BeFalse();
+        _config = null;
+        (await mirror.DeleteEventAsync(_event, TestContext.Current.CancellationToken)).Should().BeFalse("cloud delivery isn't set up");
+    }
+
+    [Fact]
     public void Off_when_not_configured()
     {
         _config = null;
@@ -200,15 +292,21 @@ public sealed class CloudMirrorTests : IDisposable
         private readonly Lock _lock = new();
         public List<string> Paths { get; } = [];
         public List<string> Bodies { get; } = [];
+        public List<string> Deletes { get; } = [];
         public List<string?> Auth { get; } = [];
         public List<string?> Types { get; } = [];
         public HttpStatusCode? Fail { get; set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
-            request.Method.Should().Be(HttpMethod.Put);
             request.RequestUri!.Host.Should().Be("up.example.test");
             if (Fail is { } f) return new HttpResponseMessage(f);
+            if (request.Method == HttpMethod.Delete)
+            {
+                lock (_lock) Deletes.Add(request.RequestUri.AbsolutePath);
+                return new HttpResponseMessage(HttpStatusCode.OK);
+            }
+            request.Method.Should().Be(HttpMethod.Put);
             var body = await request.Content!.ReadAsStringAsync(ct);
             lock (_lock)
             {
