@@ -1,0 +1,230 @@
+using System.Net;
+using System.Text;
+using EventStudio.Core;
+using EventStudio.Core.Media;
+using EventStudio.Core.Security;
+using EventStudio.Media.Cloud;
+using EventStudio.Media.Pipeline;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace EventStudio.Media.Tests;
+
+/// <summary>D-065 cloud delivery: what is uploaded, in which order, and when guests are sent to the cloud.</summary>
+public sealed class CloudMirrorTests : IDisposable
+{
+    private static readonly CloudDeliveryConfig Config = new(new Uri("https://up.example.test"), new Uri("https://media.example.test/"), "k3y");
+    private readonly AppPaths _paths = new(Directory.CreateTempSubdirectory("es-cloud").FullName);
+    private readonly Guid _event = Guid.NewGuid();
+    private readonly FakeUploads _uploads = new();
+    private CloudDeliveryConfig? _config = Config;
+
+    private string Dir => _paths.EventLiveDir(_event);
+
+    private CloudMirror NewMirror() => new(new HttpClient(_uploads), _paths, new MemorySecrets(), () => _config, TimeProvider.System,
+        NullLogger<CloudMirror>.Instance)
+    {
+        PollInterval = TimeSpan.FromMilliseconds(20),
+        RetryDelays = [TimeSpan.FromMilliseconds(10)],
+    };
+
+    private void WriteSegments(params int[] numbers)
+    {
+        Directory.CreateDirectory(Dir);
+        var pl = new StringBuilder("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n");
+        foreach (var n in numbers)
+        {
+            var name = $"seg_{n:00000}.ts";
+            if (!File.Exists(Path.Combine(Dir, name))) File.WriteAllBytes(Path.Combine(Dir, name), new byte[100 + n]);
+            pl.Append("#EXTINF:2.000000,\n").Append(name).Append('\n');
+        }
+        File.WriteAllText(Path.Combine(Dir, PipelineBuilder.PlaylistName), pl.ToString());
+    }
+
+    private static async Task Until(Func<bool> condition)
+    {
+        for (var i = 0; i < 200 && !condition(); i++) await Task.Delay(20, TestContext.Current.CancellationToken);
+        condition().Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Uploads_new_chunks_before_the_playlist_and_only_once()
+    {
+        using var mirror = NewMirror();
+        WriteSegments(0, 1);
+        mirror.Start(_event);
+        await Until(() => mirror.IsReady(_event));
+
+        _uploads.Paths.Should().HaveCount(3);
+        _uploads.Paths[0].Should().EndWith("/seg_00000.ts");
+        _uploads.Paths[1].Should().EndWith("/seg_00001.ts");
+        _uploads.Paths[2].Should().EndWith("/index.m3u8");
+        _uploads.Auth.Should().AllBe("Bearer k3y");
+        _uploads.Types.Should().Equal("video/mp2t", "video/mp2t", "application/vnd.apple.mpegurl");
+        var folder = _uploads.Paths[0].Split('/')[1];
+        folder.Should().MatchRegex("^[0-9a-f]{32}$");
+        mirror.PlaylistUrl(_event).Should().Be($"https://media.example.test/{folder}/index.m3u8");
+        mirror.Origin.Should().Be("https://media.example.test");
+
+        WriteSegments(0, 1, 2);
+        await Until(() => _uploads.Paths.Count == 5);
+        _uploads.Paths[3].Should().EndWith("/seg_00002.ts");
+        _uploads.Paths[4].Should().EndWith("/index.m3u8");
+        await Task.Delay(150, TestContext.Current.CancellationToken);
+        _uploads.Paths.Should().HaveCount(5, "an unchanged playlist is not uploaded again");
+        await mirror.StopAsync();
+    }
+
+    [Fact]
+    public async Task A_resumed_event_does_not_upload_old_chunks_again()
+    {
+        WriteSegments(0, 1);
+        using (var first = NewMirror())
+        {
+            first.Start(_event);
+            await Until(() => first.IsReady(_event));
+            await first.StopAsync();
+        }
+        _uploads.Paths.Clear();
+
+        WriteSegments(0, 1, 2);
+        using var second = NewMirror();
+        second.Start(_event);
+        await Until(() => second.IsReady(_event));
+        _uploads.Paths.Select(p => p.Split('/')[^1]).Should().Equal("seg_00002.ts", "index.m3u8");
+        await second.StopAsync();
+    }
+
+    [Fact]
+    public async Task Guests_are_sent_to_the_PC_while_uploads_fail()
+    {
+        using var mirror = NewMirror();
+        mirror.UnhealthyAfter = TimeSpan.FromMilliseconds(300);
+        WriteSegments(0);
+        mirror.Start(_event);
+        await Until(() => mirror.IsReady(_event));
+        mirror.PlaylistUrl(_event).Should().NotBeNull();
+
+        _uploads.Fail = HttpStatusCode.ServiceUnavailable;
+        WriteSegments(0, 1);
+        await Until(() => mirror.Status.LastError is not null);
+        mirror.PlaylistUrl(_event).Should().NotBeNull("a short hiccup is covered by the guests' buffer");
+        await Until(() => !mirror.Status.Healthy);
+        mirror.PlaylistUrl(_event).Should().BeNull("new guests watch from the PC");
+
+        _uploads.Fail = null;
+        await Until(() => mirror.Status.Healthy && mirror.Status.LastError is null);
+        mirror.PlaylistUrl(_event).Should().NotBeNull();
+        await mirror.StopAsync();
+    }
+
+    [Fact]
+    public async Task A_refused_key_is_reported_and_never_marks_the_event_ready()
+    {
+        _uploads.Fail = HttpStatusCode.Unauthorized;
+        using var mirror = NewMirror();
+        WriteSegments(0);
+        mirror.Start(_event);
+        await Until(() => mirror.Status.LastError is not null);
+        mirror.Status.LastError.Should().Contain("upload key");
+        mirror.IsReady(_event).Should().BeFalse();
+        mirror.PlaylistUrl(_event).Should().BeNull();
+        await mirror.StopAsync();
+    }
+
+    [Fact]
+    public async Task Finish_uploads_the_ended_playlist_and_keeps_the_replay_in_the_cloud()
+    {
+        using var mirror = NewMirror();
+        WriteSegments(0);
+        mirror.Start(_event);
+        await Until(() => mirror.IsReady(_event));
+
+        WriteSegments(0, 1);
+        await HlsPlaylist.EnsureEndedAsync(Path.Combine(Dir, PipelineBuilder.PlaylistName), TestContext.Current.CancellationToken);
+        await mirror.FinishAsync(_event);
+
+        _uploads.Bodies[^1].Should().Contain(HlsPlaylist.EndTag);
+        _uploads.Paths.Count(p => p.EndsWith("seg_00001.ts", StringComparison.Ordinal)).Should().Be(1);
+        mirror.IsActive(_event).Should().BeFalse();
+        mirror.PlaylistUrl(_event).Should().NotBeNull("the finished event is complete in the cloud");
+        mirror.Status.Should().Be(CloudMirrorStatus.Off);
+    }
+
+    [Fact]
+    public void Off_when_not_configured()
+    {
+        _config = null;
+        using var mirror = NewMirror();
+        WriteSegments(0);
+        mirror.Start(_event);
+        mirror.IsActive(_event).Should().BeFalse();
+        mirror.PlaylistUrl(_event).Should().BeNull();
+        mirror.Origin.Should().BeNull();
+    }
+
+    [Fact]
+    public void Event_folder_is_stable_per_key_and_unguessable_without_it()
+    {
+        var id = Guid.NewGuid();
+        var a = CloudMirror.EventKey(new byte[32], id);
+        a.Should().MatchRegex("^[0-9a-f]{32}$").And.Be(CloudMirror.EventKey(new byte[32], id));
+        CloudMirror.EventKey(Enumerable.Repeat((byte)1, 32).ToArray(), id).Should().NotBe(a);
+        a.Should().NotContain(id.ToString("N"));
+    }
+
+    [Fact]
+    public void Reads_chunk_names_from_the_playlist()
+    {
+        const string pl = "#EXTM3U\n#EXT-X-DISCONTINUITY\n#EXTINF:2,\nseg_00007.ts\r\n#EXTINF:2,\nseg_000010.ts\nother.ts\n#EXT-X-ENDLIST\n";
+        CloudMirror.Segments(pl).Should().Equal(("seg_00007.ts", 7), ("seg_000010.ts", 10));
+    }
+
+    [Theory]
+    [InlineData(true, "https://up.example", "https://media.example", "k", true)]
+    [InlineData(false, "https://up.example", "https://media.example", "k", false)]
+    [InlineData(true, "http://up.example", "https://media.example", "k", false)]
+    [InlineData(true, "https://up.example", "https://media.example/?x=1", "k", false)]
+    [InlineData(true, "https://up.example", "https://media.example", " ", false)]
+    [InlineData(true, "", "https://media.example", "k", false)]
+    public void Config_needs_everything_over_https(bool enabled, string up, string media, string key, bool ok) =>
+        (CloudDeliveryConfig.From(enabled, up, media, key) is not null).Should().Be(ok);
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_paths.DataRoot, recursive: true); }
+        catch (IOException) { }
+    }
+
+    private sealed class FakeUploads : HttpMessageHandler
+    {
+        private readonly Lock _lock = new();
+        public List<string> Paths { get; } = [];
+        public List<string> Bodies { get; } = [];
+        public List<string?> Auth { get; } = [];
+        public List<string?> Types { get; } = [];
+        public HttpStatusCode? Fail { get; set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            request.Method.Should().Be(HttpMethod.Put);
+            request.RequestUri!.Host.Should().Be("up.example.test");
+            if (Fail is { } f) return new HttpResponseMessage(f);
+            var body = await request.Content!.ReadAsStringAsync(ct);
+            lock (_lock)
+            {
+                Paths.Add(request.RequestUri.AbsolutePath);
+                Bodies.Add(body);
+                Auth.Add(request.Headers.Authorization?.ToString());
+                Types.Add(request.Content.Headers.ContentType?.MediaType);
+            }
+            return new HttpResponseMessage(HttpStatusCode.NoContent);
+        }
+    }
+
+    private sealed class MemorySecrets : ISecretStore
+    {
+        private static readonly byte[] PathKey = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
+        public byte[] GetOrCreate(string name, Func<byte[]> create) => PathKey; // same key across "restarts" in a test
+        public void Set(string name, byte[] value) { }
+    }
+}

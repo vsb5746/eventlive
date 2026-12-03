@@ -106,6 +106,30 @@ address from your NBN provider. The setup wizard walks through this; you can red
 
 From then on, every event link starts with `https://your-domain/…`.
 
+## Cloud delivery: more guests than your upload allows (optional)
+
+Without it, every guest downloads their own copy from your PC, so your upload speed limits the audience (about
+11 guests at 720p on a 40 Mbps upload). With cloud delivery the PC uploads **one** copy to Cloudflare R2 and guests
+download from there — any number of guests, about 3 Mbps upload at 720p, about 1 second more delay.
+
+1. **Settings → Cloud delivery (Cloudflare R2)**: tick **Guests download the video from the cloud**.
+2. Fill in the two addresses and the upload key (already set up for Pure Heart Events):
+   - Upload address: `https://eventstudio-upload.vsb546.workers.dev`
+   - Media address: `https://live-media.mayilabel.com`
+   - Upload key: from the file you were given (keep it private — anyone with it can upload to the bucket).
+3. Press **Test connection** (should say ✅), then **Save settings**. It applies from the next **Go Live**.
+
+While live, the Studio shows "☁️ Guests watch from the cloud" with the last upload time. If uploads fail for more than
+about 12 seconds it shows a warning and new guests are sent to the PC instead; guests already watching switch to the
+PC by themselves. Chat, reactions and the event page always come from the PC.
+
+Event video in the cloud is deleted after 7 days; the recording on the PC is the one to keep. The guest link and PIN
+protect the cloud copy too: each event's video sits at a long random address that only a guest who passed the link
+and PIN check is given.
+
+Cost: free for normal use. Cloudflare's free tier covers about 10 million guest downloads a month (a 3-hour event with
+200 guests is about 2.2 million). If you go beyond that, it is $0.36 per million.
+
 ## Create an event and send the invite
 
 1. **Events** tab → **＋ New event**. Enter the title, date, start time (24-hour, e.g. 18:30) and a message for guests → **Save**.

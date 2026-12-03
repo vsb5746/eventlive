@@ -50,6 +50,18 @@ public sealed class AppSettings
     /// <summary>D-061: send the phone's own video to guests (no re-encode on the PC). On by default.</summary>
     public bool PhonePassThrough { get; set; } = true;
 
+    /// <summary>
+    /// D-065: guests download the video from cloud storage (Cloudflare R2) instead of from this PC, so the upload speed
+    /// no longer limits the number of guests. The upload key is a secret (secrets.bin), not stored here.
+    /// </summary>
+    public bool CloudDelivery { get; set; }
+
+    /// <summary>D-065: the upload Worker, e.g. https://eventstudio-upload.example.workers.dev.</summary>
+    public string? CloudUploadUrl { get; set; }
+
+    /// <summary>D-065: the bucket's public address guests read from, e.g. https://live-media.example.com.</summary>
+    public string? CloudMediaUrl { get; set; }
+
     /// <summary>Upload speed from the ISP plan or a speed test, in Mbps (FR-NET-07 Mode A). 0 = unknown.</summary>
     public double UploadMbps { get; set; }
 

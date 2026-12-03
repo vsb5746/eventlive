@@ -108,6 +108,24 @@
       <TextBlock Text="{Binding RecommendedPreset}" TextWrapping="Wrap" Margin="0,6,0,0" />
     </StackPanel></Border>
 
+    <Border Style="{StaticResource Card}" x:Name="CloudSection"><StackPanel>
+      <TextBlock Style="{StaticResource H}" Text="Cloud delivery (Cloudflare R2)" />
+      <CheckBox IsChecked="{Binding CloudDelivery}" Content="Guests download the video from the cloud, not from this PC" />
+      <TextBlock Style="{StaticResource Note}" TextWrapping="Wrap" Margin="0,4,0,8"
+                 Text="This PC uploads one copy of the video; Cloudflare sends it to every guest, so your upload speed no longer limits how many can watch. Adds about 1 second of delay. If the cloud stops working, guests switch back to this PC by themselves. Chat and the event page still come from this PC." />
+      <TextBlock Text="Upload address (the upload Worker)" />
+      <TextBox Text="{Binding CloudUploadUrl, UpdateSourceTrigger=PropertyChanged}" Width="420" HorizontalAlignment="Left" Margin="0,4,0,6" />
+      <TextBlock Text="Media address (the bucket's public address)" />
+      <TextBox Text="{Binding CloudMediaUrl, UpdateSourceTrigger=PropertyChanged}" Width="420" HorizontalAlignment="Left" Margin="0,4,0,6" />
+      <TextBlock Text="Upload key" />
+      <TextBox Text="{Binding CloudKey, UpdateSourceTrigger=PropertyChanged}" Width="420" HorizontalAlignment="Left" Margin="0,4,0,2" FontFamily="Consolas" />
+      <TextBlock Style="{StaticResource Note}" Text="{Binding CloudKeyText}" />
+      <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+        <Button Style="{StaticResource Btn}" Content="Test connection" Command="{Binding TestCloudCommand}" Padding="10,4" />
+        <TextBlock Text="{Binding CloudTestResult}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="10,0,0,0" MaxWidth="520" />
+      </StackPanel>
+    </StackPanel></Border>
+
     <Border Style="{StaticResource Card}" x:Name="StorageSection"><StackPanel>
       <TextBlock Style="{StaticResource H}" Text="Storage" />
       <TextBlock Text="{Binding StorageText}" TextWrapping="Wrap" />

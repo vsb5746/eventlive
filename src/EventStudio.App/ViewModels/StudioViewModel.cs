@@ -59,9 +59,11 @@ public sealed partial class StudioViewModel : ObservableObject
     public StudioViewModel(
         IDeviceService devices, IEncoderProbe encoderProbe, LivePipelineRunner runner, LiveSessionService live,
         EventService events, LinkService links, AppSettings settings, SettingsStore store, AppPaths paths,
-        ModerationViewModel moderation, WebHostController web, FfmpegLocator locator, PhoneRelay phone, ILogger<StudioViewModel> logger)
+        ModerationViewModel moderation, WebHostController web, FfmpegLocator locator, PhoneRelay phone,
+        EventStudio.Media.Cloud.CloudMirror cloud, ILogger<StudioViewModel> logger)
     {
         Moderation = moderation;
+        _cloud = cloud;
         _phone = phone;
         _web = web;
         _locator = locator;
@@ -433,7 +435,7 @@ public sealed partial class StudioViewModel : ObservableObject
         var items = HealthRules.Preflight(new PreflightInput(
             SelectedSourceKind.Kind, devicePresent, SelectedAudio?.Device is not null, _locator.FindFfmpeg() is not null,
             _web.IsRunning, !_links.IsLanOnly, SelectedPreset, 8000, 192, TimeSpan.FromMinutes(Math.Max(30, e.DurationMin)),
-            _settings.UploadMbps, expected, SystemStatus.Read(_paths.DataRoot)));
+            _settings.UploadMbps, expected, SystemStatus.Read(_paths.DataRoot), CloudDelivery: _cloud.Origin is not null));
         var dlg = new Views.PreflightWindow(e.Title, items) { Owner = Application.Current.MainWindow };
         return dlg.ShowDialog() == true;
     }
@@ -647,10 +649,27 @@ public sealed partial class StudioViewModel : ObservableObject
             _lastBytesSampleUtc = now;
         }
 
+        CloudText = CloudStatusText(_cloud.Status, DateTimeOffset.UtcNow);
         var p = _lastProgress;
         StatsText = p is null
             ? "Starting…"
             : $"Encoder FPS {p.Fps:0.#}   ·   Outgoing {_lastRate ?? "…"}   ·   Dropped {p.DropFrames}   ·   Duplicated {p.DupFrames}   ·   Speed {p.Speed:0.00}×";
+    }
+
+    // ---- cloud delivery (D-065) ----
+    private readonly EventStudio.Media.Cloud.CloudMirror _cloud;
+    [ObservableProperty] public partial string? CloudText { get; set; }
+    [ObservableProperty] public partial bool CloudProblem { get; set; }
+
+    private string? CloudStatusText(EventStudio.Media.Cloud.CloudMirrorStatus s, DateTimeOffset now)
+    {
+        CloudProblem = s.Active && !s.Healthy;
+        if (!s.Active) return null;
+        if (!s.Healthy)
+            return $"⚠️ Cloud uploads are failing — new guests watch from this PC (limited by your upload). {s.LastError}";
+        if (s.LastUploadAt is not { } last) return "☁️ Cloud delivery: starting the first upload…";
+        var ago = Math.Max(0, (now - last).TotalSeconds);
+        return $"☁️ Guests watch from the cloud   ·   last upload {ago:0}s ago   ·   {s.SegmentsUploaded} chunks, {s.BytesUploaded / 1e6:0} MB uploaded";
     }
 
     private void OnLevels(AudioLevels l) => _ui.BeginInvoke(DispatcherPriority.Background, () =>

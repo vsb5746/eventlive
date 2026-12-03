@@ -81,6 +81,17 @@
   var nativeHls = video.canPlayType('application/vnd.apple.mpegurl') !== '';
   var useHlsJs = window.Hls && window.Hls.isSupported() && !(isApple && nativeHls);
   var currentSrc = null;
+  // D-065: the video may come from the cloud copy; if that fails or stalls, play from the PC instead (and stay there).
+  var cloudFailed = false;
+  function mediaSrc(i) { return cloudFailed && i.fallbackMediaUrl ? i.fallbackMediaUrl : i.mediaUrl; }
+  function onCloud() { return !!(info && info.fallbackMediaUrl && currentSrc === info.mediaUrl && !cloudFailed); }
+  function useFallback() {
+    if (!onCloud()) return false;
+    cloudFailed = true;
+    currentSrc = null;
+    startPlayer(info);
+    return true;
+  }
 
   function stopPlayer() {
     if (hls) { hls.destroy(); hls = null; window.esHls = null; }
@@ -88,9 +99,10 @@
   }
 
   function startPlayer(i) {
-    if (!i.mediaUrl || currentSrc === i.mediaUrl) return; // live → replay keeps playing; the playlist gains ENDLIST
+    var src = mediaSrc(i);
+    if (!src || currentSrc === src) return; // live → replay keeps playing; the playlist gains ENDLIST
     stopPlayer();
-    currentSrc = i.mediaUrl;
+    currentSrc = src;
     var isReplay = i.state === 'replay';
     if (useHlsJs) {
       // Live: stay ~3 segments behind the edge; after a stall, play up to 10% faster to catch up, and jump back if
@@ -98,12 +110,13 @@
       hls = new window.Hls({ liveSyncDurationCount: 3, liveMaxLatencyDurationCount: 6, maxLiveSyncPlaybackRate: 1.1,
         enableWorker: true, startPosition: isReplay ? 0 : -1 });
       window.esHls = hls;
-      hls.loadSource(i.mediaUrl);
+      hls.loadSource(src);
       hls.attachMedia(video);
       hls.on(window.Hls.Events.MANIFEST_PARSED, play);
       hls.on(window.Hls.Events.FRAG_LOADED, function () { $('reconnecting').hidden = true; });
       hls.on(window.Hls.Events.ERROR, function (_e, data) {
         if (!data.fatal) return;
+        if (useFallback()) return; // hls.js already retried the cloud several times
         var D = window.Hls.ErrorDetails;
         var noPlaylistYet = data.details === D.MANIFEST_LOAD_ERROR || data.details === D.MANIFEST_LOAD_TIMEOUT ||
           data.details === D.MANIFEST_PARSING_ERROR;
@@ -124,7 +137,7 @@
         }
       });
     } else if (nativeHls) {
-      video.src = i.mediaUrl;
+      video.src = src;
       play();
     }
   }
@@ -132,6 +145,7 @@
   // Safari's own HLS player (iPhone/iPad): retry when the playlist isn't there yet or the stream hiccups.
   video.addEventListener('error', function () {
     if (useHlsJs || !nativeHls || !currentSrc) return;
+    if (useFallback()) return;
     $('reconnecting').hidden = false;
     var src = currentSrc;
     setTimeout(function () {
@@ -141,6 +155,15 @@
     }, 3000);
   });
   video.addEventListener('playing', function () { if (!useHlsJs) $('reconnecting').hidden = true; });
+
+  // D-065: a cloud copy that stops moving (the PC can't upload) → switch to the PC after 15 s without progress.
+  var lastTime = -1, stuckFor = 0;
+  setInterval(function () {
+    var playing = onCloud() && info.state === 'live' && !video.paused && !document.hidden;
+    stuckFor = playing && video.currentTime === lastTime ? stuckFor + 5 : 0;
+    lastTime = video.currentTime;
+    if (stuckFor >= 15) { stuckFor = 0; useFallback(); }
+  }, 5000);
 
   function play() {
     var p = video.play();

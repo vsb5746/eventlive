@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using EventStudio.Core;
 using EventStudio.Core.Events;
+using EventStudio.Core.Media;
 using EventStudio.Core.Security;
 using EventStudio.Data;
 
@@ -21,7 +22,8 @@ public sealed record GuestEventInfo(
     string? MediaUrl = null,
     string? BusinessName = null,
     bool HasLogo = false,
-    bool ShowViewerCount = false);
+    bool ShowViewerCount = false,
+    string? FallbackMediaUrl = null);
 
 public sealed record PinRequest(string? Pin);
 
@@ -61,7 +63,8 @@ internal static partial class GuestEndpoints
             return Results.File(Path.Combine(options.WebRoot, "guest", "event.html"), "text/html; charset=utf-8");
         });
 
-        app.MapGet("/e/{slug}/info", async (string slug, HttpContext ctx, GuestAccessService access, TimeProvider time, CancellationToken ct) =>
+        app.MapGet("/e/{slug}/info", async (string slug, HttpContext ctx, GuestAccessService access, TimeProvider time, ICloudMedia cloud,
+            CancellationToken ct) =>
         {
             ctx.Response.Headers.CacheControl = "no-store";
             var r = await access.CheckBySlugAsync(ctx, slug, ct);
@@ -72,11 +75,15 @@ internal static partial class GuestEndpoints
                 return Results.Json(new GuestEventInfo("pin", true, e.Title, e.AccentColor), statusCode: StatusCodes.Status401Unauthorized);
             }
             var now = time.GetUtcNow().UtcDateTime;
+            // D-065: with cloud delivery the player reads from the cloud and falls back to this PC if that fails.
+            var local = GuestAccessService.MediaAllowed(e, now) ? $"/media/{e.Id:N}/live/index.m3u8" : null;
+            var remote = local is null ? null : cloud.PlaylistUrl(e.Id);
             return Results.Json(new GuestEventInfo(
                 GuestAccessService.GuestState(e, now), false, e.Title, e.AccentColor, e.Type.ToString(), e.StartsAtUtc, e.TimeZoneId,
                 e.DurationMin, e.HostMessage, e.CoverPath is not null,
-                GuestAccessService.MediaAllowed(e, now) ? $"/media/{e.Id:N}/live/index.m3u8" : null,
-                options.BusinessName, options.LogoPath is { } logo && File.Exists(logo), e.ShowViewerCount));
+                remote ?? local,
+                options.BusinessName, options.LogoPath is { } logo && File.Exists(logo), e.ShowViewerCount,
+                remote is null ? null : local));
         });
 
         app.MapGet("/e/{slug}/cover", async (string slug, HttpContext ctx, GuestAccessService access, AppPaths paths, CancellationToken ct) =>

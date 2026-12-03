@@ -24,6 +24,7 @@ public sealed class GuestFlowTests : IAsyncLifetime
     private WebApplication _app = null!;
     private LiveEvent _event = null!;
     private string _link = null!;
+    private readonly FakeCloud _cloud = new();
 
     public async ValueTask InitializeAsync()
     {
@@ -54,6 +55,7 @@ public sealed class GuestFlowTests : IAsyncLifetime
             b.Services.AddSingleton(_events);
             b.Services.AddSingleton(_paths);
             b.Services.AddSingleton<TimeProvider>(_time);
+            b.Services.AddSingleton<EventStudio.Core.Media.ICloudMedia>(_cloud);
         });
         await _app.StartAsync();
     }
@@ -174,6 +176,60 @@ public sealed class GuestFlowTests : IAsyncLifetime
         info = (await c.GetFromJsonAsync<GuestEventInfo>("/e/nana-s-90th/info"))!;
         info.State.Should().Be("live");
         info.MediaUrl.Should().Be(Media("index.m3u8"));
+    }
+
+    [Fact]
+    public async Task Cloud_delivery_sends_guests_to_the_cloud_with_this_PC_as_fallback()
+    {
+        await _events.SetStateAsync(_event.Id, EventState.Live, "test");
+        var c = await SignedInGuestAsync();
+        _cloud.Url = "https://media.example.test/0123456789abcdef0123456789abcdef/index.m3u8";
+
+        var info = (await c.GetFromJsonAsync<GuestEventInfo>("/e/nana-s-90th/info", TestContext.Current.CancellationToken))!;
+        info.MediaUrl.Should().Be(_cloud.Url);
+        info.FallbackMediaUrl.Should().Be(Media("index.m3u8"));
+        (await c.GetAsync(Media("index.m3u8"), TestContext.Current.CancellationToken)).StatusCode.Should().Be(HttpStatusCode.OK, "the fallback still works");
+
+        _cloud.Url = null; // uploads failing: new guests watch from the PC
+        info = (await c.GetFromJsonAsync<GuestEventInfo>("/e/nana-s-90th/info", TestContext.Current.CancellationToken))!;
+        info.MediaUrl.Should().Be(Media("index.m3u8"));
+        info.FallbackMediaUrl.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Cloud_address_is_never_given_out_before_the_PIN()
+    {
+        await _events.SetPinAsync(_event.Id, "2468");
+        await _events.SetStateAsync(_event.Id, EventState.Live, "test");
+        _cloud.Url = "https://media.example.test/0123456789abcdef0123456789abcdef/index.m3u8";
+        var c = await SignedInGuestAsync();
+        var r = await c.GetAsync("/e/nana-s-90th/info", TestContext.Current.CancellationToken);
+        r.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        (await r.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)).Should().NotContain("media.example.test");
+    }
+
+    [Fact]
+    public async Task Only_the_event_page_may_load_media_from_the_cloud_address()
+    {
+        var c = await SignedInGuestAsync();
+        Csp(await c.GetAsync("/e/nana-s-90th", TestContext.Current.CancellationToken)).Should().NotContain("media.example.test", "cloud delivery is off");
+
+        _cloud.OriginValue = "https://media.example.test";
+        var csp = Csp(await c.GetAsync("/e/nana-s-90th", TestContext.Current.CancellationToken));
+        csp.Should().Contain("media-src 'self' blob: https://media.example.test;").And.Contain("connect-src 'self' https://media.example.test;");
+        csp.Should().Contain("script-src 'self';").And.Contain("style-src 'self';");
+        Csp(await NewGuest().GetAsync("/healthz", TestContext.Current.CancellationToken)).Should().NotContain("media.example.test");
+        Csp(await NewGuest().GetAsync("/camera", TestContext.Current.CancellationToken)).Should().NotContain("media.example.test");
+
+        static string Csp(HttpResponseMessage r) => r.Headers.GetValues("Content-Security-Policy").Single();
+    }
+
+    private sealed class FakeCloud : EventStudio.Core.Media.ICloudMedia
+    {
+        public string? Url { get; set; }
+        public string? OriginValue { get; set; }
+        public string? Origin => OriginValue;
+        public string? PlaylistUrl(Guid eventId) => Url;
     }
 
     [Fact]

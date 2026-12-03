@@ -279,7 +279,19 @@
 
         <Border Grid.Row="1" Style="{StaticResource Chip}" HorizontalAlignment="Left" Margin="0,12,0,0"
                 Visibility="{Binding StatsText, Converter={StaticResource HasValue}}">
+          <StackPanel>
           <TextBlock Text="{Binding StatsText}" Foreground="{StaticResource Text2}" FontSize="12" />
+          <TextBlock Text="{Binding CloudText}" Visibility="{Binding CloudText, Converter={StaticResource HasValue}}" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0">
+            <TextBlock.Style>
+              <Style TargetType="TextBlock">
+                <Setter Property="Foreground" Value="{StaticResource Text2}" />
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding CloudProblem}" Value="True"><Setter Property="Foreground" Value="#FFF5B041" /></DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </TextBlock.Style>
+          </TextBlock>
+          </StackPanel>
         </Border>
 
         <WrapPanel Grid.Row="2" Margin="0,14,0,0">

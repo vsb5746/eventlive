@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.11.0 — 2026-12-03 — Cloud delivery: as many guests as you like
+
+- **Cloud delivery (Cloudflare R2):** turn it on in **Settings → Cloud delivery** and the PC uploads one copy of the
+  video; Cloudflare sends it to every guest. Your upload speed no longer limits how many can watch (720p needs about
+  3 Mbps upload in total). Adds about 1 second of delay. Off by default.
+- If the cloud stops working, guests switch back to watching from the PC by themselves; the Studio shows a warning.
+- The Studio shows the cloud status while live (last upload, chunks uploaded).
+- Pre-flight and Settings → Upload speed take cloud delivery into account (one copy, not one per guest).
+- Event video in the cloud is deleted automatically after 7 days; the recording on the PC is unchanged.
+
 ## 0.10.1 — 2026-12-03 — Phone camera: safer "‹ Events", clearer log
 
 - While live, tapping **‹ Events** on the camera page now asks first: leaving the page stops the camera, and guests
