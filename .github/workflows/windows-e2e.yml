@@ -5,11 +5,18 @@ name: Windows E2E
 # playback in Microsoft Edge and the phone camera page. Evidence (screenshots, logs, metrics) goes to the e2e-evidence
 # branch. Runs on pull requests to main (every push runs the quick CI) — D-044, D-053; main only publishes the release.
 # The installer is built and tested by installer.yml.
+# Pull requests run the checks that gate a release (go live + guest playback, the phone camera end to end); the virtual
+# USB camera, the camera smoke test and the wizard screenshots run only in a manual "full" run (D-058).
 on:
   pull_request:
     branches: [main]
     paths-ignore: ["docs/**", "**/*.md"]
   workflow_dispatch:
+    inputs:
+      full:
+        description: "Full run: also the virtual USB camera, the camera smoke test and setup-wizard screenshots"
+        type: boolean
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -32,6 +39,7 @@ jobs:
       - uses: ./.github/actions/windows-setup
 
       - name: Install a virtual DirectShow camera
+        if: github.event_name == 'workflow_dispatch' && inputs.full
         continue-on-error: true
         shell: pwsh
         run: |
@@ -50,6 +58,7 @@ jobs:
           exit 0
 
       - name: List DirectShow devices
+        if: github.event_name == 'workflow_dispatch' && inputs.full
         shell: pwsh
         run: |
           tools/ffmpeg/ffmpeg.exe -hide_banner -list_devices true -f dshow -i dummy 2>&1 | Out-String | Write-Host
@@ -61,6 +70,7 @@ jobs:
 
       # All other tests run in CI on every push; here only the ones that need this runner's virtual camera.
       - name: DirectShow + hardware encoder tests (virtual camera)
+        if: github.event_name == 'workflow_dispatch' && inputs.full
         run: dotnet test --project tests/EventStudio.Media.Tests -c Release --filter-class "*WindowsAndHardwareTests" --output detailed
 
       - name: Publish app
@@ -75,7 +85,7 @@ jobs:
         run: tests/E2E/windows-smoke.ps1 -AppDir "$PWD/publish" -OutDir "$PWD/e2e-out" -Source pattern
 
       - name: Smoke test – virtual camera
-        if: always()
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.full
         continue-on-error: true
         shell: pwsh
         run: tests/E2E/windows-smoke.ps1 -AppDir "$PWD/publish" -OutDir "$PWD/e2e-out" -Source camera
@@ -87,7 +97,7 @@ jobs:
         run: tests/E2E/windows-phone.ps1 -AppDir "$PWD/publish" -OutDir "$PWD/e2e-out/phone"
 
       - name: Setup wizard screenshots
-        if: always()
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.full
         timeout-minutes: 6
         shell: pwsh
         run: tests/E2E/windows-wizard.ps1 -AppDir "$PWD/publish" -OutDir "$PWD/e2e-out"

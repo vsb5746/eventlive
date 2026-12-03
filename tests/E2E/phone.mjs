@@ -31,6 +31,7 @@ try {
 
   // 1. Scan the QR → paired camera page.
   await phone.goto(pairUrl);
+  await phone.click('#pair-confirm'); // D-057: the pairing link needs a tap (link previews can't use the code)
   await phone.waitForSelector('#view-camera:not([hidden])', { timeout: 15_000 });
   result.landedOn = new URL(phone.url()).pathname;
   step('paired');

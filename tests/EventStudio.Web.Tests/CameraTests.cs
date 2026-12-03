@@ -67,10 +67,40 @@ public sealed class CameraTests : IAsyncLifetime
     private async Task<(HttpClient Client, CookieContainer Jar)> PairedPhoneAsync(Guid? eventId = null)
     {
         var phone = NewPhone();
-        var r = await phone.Client.GetAsync($"/camera/pair/{_cameras.CreatePairingCode(eventId ?? _event.Id)}", TestContext.Current.CancellationToken);
-        r.StatusCode.Should().Be(HttpStatusCode.Redirect);
+        var r = await Pair(phone.Client, _cameras.CreatePairingCode(eventId ?? _event.Id), TestContext.Current.CancellationToken);
+        r.StatusCode.Should().Be(HttpStatusCode.SeeOther);
         r.Headers.Location!.ToString().Should().Be("/camera");
         return phone;
+    }
+
+    /// <summary>Tapping "Use this phone as the camera" on the pairing page (a same-origin form POST).</summary>
+    private static Task<HttpResponseMessage> Pair(HttpClient client, string code, CancellationToken ct, string origin = "http://localhost")
+    {
+        var req = new HttpRequestMessage(HttpMethod.Post, $"/camera/pair/{code}") { Content = new FormUrlEncodedContent([]) };
+        req.Headers.Add("Origin", origin);
+        return client.SendAsync(req, ct);
+    }
+
+    [Fact]
+    public async Task Opening_the_pairing_link_only_shows_a_button_so_link_previews_cant_use_the_code()
+    {
+        // D-057: Skype's link preview opened a pairing link first and the phone then got "already used".
+        var ct = TestContext.Current.CancellationToken;
+        var code = _cameras.CreatePairingCode(_event.Id);
+        var preview = await NewPhone().Client.GetAsync($"/camera/pair/{code}", ct);
+        preview.StatusCode.Should().Be(HttpStatusCode.OK);
+        preview.Headers.CacheControl!.NoStore.Should().BeTrue();
+        var html = await preview.Content.ReadAsStringAsync(ct);
+        html.Should().Contain("id=\"pair-confirm\"").And.Contain("method=\"post\"").And.NotContain("<script").And.NotContain("style=");
+        preview.Headers.Contains("Set-Cookie").Should().BeFalse("a preview is not paired");
+        preview.Headers.GetValues("Referrer-Policy").Single().Should().Be("same-origin",
+            "under no-referrer browsers send Origin: null with the form, and the same-origin check refuses it");
+
+        var phone = NewPhone();
+        (await Pair(phone.Client, code, ct, origin: "https://evil.example")).Headers.Location!.ToString().Should().Be("/camera?pair=failed");
+        var r = await Pair(phone.Client, code, ct);
+        r.Headers.Location!.ToString().Should().Be("/camera", "the code was still unused after the preview and the cross-site try");
+        (await phone.Client.GetStringAsync("/camera/api/session", ct)).Should().Contain("\"paired\":true");
     }
 
     [Fact]
@@ -81,14 +111,14 @@ public sealed class CameraTests : IAsyncLifetime
         var phone = NewPhone();
         (await phone.Client.GetAsync("/camera/api/session", ct)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
 
-        var r = await phone.Client.GetAsync($"/camera/pair/{code}", ct);
+        var r = await Pair(phone.Client, code, ct);
         r.Headers.Location!.ToString().Should().Be("/camera");
         var setCookie = string.Join(";", r.Headers.GetValues("Set-Cookie"));
         setCookie.Should().Contain(CameraAccessService.CookieName).And.Contain("httponly").And.Contain("samesite=strict");
         var session = await phone.Client.GetStringAsync("/camera/api/session", ct);
         session.Should().Contain("\"paired\":true").And.Contain("Wedding");
 
-        var again = await NewPhone().Client.GetAsync($"/camera/pair/{code}", ct);
+        var again = await Pair(NewPhone().Client, code, ct);
         again.Headers.Location!.ToString().Should().Be("/camera?pair=failed", "pairing codes are single-use");
     }
 
@@ -97,7 +127,7 @@ public sealed class CameraTests : IAsyncLifetime
     {
         var code = _cameras.CreatePairingCode(_event.Id);
         _time.Advance(TimeSpan.FromMinutes(11));
-        var r = await NewPhone().Client.GetAsync($"/camera/pair/{code}", TestContext.Current.CancellationToken);
+        var r = await Pair(NewPhone().Client, code, TestContext.Current.CancellationToken);
         r.Headers.Location!.ToString().Should().Be("/camera?pair=failed");
     }
 
@@ -133,7 +163,7 @@ public sealed class CameraTests : IAsyncLifetime
         await _events.SetStateAsync(_event.Id, EventState.Live, "Operator", ct);
         await _events.SetStateAsync(_event.Id, EventState.Ended, "Operator", ct);
         (await again.Client.GetAsync("/camera/api/session", ct)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
-        var late = await NewPhone().Client.GetAsync($"/camera/pair/{_cameras.CreatePairingCode(_event.Id)}", ct);
+        var late = await Pair(NewPhone().Client, _cameras.CreatePairingCode(_event.Id), ct);
         late.Headers.Location!.ToString().Should().Be("/camera?pair=failed", "no streaming into an ended event");
     }
 
@@ -309,6 +339,7 @@ public sealed class CameraTests : IAsyncLifetime
         public PhoneFeedStatus Status => new(Offers.Count > Ended.Count, "H264 + Opus", null, null, 0, false);
         public string? UnavailableReason => Unavailable;
         public event Action? StatusChanged { add { } remove { } }
+        public event Action? CameraRestartRequested { add { } remove { } }
         public Task<WhipResult> PublishAsync(string offerSdp, string? userAgent, CancellationToken ct = default)
         {
             if (Unavailable is { } why) return Task.FromResult(new WhipResult(503, null, null, why));

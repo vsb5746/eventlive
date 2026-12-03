@@ -142,6 +142,9 @@
 
   function watchTrack(t) {
     t.onended = function () { if (wantCamera && t === currentVideo()) { warn('The camera stopped (another app may be using it).'); reconnectSoon(true); } };
+    // iOS pauses the camera (muted) e.g. while Control Center is open; the diagnosis goes to the PC's log (D-056).
+    t.onmute = function () { if (t === currentVideo()) report('info: camera paused by the phone (track muted)'); };
+    t.onunmute = function () { if (t === currentVideo()) report('info: camera resumed'); };
   }
   function currentVideo() { return stream && stream.getVideoTracks()[0]; }
 
@@ -316,17 +319,46 @@
   }
 
   // WebRTC lowers quality on a weak connection by itself; tell the operator when it does.
+  // Every 2 s: connection quality for the badge, the picture size the phone actually sends (logged on the PC when it
+  // changes — rotation shows up here), and a camera watchdog: if no new video frames are encoded for 6 s while the
+  // page is visible and connected, the camera has stopped (an iPhone can stop it while sound and connection carry on)
+  // — restart it (D-056).
+  var lastFrames = -1, stuckChecks = 0, lastSize = '';
   function watchQuality() {
     clearInterval(qualityTimer);
+    lastFrames = -1; stuckChecks = 0;
     qualityTimer = setInterval(function () {
       if (!pc || !videoSender) return;
+      var peer = pc;
       videoSender.getStats().then(function (stats) {
-        var weak = false;
+        var weak = false, frames = null, size = '', limit = '';
         stats.forEach(function (s) {
-          if (s.type === 'outbound-rtp' && s.kind === 'video' && s.qualityLimitationReason === 'bandwidth') weak = true;
+          if (s.type !== 'outbound-rtp' || s.kind !== 'video') return;
+          if (s.qualityLimitationReason === 'bandwidth') weak = true;
+          if (s.qualityLimitationReason && s.qualityLimitationReason !== 'none') limit = s.qualityLimitationReason;
+          var f = s.framesEncoded != null ? s.framesEncoded : s.framesSent;
+          if (f != null) frames = (frames || 0) + f;
+          if (s.frameWidth && s.frameHeight) size = s.frameWidth + '×' + s.frameHeight;
         });
         $('send-badge').classList.toggle('weak', weak);
         $('send-text').textContent = weak ? 'Weak connection' : (state === 'live' ? 'LIVE' : 'Sending');
+        if (size && size !== lastSize) {
+          lastSize = size;
+          var t = currentVideo() && currentVideo().getSettings();
+          report('info: sending ' + size + (t && t.width ? ' (camera ' + t.width + '×' + t.height + ')' : '') +
+            (screen.orientation ? ', screen ' + screen.orientation.type : '') + (limit ? ', limited by ' + limit : ''));
+        }
+        if (frames == null || peer !== pc || peer.connectionState !== 'connected' || document.visibilityState !== 'visible') return;
+        stuckChecks = frames === lastFrames ? stuckChecks + 1 : 0;
+        lastFrames = frames;
+        if (stuckChecks >= 3) {
+          var v = currentVideo();
+          report('stall: no new video frames for 6 s (camera ' + (v ? v.readyState + (v.muted ? ', muted' : '') : 'missing') + ') — restarting the camera');
+          warn('The camera stopped sending — restarting it…');
+          stuckChecks = 0;
+          retryDelay = 1000;
+          reconnectSoon(true);
+        }
       }).catch(function () { /* closed */ });
     }, 2000);
   }
@@ -445,6 +477,14 @@
     hub.on('ChatDeleted', function (id) { var li = document.querySelector('[data-id="' + Number(id) + '"]'); if (li) li.remove(); updateCount(); });
     hub.on('Pinned', setPinned);
     hub.on('Feed', showFeed);
+    // The PC got no video for 10 s although this phone is connected (D-056): start the camera afresh.
+    hub.on('RestartCamera', function () {
+      if (!wantCamera) return;
+      report('info: the PC asked for a camera restart (no video arriving)');
+      warn('EventStudio is not receiving video — restarting the camera…');
+      retryDelay = 1000;
+      reconnectSoon(true);
+    });
     hub.on('Unpaired', function () {
       stopCamera();
       showMessage('This phone was disconnected', [text('The camera was disconnected from EventStudio on the PC. To use it again, click '),

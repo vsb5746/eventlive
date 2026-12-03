@@ -19,7 +19,9 @@ internal static class SecurityHeaders
             h.ContentSecurityPolicy = Csp;
             h.XFrameOptions = "DENY";
             h.XContentTypeOptions = "nosniff";
-            h["Referrer-Policy"] = "no-referrer";
+            // no-referrer keeps private-link tokens out of other sites' logs. A page that must POST a same-origin form
+            // sets "same-origin" itself: under no-referrer browsers send "Origin: null", which the CSRF check refuses.
+            if (string.IsNullOrEmpty(h["Referrer-Policy"])) h["Referrer-Policy"] = "no-referrer";
             // Only the phone camera page may ask for the camera and microphone (FR-PHONE-02); guest pages never can.
             h["Permissions-Policy"] = IsCameraPath(ctx.Request.Path)
                 ? "camera=(self), microphone=(self), geolocation=()"

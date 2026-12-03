@@ -39,6 +39,9 @@ public interface IPhoneRelay
 
     /// <summary>Drops the phone's video at once (FR-PHONE-06 Disconnect phone, event ended).</summary>
     Task DisconnectAsync(CancellationToken ct = default);
+
+    /// <summary>The PC gets no video from a connected phone: the phone page should restart its camera (D-056).</summary>
+    event Action? CameraRestartRequested;
 }
 
 /// <summary>

@@ -111,6 +111,10 @@ public sealed class CameraNotifier
                 // The web server is shutting down; nothing to tell.
             }
         });
-        if (relay is not null) relay.StatusChanged += () => _ = hub.Clients.All.SendAsync("Feed", relay.Status);
+        if (relay is not null)
+        {
+            relay.StatusChanged += () => _ = hub.Clients.All.SendAsync("Feed", relay.Status);
+            relay.CameraRestartRequested += () => _ = hub.Clients.All.SendAsync("RestartCamera");
+        }
     }
 }

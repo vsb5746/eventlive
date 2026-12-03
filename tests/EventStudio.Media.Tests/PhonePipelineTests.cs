@@ -173,6 +173,30 @@ public sealed class PhonePipelineTests : IAsyncLifetime
         phone.Kill();
     }
 
+    [Theory]
+    [InlineData(false, true)]  // its EventStudio is gone: the leftover relay is stopped
+    [InlineData(true, false)]  // another EventStudio still runs it: left alone (D-056)
+    public async Task A_leftover_relay_is_stopped_only_when_its_app_is_gone(bool ownerRunning, bool stopped)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var exe = new MediaMtxLocator().Find();
+        Assert.SkipWhen(exe is null, "MediaMTX not installed (tools/mediamtx)");
+        var dir = Directory.CreateDirectory(Path.Combine(_paths.DataRoot, "mediamtx")).FullName;
+        // A stand-in "leftover" MediaMTX on other ports, and a stand-in owner app.
+        var cfg = Path.Combine(dir, "leftover.yml");
+        await File.WriteAllTextAsync(cfg, MediaMtxConfig.Build(new MediaMtxOptions { MediaPort = 38189, RtspPort = 38554, WebRtcHttpPort = 38889, ApiPort = 39997 }, "x1", []), ct);
+        using var leftover = SysProcess.Start(new ProcessStartInfo(exe!, cfg) { RedirectStandardOutput = true, RedirectStandardError = true })!;
+        using var owner = SysProcess.Start(new ProcessStartInfo(Locator.RequireFfmpeg(), "-hide_banner -re -f lavfi -i anullsrc -t 60 -f null -") { RedirectStandardError = true, RedirectStandardInput = true })!;
+        if (!ownerRunning) { owner.Kill(); await owner.WaitForExitAsync(ct); }
+        await File.WriteAllTextAsync(Path.Combine(dir, "relay.pid"), $"{leftover.Id} {owner.Id}", ct);
+
+        await StartRelayAsync(ct);
+        await Task.Delay(500, ct);
+        leftover.HasExited.Should().Be(stopped);
+        if (!leftover.HasExited) leftover.Kill();
+        if (!owner.HasExited) owner.Kill();
+    }
+
     private static SysProcess StartFfmpeg(string[] args)
     {
         var psi = new ProcessStartInfo(Locator.RequireFfmpeg()) { RedirectStandardError = true, RedirectStandardInput = true };

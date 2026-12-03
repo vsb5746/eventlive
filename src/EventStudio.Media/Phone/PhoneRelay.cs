@@ -48,6 +48,18 @@ public sealed class PhoneRelay : IPhoneRelay, IAsyncDisposable
     }
 
     public event Action? StatusChanged;
+    public event Action? CameraRestartRequested;
+
+    /// <summary>
+    /// No video frames from a connected phone (the live stall watchdog): ask the phone page to restart its camera. An
+    /// iPhone can stop its camera (Control Center, an interruption) while the connection and the sound carry on (D-056).
+    /// </summary>
+    public void RequestCameraRestart()
+    {
+        if (!Status.Connected) return;
+        _logger.LogWarning("No video from the phone although it is connected: asking it to restart its camera");
+        CameraRestartRequested?.Invoke();
+    }
     public PhoneFeedStatus Status { get { lock (_lock) return _status; } }
     public string? UnavailableReason { get { lock (_lock) return _unavailable; } }
     public MediaMtxOptions Options => _options;
@@ -97,9 +109,9 @@ public sealed class PhoneRelay : IPhoneRelay, IAsyncDisposable
             var started = DateTime.UtcNow;
             try
             {
-                KillOrphans(exe);
                 var dir = Path.Combine(_paths.DataRoot, "mediamtx");
                 Directory.CreateDirectory(dir);
+                StopLeftoverRelay(dir);
                 var config = Path.Combine(dir, "mediamtx.yml");
                 await File.WriteAllTextAsync(config, MediaMtxConfig.Build(_options, _password, _publicHosts), ct).ConfigureAwait(false);
                 var psi = new ProcessStartInfo(exe)
@@ -113,6 +125,7 @@ public sealed class PhoneRelay : IPhoneRelay, IAsyncDisposable
                 psi.ArgumentList.Add(config);
                 var p = SysProcess.Start(psi) ?? throw new InvalidOperationException("MediaMTX did not start.");
                 _process = p;
+                await File.WriteAllTextAsync(Path.Combine(dir, "relay.pid"), $"{p.Id} {Environment.ProcessId}", ct).ConfigureAwait(false);
                 _restart = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 _ = PumpAsync(p.StandardOutput);
                 _ = PumpAsync(p.StandardError);
@@ -163,22 +176,33 @@ public sealed class PhoneRelay : IPhoneRelay, IAsyncDisposable
         catch (Exception ex) when (ex is IOException or ObjectDisposedException) { /* process ended */ }
     }
 
-    /// <summary>A MediaMTX left behind by a crash of the app would hold the ports: stop ours (same file) first.</summary>
-    private void KillOrphans(string exe)
+    /// <summary>
+    /// A MediaMTX left behind by a crash of the app would hold the ports: stop it — but only one this data folder's
+    /// app started (relay.pid: relay pid + app pid) and only if that app is gone. Two copies of EventStudio used to stop
+    /// each other's relay in a loop (D-056).
+    /// </summary>
+    private void StopLeftoverRelay(string dir)
     {
-        foreach (var p in SysProcess.GetProcessesByName(Path.GetFileNameWithoutExtension(exe)))
+        var file = Path.Combine(dir, "relay.pid");
+        if (!File.Exists(file)) return;
+        try
         {
-            try
-            {
-                if (string.Equals(p.MainModule?.FileName, exe, StringComparison.OrdinalIgnoreCase))
-                {
-                    _logger.LogInformation("Stopping a phone relay left over from an earlier run (pid {Pid})", p.Id);
-                    Kill(p);
-                }
-            }
-            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { }
-            finally { p.Dispose(); }
+            var parts = File.ReadAllText(file).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length != 2 || !int.TryParse(parts[0], out var relayPid) || !int.TryParse(parts[1], out var appPid)) return;
+            if (appPid != Environment.ProcessId && IsRunning(appPid)) return; // its app still runs: not ours to stop
+            using var relay = SysProcess.GetProcessById(relayPid);
+            if (!relay.ProcessName.Equals("mediamtx", StringComparison.OrdinalIgnoreCase)) return;
+            _logger.LogInformation("Stopping a phone relay left over from an earlier run (pid {Pid})", relayPid);
+            Kill(relay);
         }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or IOException
+                                       or System.ComponentModel.Win32Exception or UnauthorizedAccessException) { /* gone */ }
+    }
+
+    private static bool IsRunning(int pid)
+    {
+        try { using var p = SysProcess.GetProcessById(pid); return !p.HasExited; }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { return false; }
     }
 
     private static void Kill(SysProcess p)

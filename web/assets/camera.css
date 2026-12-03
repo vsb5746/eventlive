@@ -30,6 +30,8 @@ button, select, input { font: inherit; }
   border-radius: var(--radius); padding: 26px 22px; text-align: center; max-width: 440px; color: var(--text2);
 }
 .card h1 { color: var(--fg); font-size: 1.35rem; margin: 10px 0 8px; }
+.card form { margin-top: 18px; }
+.card form .btn { width: 100%; }
 .logo {
   width: 58px; height: 58px; margin: 0 auto; border-radius: 16px; display: grid; place-items: center; font-size: 1.6rem;
   background: var(--brand); color: #fff; box-shadow: 0 10px 30px -10px rgba(255, 77, 141, .9);

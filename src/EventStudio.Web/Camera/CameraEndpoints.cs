@@ -16,12 +16,26 @@ internal static class CameraEndpoints
     {
         IResult Page() => Results.File(Path.Combine(options.WebRoot, "camera", "index.html"), "text/html; charset=utf-8");
 
-        // QR target: redeem the single-use code, set the camera cookie, then drop the code from the address bar.
-        app.MapGet("/camera/pair/{code}", async (string code, HttpContext ctx, CameraAccessService cameras, CancellationToken ct) =>
+        // QR target (FR-PHONE-01, D-057). Opening the link only shows a button; tapping it (POST) uses the single-use code.
+        // Link previews in chat apps (Skype, WhatsApp, Teams…) open links to build a preview and used to spend the
+        // code before the phone got there. They never submit forms.
+        app.MapGet("/camera/pair/{code}", (string code, HttpContext ctx) =>
         {
             ctx.Response.Headers.CacheControl = "no-store";
+            ctx.Response.Headers["Referrer-Policy"] = "same-origin"; // "no-referrer" makes browsers send Origin: null on the form POST
+            ctx.Response.Headers["X-Robots-Tag"] = "noindex, nofollow";
+            return Results.Content(PairPage(code), "text/html; charset=utf-8");
+        });
+
+        // Tap → redeem → camera cookie → the camera page (303: the browser follows with GET, the code leaves the URL).
+        app.MapPost("/camera/pair/{code}", async (string code, HttpContext ctx, CameraAccessService cameras, CancellationToken ct) =>
+        {
+            ctx.Response.Headers.CacheControl = "no-store";
+            if (!IsSameOrigin(ctx)) return Results.Redirect("/camera?pair=failed");
             var paired = await cameras.RedeemAsync(code, ctx, ct);
-            return Results.Redirect(paired is null ? "/camera?pair=failed" : "/camera");
+            ctx.Response.StatusCode = StatusCodes.Status303SeeOther;
+            ctx.Response.Headers.Location = paired is null ? "/camera?pair=failed" : "/camera";
+            return Results.Empty;
         });
 
         app.MapGet("/camera", (HttpContext ctx) =>
@@ -106,6 +120,36 @@ internal static class CameraEndpoints
 
         // Trickle ICE isn't used: the page sends a complete offer (RFC 9725 §4.3.1 allows refusing PATCH).
         app.MapMethods("/camera/whip/{session}", ["PATCH"], () => Results.StatusCode(StatusCodes.Status405MethodNotAllowed));
+    }
+
+    /// <summary>The "connect this phone" page: no script, no inline style (strict CSP); the code goes only into the form.</summary>
+    internal static string PairPage(string code)
+    {
+        var action = System.Text.Encodings.Web.HtmlEncoder.Default.Encode("/camera/pair/" + Uri.EscapeDataString(code));
+        return $"""
+            <!doctype html>
+            <html lang="en">
+            <head>
+              <meta charset="utf-8">
+              <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+              <meta name="robots" content="noindex, nofollow">
+              <title>EventStudio Camera</title>
+              <link rel="stylesheet" href="/assets/camera.css">
+            </head>
+            <body>
+              <section class="screen center">
+                <div class="card">
+                  <div class="logo" aria-hidden="true">●</div>
+                  <h1>Use this phone as the camera?</h1>
+                  <p>Tap the button to connect this phone to EventStudio. The code works once, for 10 minutes.</p>
+                  <form method="post" action="{action}">
+                    <button id="pair-confirm" type="submit" class="btn primary big">Use this phone as the camera</button>
+                  </form>
+                </div>
+              </section>
+            </body>
+            </html>
+            """;
     }
 
     /// <summary>Cross-site request guard: browsers send Origin on fetch POST/DELETE, WebSocket and SignalR requests.</summary>
