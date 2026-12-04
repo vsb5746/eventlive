@@ -135,7 +135,11 @@ internal static partial class GuestEndpoints
             if (!File.Exists(path)) return Results.NotFound();
             var isPlaylist = file.EndsWith(".m3u8", StringComparison.Ordinal);
             ctx.Response.Headers.CacheControl = isPlaylist ? "no-cache, no-store" : "private, max-age=31536000, immutable";
-            return Results.File(path, isPlaylist ? "application/vnd.apple.mpegurl" : "video/mp2t", enableRangeProcessing: !isPlaylist);
+            if (!isPlaylist) return Results.File(path, "video/mp2t", enableRangeProcessing: true);
+            // D-069: FFmpeg replaces the playlist by renaming a new copy over it, which Windows refuses while anyone has
+            // the file open. Results.File kept it open for as long as the guest took to download it; read it in one go.
+            var bytes = await ReadSharedAsync(path, ct);
+            return bytes is null ? Results.NotFound() : Results.Bytes(bytes, "application/vnd.apple.mpegurl");
         });
 
         // FR-WEB-02 "Add to calendar" (.ics, RFC 5545).
@@ -157,6 +161,22 @@ internal static partial class GuestEndpoints
 
         app.MapGet("/privacy", () => Results.File(Path.Combine(options.WebRoot, "guest", "privacy.html"), "text/html; charset=utf-8"));
         app.MapGet("/", NotFoundPage);
+    }
+
+    /// <summary>Reads a file FFmpeg may be replacing, holding it open as briefly as possible (D-069).</summary>
+    internal static async Task<byte[]?> ReadSharedAsync(string path, CancellationToken ct)
+    {
+        try
+        {
+            await using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var ms = new MemoryStream();
+            await fs.CopyToAsync(ms, ct);
+            return ms.ToArray();
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
     }
 
     /// <summary>Random per-browser viewer id for chat/mute/viewer count (FR-WEB-05/06, FR-MOD-02). Not a secret.</summary>
