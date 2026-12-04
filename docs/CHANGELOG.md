@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.11.3 — 2026-12-04 — Guests pick up again by themselves after the camera restarts
+
+- **After Stop camera → Start camera, guests no longer need to refresh.** The guest page now waits for a few seconds
+  of video before playing again after a stall, and starts afresh when the stream comes back from "We'll be right back".
+  Before, it carried on at the very newest chunk and kept freezing.
+- While the camera is stopped, guests now also read "The stream continues here by itself — no need to refresh."
+- A guest player that stays stuck for 12 seconds during a live event restarts by itself.
+- Fixed the "failed to rename … index.m3u8" messages on Windows: the PC no longer blocks FFmpeg from updating the
+  playlist while a guest is reading it.
+
 ## 0.11.2 — 2026-12-03 — Clearer cloud status, faster recovery
 
 - **The Studio says when guests watch from this PC** instead of the cloud, and why (for example "set up but not turned

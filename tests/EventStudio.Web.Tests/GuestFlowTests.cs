@@ -121,6 +121,22 @@ public sealed class GuestFlowTests : IAsyncLifetime
         seg.Headers.CacheControl!.ToString().Should().Contain("immutable");
     }
 
+    [Fact]
+    public void FFmpeg_can_replace_the_playlist_while_a_guest_reads_it()
+    {
+        // D-069: on Windows FFmpeg's rename over the playlist failed while it was being served.
+        var dir = Directory.CreateTempSubdirectory().FullName;
+        var playlist = Path.Combine(dir, "index.m3u8");
+        File.WriteAllText(playlist, "#EXTM3U\nold\n");
+        File.WriteAllText(playlist + ".tmp", "#EXTM3U\nnew\n");
+        using (var reading = EventStudio.Web.Guest.GuestEndpoints.OpenShared(playlist))
+        {
+            File.Move(playlist + ".tmp", playlist, overwrite: true);
+        }
+        File.ReadAllText(playlist).Should().Contain("new");
+        Directory.Delete(dir, recursive: true);
+    }
+
     [Theory]
     [InlineData("secret.txt")]
     [InlineData("..%2F..%2Fsettings.json")]

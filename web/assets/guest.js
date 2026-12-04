@@ -36,6 +36,7 @@
   }
 
   function render(i) {
+    var was = info && info.state;
     info = i;
     applyBranding(i);
     clearInterval(countdownTimer);
@@ -44,7 +45,11 @@
     switch (i.state) {
       case 'pin': show('view-pin'); $('pin-input').focus(); break;
       case 'before': show('view-before'); startCountdown(i); stopPlayer(); break;
-      case 'live': case 'paused': case 'replay': show('view-player'); startPlayer(i); break;
+      case 'live': case 'paused': case 'replay':
+        show('view-player');
+        startPlayer(i);
+        if (was === 'paused' && i.state === 'live') backFromPause();
+        break;
       case 'ended': show('view-ended'); stopPlayer(); break;
       default: show('view-gone'); stopPlayer(); $('host-message').hidden = true;
     }
@@ -102,6 +107,7 @@
   }
 
   function stopPlayer() {
+    holding = false; started = false; clearInterval(holdTimer); holdTimer = null;
     if (hls) { hls.destroy(); hls = null; window.esHls = null; }
     if (currentSrc) { video.removeAttribute('src'); video.load(); currentSrc = null; }
   }
@@ -163,6 +169,57 @@
     }, 3000);
   });
   video.addEventListener('playing', function () { if (!useHlsJs) $('reconnecting').hidden = true; });
+
+  // D-069: after a stall, wait for a few seconds of video before playing again. When the phone camera stops and starts
+  // again the stream continues where it stopped, so the player sits at the newest chunk with nothing in hand and froze
+  // at every chunk (cloud uploads arrive in bursts) until a refresh. Safari's own player already does this.
+  var CUSHION_S = 4, HOLD_MAX_MS = 10000, holding = false, holdTimer = null, started = false;
+  function bufferedAhead() {
+    var b = video.buffered, t = video.currentTime;
+    for (var k = 0; k < b.length; k++) if (b.start(k) <= t + 0.3 && b.end(k) > t) return b.end(k) - t;
+    return 0;
+  }
+  function onAir() { return !!info && (info.state === 'live' || info.state === 'paused'); }
+  function endHold() {
+    clearInterval(holdTimer);
+    holdTimer = null;
+    if (!holding) return;
+    holding = false;
+    play();
+  }
+  video.addEventListener('playing', function () { started = true; });
+  video.addEventListener('waiting', function () {
+    if (!useHlsJs || !hls || !started || holding || video.seeking || !onAir()) return;
+    holding = true;
+    var since = Date.now();
+    video.pause();
+    holdTimer = setInterval(function () {
+      if (!hls) { holding = false; clearInterval(holdTimer); holdTimer = null; return; }
+      if (bufferedAhead() >= CUSHION_S || Date.now() - since > HOLD_MAX_MS) endHold();
+    }, 250);
+  });
+  video.addEventListener('play', function () { if (holding) { holding = false; clearInterval(holdTimer); holdTimer = null; } });
+
+  // D-069: a player that stays stuck while the event is live (a refresh fixed it) is started again, which also puts it
+  // back a few seconds behind the newest chunk. Same when the event comes back from "We'll be right back" and the video
+  // stood still meanwhile (the camera was stopped): start afresh, as a refresh would, instead of crawling at the edge.
+  var STUCK_MS = 12000, RESUMED_STUCK_MS = 5000, lastTime = -1, lastProgress = Date.now(), liveSince = 0;
+  function restartPlayer() {
+    lastProgress = Date.now();
+    $('reconnecting').hidden = false;
+    currentSrc = null;
+    startPlayer(info);
+  }
+  setInterval(function () {
+    var t = video.currentTime;
+    if (t !== lastTime || (video.paused && !video.ended && !holding)) { lastTime = t; lastProgress = Date.now(); return; }
+    if (holding || !currentSrc || !info || info.state !== 'live') return;
+    if (Date.now() - Math.max(lastProgress, liveSince) >= STUCK_MS) restartPlayer();
+  }, 1000);
+  function backFromPause() {
+    liveSince = Date.now();
+    if (currentSrc && Date.now() - lastProgress >= RESUMED_STUCK_MS) restartPlayer();
+  }
 
 
   function play() {
