@@ -122,18 +122,18 @@ public sealed class GuestFlowTests : IAsyncLifetime
     }
 
     [Fact]
-    public void FFmpeg_can_replace_the_playlist_while_a_guest_reads_it()
+    public async Task The_playlist_is_closed_as_soon_as_it_is_read()
     {
-        // D-069: on Windows FFmpeg's rename over the playlist failed while it was being served.
+        // D-069: Windows refuses FFmpeg's rename over the playlist while it is open; serving it must not keep it open.
         var dir = Directory.CreateTempSubdirectory().FullName;
         var playlist = Path.Combine(dir, "index.m3u8");
         File.WriteAllText(playlist, "#EXTM3U\nold\n");
         File.WriteAllText(playlist + ".tmp", "#EXTM3U\nnew\n");
-        using (var reading = EventStudio.Web.Guest.GuestEndpoints.OpenShared(playlist))
-        {
-            File.Move(playlist + ".tmp", playlist, overwrite: true);
-        }
+        var read = await EventStudio.Web.Guest.GuestEndpoints.ReadSharedAsync(playlist, TestContext.Current.CancellationToken);
+        System.Text.Encoding.UTF8.GetString(read!).Should().Contain("old");
+        File.Move(playlist + ".tmp", playlist, overwrite: true);
         File.ReadAllText(playlist).Should().Contain("new");
+        (await EventStudio.Web.Guest.GuestEndpoints.ReadSharedAsync(Path.Combine(dir, "gone.m3u8"), TestContext.Current.CancellationToken)).Should().BeNull();
         Directory.Delete(dir, recursive: true);
     }
 

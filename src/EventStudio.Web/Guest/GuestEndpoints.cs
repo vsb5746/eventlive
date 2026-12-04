@@ -136,8 +136,8 @@ internal static partial class GuestEndpoints
             var isPlaylist = file.EndsWith(".m3u8", StringComparison.Ordinal);
             ctx.Response.Headers.CacheControl = isPlaylist ? "no-cache, no-store" : "private, max-age=31536000, immutable";
             if (!isPlaylist) return Results.File(path, "video/mp2t", enableRangeProcessing: true);
-            // D-069: FFmpeg replaces the playlist by renaming a new copy over it. On Windows that fails while anyone has
-            // it open without delete sharing (Results.File doesn't allow it), so the playlist missed its last update.
+            // D-069: FFmpeg replaces the playlist by renaming a new copy over it, which Windows refuses while anyone has
+            // the file open. Results.File kept it open for as long as the guest took to download it; read it in one go.
             var bytes = await ReadSharedAsync(path, ct);
             return bytes is null ? Results.NotFound() : Results.Bytes(bytes, "application/vnd.apple.mpegurl");
         });
@@ -163,16 +163,12 @@ internal static partial class GuestEndpoints
         app.MapGet("/", NotFoundPage);
     }
 
-    /// <summary>Opens a file so that FFmpeg can still rename a new copy over it (D-069).</summary>
-    internal static FileStream OpenShared(string path) =>
-        new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-
-    /// <summary>Reads a file FFmpeg may be replacing at the same moment (D-069).</summary>
+    /// <summary>Reads a file FFmpeg may be replacing, holding it open as briefly as possible (D-069).</summary>
     internal static async Task<byte[]?> ReadSharedAsync(string path, CancellationToken ct)
     {
         try
         {
-            await using var fs = OpenShared(path);
+            await using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             using var ms = new MemoryStream();
             await fs.CopyToAsync(ms, ct);
             return ms.ToArray();

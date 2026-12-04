@@ -7,8 +7,8 @@
   Before, it carried on at the very newest chunk and kept freezing.
 - While the camera is stopped, guests now also read "The stream continues here by itself — no need to refresh."
 - A guest player that stays stuck for 12 seconds during a live event restarts by itself.
-- Fixed the "failed to rename … index.m3u8" messages on Windows: the PC no longer blocks FFmpeg from updating the
-  playlist while a guest is reading it.
+- Fixed the "failed to rename … index.m3u8" messages on Windows: the PC no longer keeps the playlist open while a
+  guest downloads it, which blocked FFmpeg from updating it.
 
 ## 0.11.2 — 2026-12-03 — Clearer cloud status, faster recovery
 
