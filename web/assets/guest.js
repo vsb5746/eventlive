@@ -189,7 +189,8 @@
   }
   video.addEventListener('playing', function () { started = true; });
   video.addEventListener('waiting', function () {
-    if (!useHlsJs || !hls || !started || holding || video.seeking || !onAir()) return;
+    // D-071: never pause a hidden page's video: a paused page in the background is one the browser may put to sleep.
+    if (!useHlsJs || !hls || !started || holding || video.seeking || !onAir() || document.hidden) return;
     holding = true;
     var since = Date.now();
     video.pause();
@@ -205,17 +206,21 @@
   // the playback position nor the downloaded video moved for 12 s. A player still loading its first seconds, or still
   // receiving video on a slow link, is never restarted: 0.11.3 counted from page load, so a slow first start (Safari
   // buffers several seconds of 4.5 Mbps video) was restarted every 12 s and never played, even after a refresh.
-  // Same when the event comes back from "We'll be right back" and the video stood still meanwhile (the camera was
-  // stopped): start afresh, as a refresh would, instead of crawling at the edge.
+  // D-071: when the event comes back from "We'll be right back", or the guest comes back to a page the browser had put
+  // in the background (no requests at all for 37 s in the 0.11.4 test), and the picture stood still for 5 s: start
+  // afresh at once, as a refresh would. These look at the picture only — 0.11.4 also counted video arriving, so a
+  // player that was downloading but not showing anything waited out the full 12 s.
   var STUCK_MS = 12000, RESUMED_STUCK_MS = 5000, lastSeen = '', lastProgress = Date.now(), liveSince = 0;
+  var lastTime = -1, lastPlayed = Date.now(), userPaused = false;
   function bufferedEnd() { var b = video.buffered; return b.length ? b.end(b.length - 1) : 0; }
   function restartPlayer() {
-    lastProgress = Date.now();
+    lastProgress = lastPlayed = Date.now();
     $('reconnecting').hidden = false;
     currentSrc = null;
     startPlayer(info);
   }
   setInterval(function () {
+    if (video.currentTime !== lastTime) { lastTime = video.currentTime; lastPlayed = Date.now(); }
     var seen = video.currentTime.toFixed(2) + '/' + bufferedEnd().toFixed(2);
     if (seen !== lastSeen || !started || (video.paused && !video.ended && !holding)) {
       lastSeen = seen;
@@ -225,11 +230,25 @@
     if (holding || !currentSrc || !info || info.state !== 'live') return;
     if (Date.now() - Math.max(lastProgress, liveSince) >= STUCK_MS) restartPlayer();
   }, 1000);
+  function standingStill() {
+    if (video.currentTime !== lastTime) { lastTime = video.currentTime; lastPlayed = Date.now(); }
+    return !!currentSrc && started && !userPaused && Date.now() - lastPlayed >= RESUMED_STUCK_MS;
+  }
   function backFromPause() {
     liveSince = Date.now();
-    if (currentSrc && started && Date.now() - lastProgress >= RESUMED_STUCK_MS) restartPlayer();
+    if (standingStill()) restartPlayer();
   }
-
+  // A pause the guest chose (not ours, not the browser emptying the player) is left alone.
+  video.addEventListener('pause', function () { if (!holding && !document.hidden && video.readyState >= 2) userPaused = true; });
+  video.addEventListener('play', function () { userPaused = false; });
+  function backToPage() {
+    if (document.hidden) return;
+    refresh().then(function () { if (info && info.state === 'live' && standingStill()) restartPlayer(); }).catch(function () { /* offline */ });
+  }
+  document.addEventListener('visibilitychange', backToPage);
+  document.addEventListener('resume', backToPage);
+  window.addEventListener('online', backToPage);
+  window.addEventListener('pageshow', function (e) { if (e.persisted) backToPage(); });
 
   function play() {
     var p = video.play();
