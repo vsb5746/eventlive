@@ -200,10 +200,15 @@
   });
   video.addEventListener('play', function () { if (holding) { holding = false; clearInterval(holdTimer); holdTimer = null; } });
 
-  // D-069: a player that stays stuck while the event is live (a refresh fixed it) is started again, which also puts it
-  // back a few seconds behind the newest chunk. Same when the event comes back from "We'll be right back" and the video
-  // stood still meanwhile (the camera was stopped): start afresh, as a refresh would, instead of crawling at the edge.
-  var STUCK_MS = 12000, RESUMED_STUCK_MS = 5000, lastTime = -1, lastProgress = Date.now(), liveSince = 0;
+  // D-069/D-070: a player that stays stuck while the event is live (a refresh fixed it) is started again, which also
+  // puts it back a few seconds behind the newest chunk. "Stuck" = it has played since it was (re)started, and neither
+  // the playback position nor the downloaded video moved for 12 s. A player still loading its first seconds, or still
+  // receiving video on a slow link, is never restarted: 0.11.3 counted from page load, so a slow first start (Safari
+  // buffers several seconds of 4.5 Mbps video) was restarted every 12 s and never played, even after a refresh.
+  // Same when the event comes back from "We'll be right back" and the video stood still meanwhile (the camera was
+  // stopped): start afresh, as a refresh would, instead of crawling at the edge.
+  var STUCK_MS = 12000, RESUMED_STUCK_MS = 5000, lastSeen = '', lastProgress = Date.now(), liveSince = 0;
+  function bufferedEnd() { var b = video.buffered; return b.length ? b.end(b.length - 1) : 0; }
   function restartPlayer() {
     lastProgress = Date.now();
     $('reconnecting').hidden = false;
@@ -211,14 +216,18 @@
     startPlayer(info);
   }
   setInterval(function () {
-    var t = video.currentTime;
-    if (t !== lastTime || (video.paused && !video.ended && !holding)) { lastTime = t; lastProgress = Date.now(); return; }
+    var seen = video.currentTime.toFixed(2) + '/' + bufferedEnd().toFixed(2);
+    if (seen !== lastSeen || !started || (video.paused && !video.ended && !holding)) {
+      lastSeen = seen;
+      lastProgress = Date.now();
+      return;
+    }
     if (holding || !currentSrc || !info || info.state !== 'live') return;
     if (Date.now() - Math.max(lastProgress, liveSince) >= STUCK_MS) restartPlayer();
   }, 1000);
   function backFromPause() {
     liveSince = Date.now();
-    if (currentSrc && Date.now() - lastProgress >= RESUMED_STUCK_MS) restartPlayer();
+    if (currentSrc && started && Date.now() - lastProgress >= RESUMED_STUCK_MS) restartPlayer();
   }
 
 

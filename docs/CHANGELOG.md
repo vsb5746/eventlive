@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.4 — 2026-12-04 — Guests start watching again without waiting
+
+- **Fixed (0.11.3 regression):** a guest whose video took more than 12 seconds to start — common on an iPhone —
+  had the player restarted again and again, so the video never began, even after a refresh. The player is now only
+  restarted when it has played and then stays frozen with no video arriving.
+
 ## 0.11.3 — 2026-12-04 — Guests pick up again by themselves after the camera restarts
 
 - **After Stop camera → Start camera, guests no longer need to refresh.** The guest page now waits for a few seconds
