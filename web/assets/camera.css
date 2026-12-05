@@ -95,6 +95,9 @@ select {
 
 .status { margin: 10px 2px 4px; color: var(--text2); font-size: .9rem; }
 .warning { margin: 4px 2px; color: var(--amber); font-size: .9rem; font-weight: 600; }
+/* D-078: a setup tip, not an alert: stays in the page flow (never over the picture or the chat), gone full screen. */
+.wake-hint { margin: 4px 2px; color: var(--amber); font-size: .85rem; }
+body.immersive .wake-hint { display: none; }
 
 /* ---- buttons ---- */
 .controls { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 10px 0; }
