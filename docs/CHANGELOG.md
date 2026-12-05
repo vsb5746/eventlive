@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.11.5 — 2026-12-05 — Guests catch up straight away when they come back to the page
+
+- **Fixed:** a guest whose browser had put the page in the background (another tab or window in front, or the screen
+  off) during Stop camera → Start camera could see a frozen picture for up to 20 seconds after coming back. The page now
+  checks as soon as it is shown again and, if the picture stood still, jumps straight back to the live video.
+- After "We'll be right back", the guest player starts afresh whenever the picture stood still for 5 seconds (as in
+  0.11.3); 0.11.4 waited longer if video was still arriving.
+- A guest who paused the video themselves is left paused.
+
 ## 0.11.4 — 2026-12-04 — Guests start watching again without waiting
 
 - **Fixed (0.11.3 regression):** a guest whose video took more than 12 seconds to start — common on an iPhone —
