@@ -132,6 +132,11 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
         lock (_lock) return _run is { } r && r.EventId == eventId && r.Ready;
     }
 
+    public int LastUploadedSegment(Guid eventId)
+    {
+        lock (_lock) return _run is { } r && r.EventId == eventId && r.SourcePlaylist is not null ? r.LastSegment : -1;
+    }
+
     public void Start(Guid eventId)
     {
         _ = StopAsync(); // a different event (or a restart of this one): the old loop ends on its own

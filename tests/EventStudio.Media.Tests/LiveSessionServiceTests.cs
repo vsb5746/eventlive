@@ -138,12 +138,12 @@ public class LiveSessionServiceTests
         var sourceReady = true;
         var live = new LiveSessionService(store, runner, Locator, paths, NullLogger<LiveSessionService>.Instance)
         {
-            Notifier = new RecordingNotifier(), StableAfter = TimeSpan.FromSeconds(4),
-            SourceWaitInterval = TimeSpan.FromMilliseconds(200),
+            // D-073: long wait interval and steady-run time, so only the new paths can bring it back in time: the
+            // source's "I'm back" restarts at once (F-3), the first new chunk brings guests back to Live (F-2).
+            Notifier = new RecordingNotifier(), StableAfter = TimeSpan.FromSeconds(30),
+            SourceWaitInterval = TimeSpan.FromSeconds(30),
             SourceReady = _ => Volatile.Read(ref sourceReady),
         };
-        var healed = 0;
-        live.Healed += _ => Interlocked.Increment(ref healed);
 
         await live.GoLiveAsync(ev.Id, Profile, ct);
         await Task.Delay(2000, ct);
@@ -155,8 +155,9 @@ public class LiveSessionServiceTests
         runner.IsRunning.Should().BeFalse("no FFmpeg is started while the source is missing");
 
         Volatile.Write(ref sourceReady, true);                       // the phone is back
-        await WaitForAsync(() => runner.IsRunning, ct, seconds: 10);
-        await WaitForAsync(() => store.Events[ev.Id].State == EventState.Live && Volatile.Read(ref healed) >= 1, ct, seconds: 30);
+        live.SourceMayBeReady();                                     // what the relay's status change does
+        await WaitForAsync(() => runner.IsRunning, ct, seconds: 3);
+        await WaitForAsync(() => store.Events[ev.Id].State == EventState.Live, ct, seconds: 15);
         await (await live.EndAsync(ct)).WaitAsync(TimeSpan.FromSeconds(60), ct);
     }
 
@@ -325,6 +326,7 @@ public class LiveSessionServiceTests
         public void Start(Guid eventId) { }
         public bool IsActive(Guid eventId) => false;
         public bool IsReady(Guid eventId) => false;
+        public int LastUploadedSegment(Guid eventId) => -1;
         public Task FinishAsync(Guid eventId) => Task.CompletedTask;
         public Task StopAsync() { Interlocked.Increment(ref Stops); return Task.CompletedTask; }
     }

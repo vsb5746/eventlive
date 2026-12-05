@@ -84,6 +84,9 @@ public interface ILiveMirror
     /// <summary>The event's playlist is in the cloud, so guests can be pointed there.</summary>
     bool IsReady(Guid eventId);
 
+    /// <summary>Number of the newest chunk of this event that is in the cloud (-1: none yet).</summary>
+    int LastUploadedSegment(Guid eventId);
+
     /// <summary>The event ended: upload what is left, including the finished playlist.</summary>
     Task FinishAsync(Guid eventId);
 

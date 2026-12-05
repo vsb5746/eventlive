@@ -293,7 +293,9 @@ public sealed class LiveSessionService
                 _logger.LogInformation("The source is back: restarting {EventId}", eventId);
             }
             _logger.LogInformation("Restarting pipeline for {EventId} (attempt {Attempt})", eventId, _attempt);
+            var before = NewestSegment(await ReadShared(Path.Combine(_paths.EventLiveDir(eventId), PipelineBuilder.PlaylistName)));
             StartPipeline(eventId);
+            if (_autoPaused) _ = BackToLiveOnFirstChunkAsync(eventId, before, token);
         }
         catch (Exception ex) when (ex is InvalidOperationException or FileNotFoundException or System.ComponentModel.Win32Exception or ArgumentException)
         {
@@ -336,6 +338,69 @@ public sealed class LiveSessionService
         {
             _gate.Release();
         }
+    }
+
+    /// <summary>
+    /// D-073 (review F-3): the phone is back — restart now instead of at the next 2-s check. Called on every change of
+    /// the source's status; does nothing unless a restart is waiting for the source and the source is ready.
+    /// </summary>
+    public void SourceMayBeReady()
+    {
+        if (!_waitingForSource || LiveEventId is not { } eventId || _runner.IsRunning) return;
+        if (_profile is not { } profile || SourceReady is not { } ready || !ready(profile.Source.Kind)) return;
+        _ = RestartAsync(eventId, _healCts.Token);
+    }
+
+    /// <summary>
+    /// D-073 (review F-2): guests go back from "We'll be right back" to Live as soon as the restarted stream has a new
+    /// chunk (and, with cloud delivery, that chunk is in the cloud), ~3–5 s after FFmpeg starts instead of 10–12 s.
+    /// The steady-run check (<see cref="StableAfter"/>) still decides when the stream counts as healed.
+    /// </summary>
+    private async Task BackToLiveOnFirstChunkAsync(Guid eventId, int before, CancellationToken token)
+    {
+        var playlist = Path.Combine(_paths.EventLiveDir(eventId), PipelineBuilder.PlaylistName);
+        try
+        {
+            for (var i = 0; i < 80 && !token.IsCancellationRequested && _autoPaused; i++)
+            {
+                await Task.Delay(FirstChunkPoll, token);
+                if (!_runner.IsRunning) return; // failed again: the back-off path takes over
+                var newest = NewestSegment(await ReadShared(playlist));
+                if (newest <= before) continue;
+                for (var j = 0; j < 20 && Mirror is { } m && m.IsActive(eventId) && m.LastUploadedSegment(eventId) < newest && !token.IsCancellationRequested; j++)
+                    await Task.Delay(FirstChunkPoll, token);
+                await _gate.WaitAsync(token);
+                try
+                {
+                    if (!_autoPaused || LiveEventId != eventId || !_runner.IsRunning) return;
+                    _autoPaused = false;
+                    _logger.LogInformation("New video after the restart: back to Live for {EventId}", eventId);
+                    await SetStateIfAsync(eventId, EventState.Paused, EventState.Live);
+                }
+                finally
+                {
+                    _gate.Release();
+                }
+                return;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // ended or restarted meanwhile
+        }
+    }
+
+    /// <summary>How often the first new chunk after a restart is looked for.</summary>
+    public TimeSpan FirstChunkPoll { get; set; } = TimeSpan.FromMilliseconds(250);
+
+    /// <summary>Number of the newest chunk listed in a playlist (-1: none).</summary>
+    internal static int NewestSegment(string playlist)
+    {
+        var i = playlist.LastIndexOf("seg_", StringComparison.Ordinal);
+        if (i < 0) return -1;
+        var end = playlist.IndexOf(".ts", i, StringComparison.Ordinal);
+        return end > i + 4 && int.TryParse(playlist.AsSpan(i + 4, end - i - 4), System.Globalization.NumberStyles.None,
+            System.Globalization.CultureInfo.InvariantCulture, out var n) ? n : -1;
     }
 
     private async Task NotifyWhenPlayableAsync(Guid eventId, string playlist)
