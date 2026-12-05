@@ -125,7 +125,7 @@
       throw err;
     }).then(function (s) {
       if (s.getAudioTracks().length === 0) s.addTrack(silentTrack());
-      s.getAudioTracks().forEach(function (t) { t.enabled = !micMuted && !pausedCard; });
+      s.getAudioTracks().forEach(function (t) { t.enabled = !micMuted && !pausedAudio; });
       return s;
     });
   }
@@ -209,7 +209,7 @@
     var peer = new RTCPeerConnection({ bundlePolicy: 'max-bundle' }); // no outside STUN/TURN servers (NFR-08)
     pc = peer;
     setStatus('Connecting to EventStudio…');
-    var video = peer.addTransceiver(outgoingVideo(), { direction: 'sendonly', streams: [stream],
+    var video = peer.addTransceiver(currentVideo(), { direction: 'sendonly', streams: [stream],
       sendEncodings: [{ maxBitrate: q.bps, maxFramerate: 30 }] });
     peer.addTransceiver(stream.getAudioTracks()[0], { direction: 'sendonly', streams: [stream] });
     videoSender = video.sender;
@@ -351,8 +351,7 @@
       watchTrack(t);
       if (!videoSender) return null;
       var q = currentQuality();
-      if (slate) { slate.stop(); slate = null; } // while paused: a new card at the new camera's size
-      return videoSender.replaceTrack(outgoingVideo()).then(function () {
+      return videoSender.replaceTrack(t).then(function () {
         keepResolution(videoSender);
         var prm = videoSender.getParameters();
         if (prm.encodings && prm.encodings[0]) { prm.encodings[0].maxBitrate = q.bps; return videoSender.setParameters(prm); }
@@ -509,42 +508,19 @@
   if (screen.orientation && screen.orientation.addEventListener) screen.orientation.addEventListener('change', kickPreview);
   window.addEventListener('resize', kickPreview);
 
-  // ---------------------------------------------------------------- "Be right back" card (D-075, review F-9)
-  // While the event is paused the phone keeps its connection but sends a card instead of the camera, with the mic
-  // off: nothing private goes out, and "Back live" is instant — no new connection, no restart on the PC, no blurry
-  // start while the connection finds its speed again. The card has the camera's size, so the stream's size stays.
-  var slate = null, slateTimer = null, pausedCard = false;
-  function makeSlate() {
-    var t = currentVideo() && currentVideo().getSettings ? currentVideo().getSettings() : {};
-    var w = t.width || currentQuality().width, h = t.height || currentQuality().height;
-    var c = document.createElement('canvas');
-    c.width = w; c.height = h;
-    var g = c.getContext('2d');
-    function draw() {
-      g.fillStyle = '#111'; g.fillRect(0, 0, w, h);
-      g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle';
-      g.font = '600 ' + Math.round(Math.min(w, h) / 12) + 'px system-ui, sans-serif';
-      g.fillText('We\'ll be right back', w / 2, h / 2);
-    }
-    draw();
-    clearInterval(slateTimer);
-    slateTimer = setInterval(draw, 500); // keep frames coming: the phone's and the PC's "no video" checks stay quiet
-    return c.captureStream(15).getVideoTracks()[0];
-  }
-  function outgoingVideo() {
-    if (!pausedCard) return currentVideo();
-    if (!slate || slate.readyState === 'ended') slate = makeSlate();
-    return slate;
-  }
+  // ---------------------------------------------------------------- "Be right back" (D-075, D-077)
+  // While the event is paused the phone keeps sending its camera (guests see the "We'll be right back" screen on
+  // their page) with the mic off. 0.12.0 sent a drawn card instead of the camera: on an iPhone the card produced no
+  // video at all, and after an automatic pause (the PC reconnecting) the PC waited for video the phone would only
+  // send once Live again — the stream never came back (D-077). The camera now always goes out.
+  var pausedAudio = false;
   function applyAudio() {
-    if (stream) stream.getAudioTracks().forEach(function (t) { t.enabled = !micMuted && !pausedCard; });
+    if (stream) stream.getAudioTracks().forEach(function (t) { t.enabled = !micMuted && !pausedAudio; });
   }
-  function showPauseCard(on) {
-    if (on === pausedCard) return;
-    pausedCard = on;
+  function pauseAudio(on) {
+    if (on === pausedAudio) return;
+    pausedAudio = on;
     applyAudio();
-    if (videoSender) videoSender.replaceTrack(outgoingVideo()).catch(function (e) { report('pause card: ' + (e && e.message || e)); });
-    if (!on) { clearInterval(slateTimer); slateTimer = null; if (slate) { slate.stop(); slate = null; } }
   }
   // D-075 (review F-8): with pass-through the phone's picture goes to guests and the recording as is; on a weak
   // connection keep the picture size and drop frames instead (a size change mid-stream is what a copied recording
@@ -565,7 +541,7 @@
     pill.className = 'pill' + (s === 'live' ? ' live' : s === 'paused' ? ' paused' : s === 'ended' ? ' ended' : '');
     pill.textContent = s === 'live' ? 'Live' : s === 'paused' ? 'Be right back' : s === 'ended' ? 'Ended' : 'Not live yet';
     $('send-badge').classList.toggle('live', s === 'live');
-    showPauseCard(s === 'paused');
+    pauseAudio(s === 'paused');
     if (s === 'ended') {
       stopCamera('the event ended');
       setStatus('The event has ended. Thank you!');

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.12.1 — 2026-12-06 — Fix: the phone camera stream no longer stops for good after a camera hiccup
+
+- **Fixed (0.12.0 regression):** after the iPhone paused its camera for a moment, the stream could stop for good —
+  the phone kept reconnecting every few seconds and guests saw nothing. During "We'll be right back" the phone sent a
+  drawn card instead of the camera, and on an iPhone that card sent no video, so the PC could never resume. The phone
+  now always sends its camera; while paused only its microphone is off. Guests still see the "We'll be right back"
+  screen on their page.
+
 ## 0.12.0 — 2026-12-05 — Faster, steadier live video for guests and the phone camera
 
 - **Guests are back on Live sooner** after Stop camera → Start camera: as soon as the first new piece of video exists
