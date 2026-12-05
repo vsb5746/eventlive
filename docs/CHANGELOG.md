@@ -7,6 +7,9 @@
   drawn card instead of the camera, and on an iPhone that card sent no video, so the PC could never resume. The phone
   now always sends its camera; while paused only its microphone is off. Guests still see the "We'll be right back"
   screen on their page.
+- **Phone screen stays on more reliably** while the camera runs, so the phone doesn't lock itself and stop the camera.
+  If the phone won't allow it, the camera page says so and shows how to set Auto-Lock to Never; the PC's log now
+  records whether the screen was kept on.
 
 ## 0.12.0 — 2026-12-05 — Faster, steadier live video for guests and the phone camera
 

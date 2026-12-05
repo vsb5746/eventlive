@@ -412,14 +412,46 @@
   }
 
   // ---------------------------------------------------------------- screen + battery + orientation
-  function requestWakeLock() {
-    if (!('wakeLock' in navigator) || wakeLock) return;
-    navigator.wakeLock.request('screen').then(function (l) {
-      wakeLock = l;
-      l.addEventListener('release', function () { wakeLock = null; });
-    }).catch(function () { /* not allowed now; asked again when visible */ });
+  // D-078: keep the screen on while the camera runs, so the phone doesn't lock itself and stop the camera. Safari may
+  // only grant this during a tap, and the phone can drop it at any time; so it is asked for in the taps that start the
+  // camera, again on any tap and every 10 s while it is missing, and the outcome goes to the PC's log.
+  var wakePending = false, wakeNote = '', wakeGen = 0;
+  function wakeReport(note, ok) {
+    $('wake-hint').hidden = ok || !wantCamera;
+    if (note === wakeNote) return;
+    wakeNote = note;
+    report('info: ' + note);
   }
-  function releaseWakeLock() { if (wakeLock) { wakeLock.release(); wakeLock = null; } }
+  function requestWakeLock() {
+    if (!('wakeLock' in navigator)) { wakeReport('this browser can\'t keep the screen on (no wake lock)', false); return; }
+    if ((wakeLock && !wakeLock.released) || wakePending || document.visibilityState !== 'visible') return;
+    wakePending = true;
+    var gen = wakeGen;
+    navigator.wakeLock.request('screen').then(function (l) {
+      wakePending = false;
+      if (gen !== wakeGen) { l.release().catch(function () { /* gone */ }); return; } // the camera stopped meanwhile
+      wakeLock = l;
+      wakeReport('screen kept on (wake lock)', true);
+      l.addEventListener('release', function () {
+        if (wakeLock === l) wakeLock = null;
+        if (wantCamera && document.visibilityState === 'visible') wakeReport('the phone dropped the screen wake lock', false);
+      });
+    }).catch(function (e) {
+      wakePending = false;
+      wakeReport('could not keep the screen on: ' + (e && (e.name || e.message) || e), false);
+    });
+  }
+  function releaseWakeLock() {
+    wakeGen++;
+    $('wake-hint').hidden = true;
+    if (wakeLock) { var l = wakeLock; wakeLock = null; l.release().catch(function () { /* gone */ }); }
+  }
+  // Any tap counts as a fresh permission for Safari; the Start camera / Go live taps come through here first.
+  document.addEventListener('pointerdown', function (e) {
+    var starting = e.target && e.target.closest && e.target.closest('#camera-toggle, #go-live');
+    if (wantCamera || starting) requestWakeLock();
+  }, true);
+  setInterval(function () { if (wantCamera && !wakeLock) requestWakeLock(); }, 10000);
 
   document.addEventListener('visibilitychange', function () {
     if (document.visibilityState === 'visible' && wantCamera) {
