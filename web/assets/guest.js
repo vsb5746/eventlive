@@ -101,7 +101,7 @@
   // uploads fail, and pushes a state refresh when that changes, so guests move both ways). A player that can't reach the
   // cloud at all (fatal error after hls.js's own retries) uses the PC and tries the cloud again after 5 minutes.
   // A plain stall (weak mobile signal) never switches: the PC wouldn't be faster for that guest.
-  var cloudFailed = false, cloudRetry = null, cloudMissing = 0;
+  var cloudFailed = false, cloudRetry = null, cloudMissing = 0, playerGen = 0;
   function mediaSrc(i) { return cloudFailed && i.fallbackMediaUrl ? i.fallbackMediaUrl : i.mediaUrl; }
   function onCloud() { return !!(info && info.fallbackMediaUrl && currentSrc === info.mediaUrl && !cloudFailed); }
   function useFallback() {
@@ -118,7 +118,7 @@
   }
 
   function stopPlayer() {
-    holding = false; started = false; clearInterval(holdTimer); holdTimer = null;
+    holding = false; started = false; clearInterval(holdTimer); holdTimer = null; playerGen++;
     if (hls) { hls.destroy(); hls = null; window.esHls = null; }
     if (currentSrc) { video.removeAttribute('src'); video.load(); currentSrc = null; }
   }
@@ -149,15 +149,19 @@
       hls.on(window.Hls.Events.MANIFEST_PARSED, play);
       hls.on(window.Hls.Events.FRAG_LOADED, function () { $('reconnecting').hidden = true; });
       hls.on(window.Hls.Events.MANIFEST_PARSED, function () { cloudMissing = 0; });
+      // D-074 (review F-12): timers set by this player do nothing once another player has replaced it.
+      var mine = ++playerGen, mediaErrors = [];
+      function later(fn, ms) { setTimeout(function () { if (mine === playerGen) fn(); }, ms); }
+      function again() { if (info && (info.state === 'live' || info.state === 'paused' || info.state === 'replay')) startPlayer(info); }
       hls.on(window.Hls.Events.ERROR, function (_e, data) {
-        if (!data.fatal) return;
+        if (!data.fatal || mine !== playerGen) return;
         // D-072: "not there yet" from the cloud (just after Go Live, or just after the PC moved guests to the cloud)
         // is retried on the cloud a few times; only a cloud that can't be reached at all sends this guest to the PC.
         var notYet = data.details === window.Hls.ErrorDetails.MANIFEST_LOAD_ERROR && data.response && data.response.code === 404;
         if (notYet && onCloud() && ++cloudMissing <= 3) {
           $('reconnecting').hidden = false;
           currentSrc = null;
-          setTimeout(function () { if (info && (info.state === 'live' || info.state === 'paused' || info.state === 'replay')) startPlayer(info); }, 2000);
+          later(again, 2000);
           return;
         }
         if (useFallback()) return; // hls.js already retried the cloud several times
@@ -169,15 +173,21 @@
           // recover without a playlist).
           $('reconnecting').hidden = false;
           currentSrc = null;
-          setTimeout(function () { if (info && (info.state === 'live' || info.state === 'paused' || info.state === 'replay')) startPlayer(info); }, 2000);
+          later(again, 2000);
         } else if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) {
           $('reconnecting').hidden = false;
-          setTimeout(function () { if (hls) hls.startLoad(); }, 2000);
+          later(function () { if (hls) hls.startLoad(); }, 2000);
         } else if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR) {
-          hls.recoverMediaError();
+          // Decoder trouble: recover, then also swap the audio codec, then start afresh — not recover forever.
+          var now = Date.now();
+          mediaErrors = mediaErrors.filter(function (t) { return now - t < 10000; });
+          mediaErrors.push(now);
+          if (mediaErrors.length === 1) hls.recoverMediaError();
+          else if (mediaErrors.length === 2) { hls.swapAudioCodec(); hls.recoverMediaError(); }
+          else { currentSrc = null; later(again, 1000); }
         } else {
           currentSrc = null;
-          setTimeout(function () { startPlayer(info); }, 3000);
+          later(again, 3000);
         }
       });
     } else if (nativeHls) {

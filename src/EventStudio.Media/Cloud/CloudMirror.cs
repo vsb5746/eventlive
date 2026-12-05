@@ -115,7 +115,7 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
         if (_config() is not { } c) return null;
         lock (_lock)
         {
-            var live = _run is { } r && r.EventId == eventId && r.Ready && Healthy(r);
+            var live = _run is { } r && r.EventId == eventId && r.Usable; // ready, healthy, and not still recovering (D-074)
             var replay = _complete.TryGetValue(eventId, out var at) && _time.GetUtcNow() - at < ReplayLifetime;
             if (!live && !replay) return null;
         }
@@ -303,9 +303,13 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
             using var request = new HttpRequestMessage(HttpMethod.Put, url) { Content = new ByteArrayContent(body) };
             request.Content.Headers.ContentType = new MediaTypeHeaderValue(contentType);
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", config.UploadKey);
+            // D-074: a playlist is tiny, a chunk ~1 MB: give each its own time limit, so one hung request no longer
+            // holds the mirror for the HttpClient's 20 s × 3 attempts.
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            limit.CancelAfter(contentType == "video/mp2t" ? ChunkTimeout : PlaylistTimeout);
             try
             {
-                using var response = await _http.SendAsync(request, ct).ConfigureAwait(false);
+                using var response = await _http.SendAsync(request, limit.Token).ConfigureAwait(false);
                 if (response.IsSuccessStatusCode) return;
                 if (response.StatusCode == HttpStatusCode.Unauthorized)
                     throw new HttpRequestException("the upload key was refused — check it in Settings → Cloud delivery", null, response.StatusCode);
@@ -336,6 +340,16 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
         Publish(run);
     }
 
+    /// <summary>Time limits per upload request (D-074).</summary>
+    public TimeSpan PlaylistTimeout { get; set; } = TimeSpan.FromSeconds(5);
+    public TimeSpan ChunkTimeout { get; set; } = TimeSpan.FromSeconds(15);
+
+    /// <summary>
+    /// D-074 (review F-11): after guests were moved to the PC, uploads must work this long before they move back. Every
+    /// move rebuilds every guest's player, so a link that fails on and off no longer bounces guests back and forth.
+    /// </summary>
+    public TimeSpan RecoverAfter { get; set; } = TimeSpan.FromSeconds(30);
+
     private bool Healthy(Run r) => r.PendingSince is not { } since || _time.GetUtcNow() - since < UnhealthyAfter;
 
     private void Publish(Run run)
@@ -346,8 +360,12 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
         {
             if (_run != run) return;
             var healthy = Healthy(run);
+            var now = _time.GetUtcNow();
+            if (!healthy) run.HealthySince = null;
+            else run.HealthySince ??= now;
+            if (!healthy && run.Usable) run.MovedToPc = true;
             s = new CloudMirrorStatus(true, healthy, run.LastUploadAt, run.Segments, run.Bytes, run.LastError);
-            var usable = run.Ready && healthy;
+            var usable = run.Ready && healthy && (run.Usable || !run.MovedToPc || now - run.HealthySince >= RecoverAfter);
             usableChanged = usable != run.Usable;
             run.Usable = usable;
         }
@@ -467,6 +485,9 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
         public (DateTime Written, long Length) MirroredStamp { get; set; }
         public bool Usable { get; set; }
         public Timer? HealthTimer { get; set; }
+        /// <summary>Uploads have worked since then (null while failing); guests were moved to the PC at least once.</summary>
+        public DateTimeOffset? HealthySince { get; set; }
+        public bool MovedToPc { get; set; }
         public DateTimeOffset? PendingSince { get; set; }
         public DateTimeOffset? LastUploadAt { get; set; }
         public bool Ready { get; set; }
