@@ -137,6 +137,39 @@ public sealed class GuestFlowTests : IAsyncLifetime
         Directory.Delete(dir, recursive: true);
     }
 
+    [Fact]
+    public async Task Guests_watching_from_this_PC_get_the_newest_five_minutes_while_live_and_everything_for_the_replay()
+    {
+        // D-072: the PC's own playlist lists the whole event; while live guests get the same window as from the cloud.
+        await _events.SetStateAsync(_event.Id, EventState.Live, "test");
+        var c = await SignedInGuestAsync();
+        var path = Path.Combine(_paths.EventLiveDir(_event.Id), "index.m3u8");
+        var full = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:EVENT\n" +
+            string.Concat(Enumerable.Range(0, 400).Select(n => $"#EXTINF:2.000000,\nseg_{n:00000}.ts\n"));
+        await File.WriteAllTextAsync(path, full, TestContext.Current.CancellationToken);
+
+        var live = await c.GetStringAsync(Media("index.m3u8"), TestContext.Current.CancellationToken);
+        live.Split('\n').Count(l => l.StartsWith("seg_", StringComparison.Ordinal)).Should().Be(EventStudio.Core.Media.LivePlaylist.LiveWindowSegments);
+        live.Should().Contain("#EXT-X-MEDIA-SEQUENCE:250").And.Contain("seg_00399.ts").And.NotContain("seg_00249.ts");
+
+        await File.AppendAllTextAsync(path, "#EXT-X-ENDLIST\n", TestContext.Current.CancellationToken); // End → replay
+        var replay = await c.GetStringAsync(Media("index.m3u8"), TestContext.Current.CancellationToken);
+        replay.Should().Contain("seg_00000.ts").And.Contain("#EXT-X-ENDLIST");
+    }
+
+    [Fact]
+    public async Task Scripts_are_compressed_but_json_is_not()
+    {
+        // D-072: compression on (also over HTTPS), but never for JSON, which can hold links and PINs (BREACH).
+        var c = await SignedInGuestAsync();
+        using var js = new HttpRequestMessage(HttpMethod.Get, "/vendor/hls.js/hls.light.min.js");
+        js.Headers.AcceptEncoding.ParseAdd("br, gzip");
+        (await c.SendAsync(js, TestContext.Current.CancellationToken)).Content.Headers.ContentEncoding.Should().NotBeEmpty();
+        using var json = new HttpRequestMessage(HttpMethod.Get, "/e/nana-s-90th/info");
+        json.Headers.AcceptEncoding.ParseAdd("br, gzip");
+        (await c.SendAsync(json, TestContext.Current.CancellationToken)).Content.Headers.ContentEncoding.Should().BeEmpty();
+    }
+
     [Theory]
     [InlineData("secret.txt")]
     [InlineData("..%2F..%2Fsettings.json")]

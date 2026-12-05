@@ -52,7 +52,7 @@
     if (!same && wantCamera) changeCamera(); // new size/bitrate on the open connection, no reconnect
   }
   var stream = null, pc = null, videoSender = null, sessionUrl = null, hub = null, wakeLock = null, changing = false;
-  var wantCamera = false, retryTimer = null, retryDelay = 2000, connectTimer = null, lostTimer = null, qualityTimer = null, silentCtx = null;
+  var wantCamera = false, retryTimer = null, retryDelay = 1000, connectTimer = null, lostTimer = null, qualityTimer = null, silentCtx = null;
 
   // ---------------------------------------------------------------- start-up
   function showMessage(title, html) {
@@ -274,7 +274,7 @@
   function onConnected(peer) {
     clearTimeout(connectTimer);
     clearTimeout(lostTimer);
-    retryDelay = 2000;
+    retryDelay = 1000; // D-072: first retry after 1 s, then 2, 4, 8, 10 s
     clearWarn();
     var t = currentVideo().getSettings();
     setStatus('Sending ' + (t.width && t.height ? t.width + '×' + t.height : '') + (t.frameRate ? ' @ ' + Math.round(t.frameRate) + ' fps' : '') + ' to EventStudio.');

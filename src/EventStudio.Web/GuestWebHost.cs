@@ -20,6 +20,9 @@ namespace EventStudio.Web;
 /// </summary>
 public static class GuestWebHost
 {
+    /// <summary>Per-IP ceiling for video requests (D-072).</summary>
+    internal const int MediaRequestsPerMinute = 12000;
+
     public static WebApplication Build(WebServerOptions options, Action<WebApplicationBuilder>? configure = null)
     {
         var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions
@@ -53,16 +56,31 @@ public static class GuestWebHost
         builder.Services.AddResponseCompression(o =>
         {
             // FR-WEB-09: page weight is measured as transferred bytes; hls.js is ~120 KB gzipped.
-            o.Providers.Add<GzipCompressionProvider>();
+            // D-072: also over HTTPS (Internet mode), which ASP.NET Core leaves off by default. Only the static pages,
+            // scripts, styles and playlists are compressed: none of them holds a secret next to text a visitor chose,
+            // so compression can't leak a secret (BREACH). JSON (host page links and PINs, camera keys) stays as is.
+            o.EnableForHttps = true;
             o.Providers.Add<BrotliCompressionProvider>();
-            o.MimeTypes = ["text/html", "text/css", "text/javascript", "application/javascript", "application/json", "application/vnd.apple.mpegurl"];
+            o.Providers.Add<GzipCompressionProvider>();
+            o.MimeTypes = ["text/html", "text/css", "text/javascript", "application/javascript", "application/vnd.apple.mpegurl"];
         });
+        builder.Services.Configure<BrotliCompressionProviderOptions>(o => o.Level = System.IO.Compression.CompressionLevel.Fastest);
+        builder.Services.Configure<GzipCompressionProviderOptions>(o => o.Level = System.IO.Compression.CompressionLevel.Fastest);
         builder.Services.AddRateLimiter(o =>
         {
             // SEC-06: generous per-IP ceiling (a household of viewers shares one IP; each fetches a segment every 2 s).
+            // D-072: video (/media/, needs the event's access cookie anyway) has its own, 10× higher ceiling: one guest
+            // watching from this PC makes ~60 requests a minute, and a venue's Wi-Fi or a mobile carrier puts many
+            // guests behind one address — 1,200 a minute shared with everything else stopped at ~20 guests.
             o.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(ctx =>
-                RateLimitPartition.GetFixedWindowLimiter(ctx.Connection.RemoteIpAddress?.ToString() ?? "?",
-                    _ => new FixedWindowRateLimiterOptions { PermitLimit = 1200, Window = TimeSpan.FromMinutes(1) }));
+            {
+                var ip = ctx.Connection.RemoteIpAddress?.ToString() ?? "?";
+                return ctx.Request.Path.StartsWithSegments("/media")
+                    ? RateLimitPartition.GetFixedWindowLimiter("media " + ip,
+                        _ => new FixedWindowRateLimiterOptions { PermitLimit = MediaRequestsPerMinute, Window = TimeSpan.FromMinutes(1) })
+                    : RateLimitPartition.GetFixedWindowLimiter(ip,
+                        _ => new FixedWindowRateLimiterOptions { PermitLimit = 1200, Window = TimeSpan.FromMinutes(1) });
+            });
             o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
         });
         builder.Services.AddSignalR(o =>

@@ -71,11 +71,11 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
     public TimeSpan[] RetryDelays { get; set; } = [TimeSpan.FromMilliseconds(500), TimeSpan.FromSeconds(1)];
 
     /// <summary>
-    /// While live the cloud playlist lists only the newest chunks (default 300 = 10 minutes): the full playlist grows to
+    /// While live the cloud playlist lists only the newest chunks (default 150 = 5 minutes, D-072): the full playlist grows to
     /// ~560 KB by hour 3 and is uploaded every 2 s and fetched by every guest every 2 s. At End the full playlist is
     /// uploaded for the replay. Guests can rewind within this window while live.
     /// </summary>
-    public int LiveWindowSegments { get; set; } = 300;
+    public int LiveWindowSegments { get; set; } = EventStudio.Core.Media.LivePlaylist.LiveWindowSegments;
 
     /// <summary>
     /// Finished events are served from the cloud this long; the bucket deletes objects after 7 days, so afterwards
@@ -241,8 +241,14 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
     internal async Task PassAsync(Run run, CancellationToken ct)
     {
         var playlistPath = Path.Combine(run.Dir, PipelineBuilder.PlaylistName);
+        // D-072: only open the playlist when FFmpeg changed it (it runs every 250 ms; by hour 3 the file is ~560 KB, and
+        // every open is another chance to block FFmpeg's rename, D-069).
+        var info = new FileInfo(playlistPath);
+        var stamp = info.Exists ? (info.LastWriteTimeUtc, info.Length) : default;
+        if (info.Exists && stamp == run.MirroredStamp) return;
         var text = ReadShared(playlistPath);
-        if (text is null || text == run.SourcePlaylist) return;
+        if (text is null) return;
+        if (text == run.SourcePlaylist) { run.MirroredStamp = stamp; return; }
         lock (_lock) run.PendingSince ??= _time.GetUtcNow();
 
         var key = EventKey(run.EventId);
@@ -265,13 +271,14 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
             WriteMarker(run.Dir, number);
         }
 
-        var upload = text.Contains(HlsPlaylist.EndTag, StringComparison.Ordinal) ? text : LiveWindow(text, LiveWindowSegments);
+        var upload = text.Contains(HlsPlaylist.EndTag, StringComparison.Ordinal) ? text : EventStudio.Core.Media.LivePlaylist.LiveWindow(text, LiveWindowSegments);
         await PutAsync(run.Config, $"{key}/{PipelineBuilder.PlaylistName}", Encoding.UTF8.GetBytes(upload), "application/vnd.apple.mpegurl", ct)
             .ConfigureAwait(false);
         var now = _time.GetUtcNow();
         lock (_lock)
         {
             run.SourcePlaylist = text;
+            run.MirroredStamp = stamp;
             run.UploadedPlaylist = upload;
             run.PendingSince = null;
             run.Ready = true;
@@ -375,54 +382,6 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
         return false;
     }
 
-    private static bool IsSegmentTag(string line) =>
-        line.StartsWith("#EXTINF", StringComparison.Ordinal) || line.StartsWith("#EXT-X-PROGRAM-DATE-TIME", StringComparison.Ordinal)
-        || line == "#EXT-X-DISCONTINUITY" || line.StartsWith("#EXT-X-BYTERANGE", StringComparison.Ordinal) || line == "#EXT-X-GAP";
-
-    /// <summary>
-    /// The newest <paramref name="keep"/> chunks of a live playlist as a sliding-window playlist. Chunk sequence numbers
-    /// (EXT-X-MEDIA-SEQUENCE, EXT-X-DISCONTINUITY-SEQUENCE) stay those of the full playlist, so players move seamlessly
-    /// to the full playlist uploaded at End. EXT-X-PLAYLIST-TYPE:EVENT is dropped (an EVENT playlist may not lose chunks).
-    /// </summary>
-    internal static string LiveWindow(string playlist, int keep)
-    {
-        var header = new List<string>();
-        var blocks = new List<List<string>>();
-        var current = new List<string>();
-        long mediaSequence = 0, discontinuitySequence = 0;
-        foreach (var raw in playlist.Split('\n'))
-        {
-            var line = raw.TrimEnd('\r');
-            if (line.Length == 0) continue;
-            if (blocks.Count == 0 && current.Count == 0 && line[0] == '#' && !IsSegmentTag(line))
-            {
-                if (line.StartsWith("#EXT-X-MEDIA-SEQUENCE:", StringComparison.Ordinal)) long.TryParse(line.AsSpan(22), System.Globalization.CultureInfo.InvariantCulture, out mediaSequence);
-                else if (line.StartsWith("#EXT-X-DISCONTINUITY-SEQUENCE:", StringComparison.Ordinal)) long.TryParse(line.AsSpan(30), System.Globalization.CultureInfo.InvariantCulture, out discontinuitySequence);
-                else if (!line.StartsWith("#EXT-X-PLAYLIST-TYPE", StringComparison.Ordinal)) header.Add(line);
-                continue;
-            }
-            if (line == HlsPlaylist.EndTag) continue;
-            current.Add(line);
-            if (line[0] != '#')
-            {
-                blocks.Add(current);
-                current = [];
-            }
-        }
-
-        var skip = Math.Max(0, blocks.Count - Math.Max(1, keep));
-        for (var i = 0; i < skip; i++)
-            if (blocks[i].Contains("#EXT-X-DISCONTINUITY")) discontinuitySequence++;
-        var sb = new StringBuilder();
-        foreach (var h in header) sb.Append(h).Append('\n');
-        sb.Append("#EXT-X-MEDIA-SEQUENCE:").Append((mediaSequence + skip).ToString(System.Globalization.CultureInfo.InvariantCulture)).Append('\n');
-        if (discontinuitySequence > 0)
-            sb.Append("#EXT-X-DISCONTINUITY-SEQUENCE:").Append(discontinuitySequence.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append('\n');
-        for (var i = skip; i < blocks.Count; i++)
-            foreach (var l in blocks[i]) sb.Append(l).Append('\n');
-        return sb.ToString();
-    }
-
     private void SetStatus(CloudMirrorStatus s)
     {
         lock (_lock)
@@ -499,6 +458,8 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
         /// <summary>The local playlist last mirrored, and what was uploaded for it (a live window of it, or all of it).</summary>
         public string? SourcePlaylist { get; set; }
         public string? UploadedPlaylist { get; set; }
+        /// <summary>Time and size of the local playlist when <see cref="SourcePlaylist"/> was read from it.</summary>
+        public (DateTime Written, long Length) MirroredStamp { get; set; }
         public bool Usable { get; set; }
         public Timer? HealthTimer { get; set; }
         public DateTimeOffset? PendingSince { get; set; }
