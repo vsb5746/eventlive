@@ -84,13 +84,24 @@
   var video = $('video');
   var isApple = /Apple/.test(navigator.vendor || '');
   var nativeHls = video.canPlayType('application/vnd.apple.mpegurl') !== '';
-  var useHlsJs = window.Hls && window.Hls.isSupported() && !(isApple && nativeHls);
+  // D-072: hls.js (389 KB) is fetched only by browsers that use it — not by iPhones/iPads, which play HLS themselves.
+  var wantHlsJs = !(isApple && nativeHls), useHlsJs = false, hlsTried = false, hlsLoad = null;
+  function loadHls() {
+    if (!hlsLoad) hlsLoad = new Promise(function (resolve) {
+      if (window.Hls) { resolve(); return; }
+      var tag = document.createElement('script');
+      tag.src = '/vendor/hls.js/hls.light.min.js';
+      tag.onload = tag.onerror = function () { resolve(); };
+      document.head.appendChild(tag);
+    }).then(function () { useHlsJs = !!(window.Hls && window.Hls.isSupported()); });
+    return hlsLoad;
+  }
   var currentSrc = null;
   // D-065: the video may come from the cloud copy. The PC decides who uses it (/info gives the PC's address while
   // uploads fail, and pushes a state refresh when that changes, so guests move both ways). A player that can't reach the
   // cloud at all (fatal error after hls.js's own retries) uses the PC and tries the cloud again after 5 minutes.
   // A plain stall (weak mobile signal) never switches: the PC wouldn't be faster for that guest.
-  var cloudFailed = false, cloudRetry = null;
+  var cloudFailed = false, cloudRetry = null, cloudMissing = 0, playerGen = 0;
   function mediaSrc(i) { return cloudFailed && i.fallbackMediaUrl ? i.fallbackMediaUrl : i.mediaUrl; }
   function onCloud() { return !!(info && info.fallbackMediaUrl && currentSrc === info.mediaUrl && !cloudFailed); }
   function useFallback() {
@@ -107,29 +118,52 @@
   }
 
   function stopPlayer() {
-    holding = false; started = false; clearInterval(holdTimer); holdTimer = null;
+    holding = false; started = false; clearInterval(holdTimer); holdTimer = null; playerGen++;
     if (hls) { hls.destroy(); hls = null; window.esHls = null; }
     if (currentSrc) { video.removeAttribute('src'); video.load(); currentSrc = null; }
   }
 
   function startPlayer(i) {
+    if (wantHlsJs && !useHlsJs && !hlsTried) {
+      loadHls().then(function () {
+        hlsTried = true;
+        if (info && (info.state === 'live' || info.state === 'paused' || info.state === 'replay')) startPlayer(info);
+      });
+      return;
+    }
     var src = mediaSrc(i);
     if (!src || currentSrc === src) return; // live → replay keeps playing; the playlist gains ENDLIST
     stopPlayer();
     currentSrc = src;
     var isReplay = i.state === 'replay';
     if (useHlsJs) {
-      // Live: stay ~3 segments behind the edge; after a stall, play up to 10% faster to catch up, and jump back if
-      // more than 6 segments behind — the delay never drifts upwards during a long event (NFR-01, D-054).
-      hls = new window.Hls({ liveSyncDurationCount: 3, liveMaxLatencyDurationCount: 6, maxLiveSyncPlaybackRate: 1.1,
-        enableWorker: true, startPosition: isReplay ? 0 : -1 });
+      // Live: stay 6 s behind the edge; after a stall, play up to 10% faster to catch up, and jump forward if more
+      // than 12 s behind — the delay never drifts upwards during a long event (NFR-01, D-054). D-072: in seconds, not
+      // chunks, so one long chunk (a late phone keyframe raises the playlist's target duration for good) can't push
+      // every guest further behind. Keep 30 s already watched, not the whole event, in the phone's memory.
+      hls = new window.Hls({ liveSyncDuration: 6, liveMaxLatencyDuration: 12, maxLiveSyncPlaybackRate: 1.1,
+        backBufferLength: 30, enableWorker: true, startPosition: isReplay ? 0 : -1 });
       window.esHls = hls;
       hls.loadSource(src);
       hls.attachMedia(video);
       hls.on(window.Hls.Events.MANIFEST_PARSED, play);
       hls.on(window.Hls.Events.FRAG_LOADED, function () { $('reconnecting').hidden = true; });
+      hls.on(window.Hls.Events.MANIFEST_PARSED, function () { cloudMissing = 0; });
+      // D-074 (review F-12): timers set by this player do nothing once another player has replaced it.
+      var mine = ++playerGen, mediaErrors = [];
+      function later(fn, ms) { setTimeout(function () { if (mine === playerGen) fn(); }, ms); }
+      function again() { if (info && (info.state === 'live' || info.state === 'paused' || info.state === 'replay')) startPlayer(info); }
       hls.on(window.Hls.Events.ERROR, function (_e, data) {
-        if (!data.fatal) return;
+        if (!data.fatal || mine !== playerGen) return;
+        // D-072: "not there yet" from the cloud (just after Go Live, or just after the PC moved guests to the cloud)
+        // is retried on the cloud a few times; only a cloud that can't be reached at all sends this guest to the PC.
+        var notYet = data.details === window.Hls.ErrorDetails.MANIFEST_LOAD_ERROR && data.response && data.response.code === 404;
+        if (notYet && onCloud() && ++cloudMissing <= 3) {
+          $('reconnecting').hidden = false;
+          currentSrc = null;
+          later(again, 2000);
+          return;
+        }
         if (useFallback()) return; // hls.js already retried the cloud several times
         var D = window.Hls.ErrorDetails;
         var noPlaylistYet = data.details === D.MANIFEST_LOAD_ERROR || data.details === D.MANIFEST_LOAD_TIMEOUT ||
@@ -139,15 +173,21 @@
           // recover without a playlist).
           $('reconnecting').hidden = false;
           currentSrc = null;
-          setTimeout(function () { if (info && (info.state === 'live' || info.state === 'paused' || info.state === 'replay')) startPlayer(info); }, 2000);
+          later(again, 2000);
         } else if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) {
           $('reconnecting').hidden = false;
-          setTimeout(function () { if (hls) hls.startLoad(); }, 2000);
+          later(function () { if (hls) hls.startLoad(); }, 2000);
         } else if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR) {
-          hls.recoverMediaError();
+          // Decoder trouble: recover, then also swap the audio codec, then start afresh — not recover forever.
+          var now = Date.now();
+          mediaErrors = mediaErrors.filter(function (t) { return now - t < 10000; });
+          mediaErrors.push(now);
+          if (mediaErrors.length === 1) hls.recoverMediaError();
+          else if (mediaErrors.length === 2) { hls.swapAudioCodec(); hls.recoverMediaError(); }
+          else { currentSrc = null; later(again, 1000); }
         } else {
           currentSrc = null;
-          setTimeout(function () { startPlayer(info); }, 3000);
+          later(again, 3000);
         }
       });
     } else if (nativeHls) {

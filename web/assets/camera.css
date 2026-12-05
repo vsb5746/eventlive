@@ -85,6 +85,8 @@ video { width: 100%; height: 100%; object-fit: contain; display: block; backgrou
   background: rgba(11, 12, 26, .7); color: #fff; font-weight: 600; transition: transform .15s;
 }
 .pill-btn:active { transform: scale(.95); }
+.pill-btn.music { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.pill-btn.music input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent, #e63e6d); }
 .round.off { background: var(--red); border-color: var(--red); }
 select {
   height: 44px; border-radius: 22px; padding: 0 12px; background: rgba(11, 12, 26, .7); color: #fff;

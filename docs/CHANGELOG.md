@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.12.0 — 2026-12-05 — Faster, steadier live video for guests and the phone camera
+
+- **Guests are back on Live sooner** after Stop camera → Start camera: as soon as the first new piece of video exists
+  (and has reached the cloud, when the cloud is used) — about 6–9 seconds instead of 13–14.
+- **"Be right back" on the phone no longer stops the video.** The phone shows guests a "We'll be right back" card and
+  mutes the microphone; after Back live guests see the camera again within a second.
+- **Lighter guest page:** scripts are compressed over HTTPS too, and iPhones no longer download a video player they
+  don't use. Guests watching from the PC get the newest five minutes of the live playlist instead of the whole event.
+- **Many guests behind one address** (venue Wi-Fi, mobile carriers) are no longer cut off at about 20.
+- **Cloud:** guests aren't moved back and forth between the cloud and the PC when uploads are unreliable; a hung upload
+  is given up after a few seconds; a new cloud playlist is retried briefly before falling back to the PC.
+- **Phone camera:** keeps its picture sharp on weak networks (lowers frame rate instead of resolution); starts again
+  when you come back to the page; asks before Stop camera while live; reconnects faster; new **Music** toggle for
+  performances (no automatic volume levelling).
+- Guest player recovers from video decoding errors step by step instead of restarting at once.
+- The phone page and the Studio are told about the phone connection only when something changes (the data counter
+  every 5 seconds), instead of every second.
+- New test: the saved recording must play from start to end with the right length.
+
 ## 0.11.5 — 2026-12-05 — Guests catch up straight away when they come back to the page
 
 - **Fixed:** a guest whose browser had put the page in the background (another tab or window in front, or the screen

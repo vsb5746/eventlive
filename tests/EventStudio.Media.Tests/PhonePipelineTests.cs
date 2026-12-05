@@ -96,6 +96,8 @@ public sealed class PhonePipelineTests : IAsyncLifetime
         (await FfmpegRunner.RunAsync(Locator.RequireFfmpeg(), PipelineBuilder.BuildFinaliseMaster(cmd.MasterPath!, final).Arguments,
             TimeSpan.FromMinutes(1), ct)).ExitCode.Should().Be(0);
         (await ProbeSizeAsync(final, 2, ct)).Should().Be("640x360", "the phone's own picture, not re-encoded or resized");
+        // D-076 (F-15j): the copied recording plays end to end; the phone sent 14 s and FFmpeg joined after it connected.
+        (await MasterCheck.PlaysEndToEndAsync(Locator, final, ct)).Should().BeInRange(4, 15);
     }
 
     [Fact]

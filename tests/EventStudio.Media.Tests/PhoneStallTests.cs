@@ -44,4 +44,26 @@ public sealed class PhoneStallTests
     [InlineData(null)]   // rate unknown
     public void No_video_arriving_restarts_the_camera(double? kbps) =>
         PhoneRelay.RestartCamera(kbps, null, T0).Should().BeTrue();
+
+    // D-076 (F-15c): only changes people see go out at once; the data counter alone at most every 5 s.
+    private static readonly EventStudio.Core.Phone.PhoneFeedStatus Sending =
+        new(true, "H264 + Opus", T0, T0.AddSeconds(9), 4_000_000, true);
+
+    [Fact]
+    public void A_growing_data_counter_alone_is_passed_on_every_five_seconds()
+    {
+        var more = Sending with { LastDataAt = T0.AddSeconds(10), BytesReceived = 4_500_000 };
+        PhoneRelay.ShouldNotify(Sending, more, T0.AddSeconds(9), T0.AddSeconds(10)).Should().BeFalse();
+        PhoneRelay.ShouldNotify(Sending, more, T0.AddSeconds(5), T0.AddSeconds(10)).Should().BeTrue();
+    }
+
+    [Fact]
+    public void Visible_changes_are_passed_on_at_once()
+    {
+        var last = T0.AddSeconds(9); var now = T0.AddSeconds(10);
+        PhoneRelay.ShouldNotify(Sending, Sending with { FeedingPipeline = false }, last, now).Should().BeTrue();
+        PhoneRelay.ShouldNotify(Sending, new(false, null, null, null, 0, false), last, now).Should().BeTrue();
+        PhoneRelay.ShouldNotify(Sending, Sending with { MimeType = "H264" }, last, now).Should().BeTrue();
+        PhoneRelay.ShouldNotify(Sending with { LastDataAt = null }, Sending, last, now).Should().BeTrue("video started");
+    }
 }

@@ -42,6 +42,7 @@ public sealed class PhoneRelay : IPhoneRelay, IAsyncDisposable
     /// </summary>
     public void SetTcpFallback(string? host, int port) => _tcpFallback = string.IsNullOrWhiteSpace(host) ? null : (host.Trim(), port);
     private PhoneFeedStatus _status = new(false, null, null, null, 0, false);
+    private DateTimeOffset _lastNotified; // D-076: last StatusChanged (Update runs on the single poll loop)
     private string? _unavailable = "The phone camera relay has not started yet.";
 
     public PhoneRelay(MediaMtxLocator locator, AppPaths paths, ILogger<PhoneRelay>? logger = null, MediaMtxOptions? options = null,
@@ -334,6 +335,8 @@ public sealed class PhoneRelay : IPhoneRelay, IAsyncDisposable
             _status = after;
         }
         if (after == before) return;
+        var tell = ShouldNotify(before, after, _lastNotified, DateTimeOffset.UtcNow);
+        if (tell) _lastNotified = DateTimeOffset.UtcNow;
         if (after.Connected != before.Connected)
         {
             if (after.Connected) _ = LogSessionAsync();
@@ -341,8 +344,24 @@ public sealed class PhoneRelay : IPhoneRelay, IAsyncDisposable
         }
         if (after.FeedingPipeline != before.FeedingPipeline)
             _logger.LogInformation(after.FeedingPipeline ? "FFmpeg is reading the phone camera" : "FFmpeg stopped reading the phone camera");
-        StatusChanged?.Invoke();
+        if (tell) StatusChanged?.Invoke();
     }
+
+    /// <summary>How often the received-data counter alone is passed on (Studio text, phone page) (D-076, F-15c).</summary>
+    internal static readonly TimeSpan CounterInterval = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// D-076 (F-15c): the status is polled every second and its byte counter changes every time, which used to send an
+    /// update to the phone page and the Studio every second. Now: at once when something people see changes (connected,
+    /// tracks, video started, FFmpeg reading), otherwise at most every <see cref="CounterInterval"/>.
+    /// </summary>
+    internal static bool ShouldNotify(PhoneFeedStatus before, PhoneFeedStatus after, DateTimeOffset lastNotified, DateTimeOffset now) =>
+        after.Connected != before.Connected
+        || after.MimeType != before.MimeType
+        || after.ConnectedAt != before.ConnectedAt
+        || after.FeedingPipeline != before.FeedingPipeline
+        || after.LastDataAt.HasValue != before.LastDataAt.HasValue
+        || now - lastNotified >= CounterInterval;
 
     /// <summary>Diagnosis: how the phone is connected (Wi-Fi or internet address, UDP or TCP) and its stream.</summary>
     private async Task LogSessionAsync()

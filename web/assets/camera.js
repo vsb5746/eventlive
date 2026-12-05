@@ -52,7 +52,7 @@
     if (!same && wantCamera) changeCamera(); // new size/bitrate on the open connection, no reconnect
   }
   var stream = null, pc = null, videoSender = null, sessionUrl = null, hub = null, wakeLock = null, changing = false;
-  var wantCamera = false, retryTimer = null, retryDelay = 2000, connectTimer = null, lostTimer = null, qualityTimer = null, silentCtx = null;
+  var wantCamera = false, retryTimer = null, retryDelay = 1000, connectTimer = null, lostTimer = null, qualityTimer = null, silentCtx = null;
 
   // ---------------------------------------------------------------- start-up
   function showMessage(title, html) {
@@ -103,11 +103,13 @@
   }
 
   // ---------------------------------------------------------------- camera + mic
+  function musicMode() { return $('music').checked; }
   function constraints(withAudio) {
     var q = currentQuality();
     return {
       video: { facingMode: { ideal: facing }, width: { ideal: q.width }, height: { ideal: q.height }, frameRate: { ideal: 30, max: 30 } },
-      audio: withAudio ? { echoCancellation: false, noiseSuppression: false, autoGainControl: true } : false
+      // D-075: "Music" turns off automatic volume, which pumps on music and speeches through a PA.
+      audio: withAudio ? { echoCancellation: false, noiseSuppression: false, autoGainControl: !musicMode() } : false
     };
   }
 
@@ -123,7 +125,7 @@
       throw err;
     }).then(function (s) {
       if (s.getAudioTracks().length === 0) s.addTrack(silentTrack());
-      s.getAudioTracks().forEach(function (t) { t.enabled = !micMuted; });
+      s.getAudioTracks().forEach(function (t) { t.enabled = !micMuted && !pausedCard; });
       return s;
     });
   }
@@ -207,10 +209,11 @@
     var peer = new RTCPeerConnection({ bundlePolicy: 'max-bundle' }); // no outside STUN/TURN servers (NFR-08)
     pc = peer;
     setStatus('Connecting to EventStudio…');
-    var video = peer.addTransceiver(currentVideo(), { direction: 'sendonly', streams: [stream],
+    var video = peer.addTransceiver(outgoingVideo(), { direction: 'sendonly', streams: [stream],
       sendEncodings: [{ maxBitrate: q.bps, maxFramerate: 30 }] });
     peer.addTransceiver(stream.getAudioTracks()[0], { direction: 'sendonly', streams: [stream] });
     videoSender = video.sender;
+    keepResolution(videoSender);
     if (!preferH264(video)) { warn('This browser can\'t send H.264 video. Use Safari on iPhone or Chrome on Android.'); return; }
 
     peer.onconnectionstatechange = function () {
@@ -274,7 +277,7 @@
   function onConnected(peer) {
     clearTimeout(connectTimer);
     clearTimeout(lostTimer);
-    retryDelay = 2000;
+    retryDelay = 1000; // D-072: first retry after 1 s, then 2, 4, 8, 10 s
     clearWarn();
     var t = currentVideo().getSettings();
     setStatus('Sending ' + (t.width && t.height ? t.width + '×' + t.height : '') + (t.frameRate ? ' @ ' + Math.round(t.frameRate) + ' fps' : '') + ' to EventStudio.');
@@ -348,7 +351,9 @@
       watchTrack(t);
       if (!videoSender) return null;
       var q = currentQuality();
-      return videoSender.replaceTrack(t).then(function () {
+      if (slate) { slate.stop(); slate = null; } // while paused: a new card at the new camera's size
+      return videoSender.replaceTrack(outgoingVideo()).then(function () {
+        keepResolution(videoSender);
         var prm = videoSender.getParameters();
         if (prm.encodings && prm.encodings[0]) { prm.encodings[0].maxBitrate = q.bps; return videoSender.setParameters(prm); }
         return null;
@@ -504,6 +509,55 @@
   if (screen.orientation && screen.orientation.addEventListener) screen.orientation.addEventListener('change', kickPreview);
   window.addEventListener('resize', kickPreview);
 
+  // ---------------------------------------------------------------- "Be right back" card (D-075, review F-9)
+  // While the event is paused the phone keeps its connection but sends a card instead of the camera, with the mic
+  // off: nothing private goes out, and "Back live" is instant — no new connection, no restart on the PC, no blurry
+  // start while the connection finds its speed again. The card has the camera's size, so the stream's size stays.
+  var slate = null, slateTimer = null, pausedCard = false;
+  function makeSlate() {
+    var t = currentVideo() && currentVideo().getSettings ? currentVideo().getSettings() : {};
+    var w = t.width || currentQuality().width, h = t.height || currentQuality().height;
+    var c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    var g = c.getContext('2d');
+    function draw() {
+      g.fillStyle = '#111'; g.fillRect(0, 0, w, h);
+      g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.font = '600 ' + Math.round(Math.min(w, h) / 12) + 'px system-ui, sans-serif';
+      g.fillText('We\'ll be right back', w / 2, h / 2);
+    }
+    draw();
+    clearInterval(slateTimer);
+    slateTimer = setInterval(draw, 500); // keep frames coming: the phone's and the PC's "no video" checks stay quiet
+    return c.captureStream(15).getVideoTracks()[0];
+  }
+  function outgoingVideo() {
+    if (!pausedCard) return currentVideo();
+    if (!slate || slate.readyState === 'ended') slate = makeSlate();
+    return slate;
+  }
+  function applyAudio() {
+    if (stream) stream.getAudioTracks().forEach(function (t) { t.enabled = !micMuted && !pausedCard; });
+  }
+  function showPauseCard(on) {
+    if (on === pausedCard) return;
+    pausedCard = on;
+    applyAudio();
+    if (videoSender) videoSender.replaceTrack(outgoingVideo()).catch(function (e) { report('pause card: ' + (e && e.message || e)); });
+    if (!on) { clearInterval(slateTimer); slateTimer = null; if (slate) { slate.stop(); slate = null; } }
+  }
+  // D-075 (review F-8): with pass-through the phone's picture goes to guests and the recording as is; on a weak
+  // connection keep the picture size and drop frames instead (a size change mid-stream is what a copied recording
+  // handles worst). Browsers that don't support this keep their own choice.
+  function keepResolution(sender) {
+    try {
+      var prm = sender.getParameters();
+      if (prm.degradationPreference === 'maintain-resolution') return;
+      prm.degradationPreference = 'maintain-resolution';
+      sender.setParameters(prm).catch(function () { /* not supported here */ });
+    } catch (e) { /* not supported here */ }
+  }
+
   // ---------------------------------------------------------------- controls (FR-PHONE-04)
   function setState(s) {
     state = s;
@@ -511,6 +565,7 @@
     pill.className = 'pill' + (s === 'live' ? ' live' : s === 'paused' ? ' paused' : s === 'ended' ? ' ended' : '');
     pill.textContent = s === 'live' ? 'Live' : s === 'paused' ? 'Be right back' : s === 'ended' ? 'Ended' : 'Not live yet';
     $('send-badge').classList.toggle('live', s === 'live');
+    showPauseCard(s === 'paused');
     if (s === 'ended') {
       stopCamera('the event ended');
       setStatus('The event has ended. Thank you!');
@@ -538,7 +593,11 @@
     p.then(function (msg) { if (msg) warn(msg); }).catch(function (e) { warn(e && e.message ? e.message.replace(/^.*HubException: /, '') : 'Not connected to EventStudio.'); });
   }
 
-  $('camera-toggle').addEventListener('click', function () { if (wantCamera) stopCamera('Stop camera pressed'); else { clearWarn(); startCamera(); } });
+  $('camera-toggle').addEventListener('click', function () {
+    // D-075: stopping the camera on air drops the connection, and everything restarts when it comes back; "Be right
+    // back" keeps it open and is back in about a second.
+    if (wantCamera && state === 'live' && !window.confirm('Stop the camera? Guests will see "We\'ll be right back" until you start it again.\n\nTip: "Be right back" pauses without stopping the camera, and comes back faster.')) return;
+    if (wantCamera) stopCamera('Stop camera pressed'); else { clearWarn(); startCamera(); } });
   $('go-live').addEventListener('click', function () {
     if (!wantCamera) { warn('Start the camera first.'); return; }
     // PRIV-04: the same consent confirmation the PC's pre-flight checklist asks for, every time.
@@ -558,7 +617,13 @@
     micMuted = !micMuted;
     $('mute').classList.toggle('off', micMuted);
     $('mute').setAttribute('aria-label', micMuted ? 'Unmute microphone' : 'Mute microphone');
-    if (stream) stream.getAudioTracks().forEach(function (t) { t.enabled = !micMuted; });
+    applyAudio();
+  });
+  $('music').addEventListener('change', function () {
+    if (!stream) return;
+    stream.getAudioTracks().forEach(function (t) {
+      if (t.applyConstraints) t.applyConstraints({ autoGainControl: !musicMode() }).catch(function () { /* kept as it was */ });
+    });
   });
   $('quality').addEventListener('change', function () { if (wantCamera) changeCamera(); });
 
@@ -663,7 +728,16 @@
   }
   function clearWarn() { $('warning').hidden = true; }
 
-  window.addEventListener('pagehide', function () { if (wantCamera) stopCamera('page closed or left (or the phone locked)'); });
+  // D-075 (review F-15g): leaving the page stops the camera; coming back to it (back button, app switch with the page
+  // kept) starts it again if it was on, instead of leaving guests on "We'll be right back" until someone taps Start.
+  var resumeCamera = false;
+  window.addEventListener('pagehide', function () {
+    resumeCamera = wantCamera && state !== 'ended';
+    if (wantCamera) stopCamera('page closed or left (or the phone locked)');
+  });
+  window.addEventListener('pageshow', function (e) {
+    if (e.persisted && resumeCamera && !wantCamera && state !== 'ended') { resumeCamera = false; report('info: page shown again, restarting the camera'); startCamera(); }
+  });
 
   start();
 })();

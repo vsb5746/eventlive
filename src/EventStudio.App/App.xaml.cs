@@ -205,6 +205,7 @@ public partial class App : Application
             var relay = _host.Services.GetRequiredService<EventStudio.Media.Phone.PhoneRelay>();
             live.SourceReady = kind => kind != EventStudio.Core.Media.SourceKind.Phone || relay.Status.Connected;
             live.SourceStalled += (_, kind) => { if (kind == EventStudio.Core.Media.SourceKind.Phone) relay.OnPipelineStalled(); };
+            relay.StatusChanged += live.SourceMayBeReady; // D-073: restart as soon as the phone is back
             var cloud = _host.Services.GetRequiredService<EventStudio.Media.Cloud.CloudMirror>(); // D-065
             live.Mirror = cloud;
             // Cloud usable or not any more: guests re-check /info and move to the PC or back to the cloud.

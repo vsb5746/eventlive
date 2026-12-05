@@ -3,7 +3,7 @@ namespace EventStudio.Media.Pipeline;
 /// <summary>Small helpers for the event playlist (FR-REC-03).</summary>
 public static class HlsPlaylist
 {
-    public const string EndTag = "#EXT-X-ENDLIST";
+    public const string EndTag = EventStudio.Core.Media.LivePlaylist.EndTag;
 
     /// <summary>Appends <c>#EXT-X-ENDLIST</c> if FFmpeg did not (e.g. after a kill) → playlist becomes the replay.</summary>
     public static async Task EnsureEndedAsync(string playlistPath, CancellationToken ct = default)
@@ -33,4 +33,5 @@ public static class HlsPlaylist
         Directory.Exists(hlsDir)
             ? Directory.EnumerateFiles(hlsDir, "seg_*.ts").Sum(f => new FileInfo(f).Length)
             : 0;
+
 }

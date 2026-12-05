@@ -104,6 +104,7 @@ public sealed class CloudMirrorTests : IDisposable
     {
         using var mirror = NewMirror();
         mirror.UnhealthyAfter = TimeSpan.FromMilliseconds(300);
+        mirror.RecoverAfter = TimeSpan.Zero; // the wait before moving back is tested below
         WriteSegments(0);
         mirror.Start(_event);
         await Until(() => mirror.IsReady(_event));
@@ -183,12 +184,12 @@ public sealed class CloudMirrorTests : IDisposable
                             "#EXT-X-DISCONTINUITY\n#EXTINF:2.0,\nseg_00001.ts\n" +
                             "#EXTINF:2.0,\nseg_00002.ts\n" +
                             "#EXT-X-DISCONTINUITY\n#EXTINF:2.0,\nseg_00003.ts\n";
-        var w = CloudMirror.LiveWindow(full, 2);
+        var w = EventStudio.Core.Media.LivePlaylist.LiveWindow(full, 2);
         w.Should().StartWith("#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-TARGETDURATION:2\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-MEDIA-SEQUENCE:2\n#EXT-X-DISCONTINUITY-SEQUENCE:1\n");
         w.Should().NotContain("PLAYLIST-TYPE").And.NotContain("seg_00001.ts");
         w.Should().EndWith("#EXTINF:2.0,\nseg_00002.ts\n#EXT-X-DISCONTINUITY\n#EXTINF:2.0,\nseg_00003.ts\n");
 
-        var all = CloudMirror.LiveWindow(full, 300);
+        var all = EventStudio.Core.Media.LivePlaylist.LiveWindow(full, 300);
         all.Should().Contain("#EXT-X-MEDIA-SEQUENCE:0").And.Contain("seg_00000.ts").And.Contain("PROGRAM-DATE-TIME").And.NotContain("DISCONTINUITY-SEQUENCE");
     }
 
@@ -197,6 +198,7 @@ public sealed class CloudMirrorTests : IDisposable
     {
         using var mirror = NewMirror();
         mirror.UnhealthyAfter = TimeSpan.FromMilliseconds(300);
+        mirror.RecoverAfter = TimeSpan.FromSeconds(1);
         var changes = 0;
         mirror.UsableChanged += id => { id.Should().Be(_event); Interlocked.Increment(ref changes); };
         WriteSegments(0);
@@ -209,7 +211,11 @@ public sealed class CloudMirrorTests : IDisposable
         mirror.PlaylistUrl(_event).Should().BeNull();
 
         _uploads.Fail = null;
+        var recovered = System.Diagnostics.Stopwatch.StartNew();
+        await Until(() => mirror.Status.Healthy);
+        mirror.PlaylistUrl(_event).Should().BeNull("D-074: uploads must work for RecoverAfter before guests move back");
         await Until(() => Volatile.Read(ref changes) == 3); // recovered: back to the cloud
+        recovered.Elapsed.Should().BeGreaterThan(TimeSpan.FromMilliseconds(900));
         mirror.PlaylistUrl(_event).Should().NotBeNull();
         await mirror.StopAsync();
     }
