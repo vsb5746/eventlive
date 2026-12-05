@@ -15,6 +15,9 @@
   when you come back to the page; asks before Stop camera while live; reconnects faster; new **Music** toggle for
   performances (no automatic volume levelling).
 - Guest player recovers from video decoding errors step by step instead of restarting at once.
+- The phone page and the Studio are told about the phone connection only when something changes (the data counter
+  every 5 seconds), instead of every second.
+- New test: the saved recording must play from start to end with the right length.
 
 ## 0.11.5 — 2026-12-05 — Guests catch up straight away when they come back to the page
 

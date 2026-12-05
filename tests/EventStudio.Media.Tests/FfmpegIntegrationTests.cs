@@ -54,6 +54,11 @@ public class FfmpegIntegrationTests
         Directory.GetFiles(paths.EventLiveDir("it"), "seg_*.ts").Length.Should().BeGreaterThanOrEqualTo(2);
 
         new FileInfo(cmd.MasterPath!).Length.Should().BeGreaterThan(10_000);
+        // D-076 (F-15j): the finalised master plays from start to end and is as long as the run (7 s, minus start-up).
+        var final = Path.Combine(root, "final.mp4");
+        (await FfmpegRunner.RunAsync(Locator.RequireFfmpeg(), PipelineBuilder.BuildFinaliseMaster(cmd.MasterPath!, final).Arguments,
+            TimeSpan.FromMinutes(1), TestContext.Current.CancellationToken)).ExitCode.Should().Be(0);
+        (await MasterCheck.PlaysEndToEndAsync(Locator, final, TestContext.Current.CancellationToken)).Should().BeInRange(3, 8);
         frames.Should().BeGreaterThan(20, "preview runs at 10 fps");
         levels.Should().BeGreaterThan(20, "meters update every 100 ms");
         last.Should().NotBeNull();
