@@ -194,6 +194,20 @@ public sealed class CloudMirrorTests : IDisposable
     }
 
     [Fact]
+    public void Live_window_target_duration_is_that_of_its_own_chunks()
+    {
+        // D-080 (review 0.13.0 item 4): one 3.6-s chunk after a reconnect made FFmpeg's whole playlist say 4.
+        const string full = "#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n" +
+                            "#EXTINF:2.0,\nseg_00000.ts\n#EXTINF:3.6,\nseg_00001.ts\n" +
+                            "#EXTINF:2.0,\nseg_00002.ts\n#EXTINF:2.5,\nseg_00003.ts\n#EXTINF:1.96,\nseg_00004.ts\n";
+        var lp = (string w) => w.Split('\n').Single(l => l.StartsWith("#EXT-X-TARGETDURATION:"));
+        lp(EventStudio.Core.Media.LivePlaylist.LiveWindow(full, 3)).Should().Be("#EXT-X-TARGETDURATION:3", "2.5 rounds up to 3");
+        lp(EventStudio.Core.Media.LivePlaylist.LiveWindow(full, 1)).Should().Be("#EXT-X-TARGETDURATION:2", "the long chunks have left the window");
+        lp(EventStudio.Core.Media.LivePlaylist.LiveWindow(full, 10)).Should().Be("#EXT-X-TARGETDURATION:4");
+        lp(EventStudio.Core.Media.LivePlaylist.ForGuests(full + "#EXT-X-ENDLIST\n")).Should().Be("#EXT-X-TARGETDURATION:4", "the replay is FFmpeg's own");
+    }
+
+    [Fact]
     public async Task Guests_are_told_when_the_cloud_becomes_usable_or_not()
     {
         using var mirror = NewMirror();

@@ -99,6 +99,7 @@ public static class GuestWebHost
             sp.GetRequiredService<EventStudio.Data.EventService>().DbFactory, sp.GetRequiredService<TimeProvider>()));
         builder.Services.AddSingleton<ChatService>();
         builder.Services.AddSingleton<ViewerTracker>();
+        builder.Services.AddSingleton<GuestPlaybackTracker>(); // D-086
         builder.Services.AddSingleton<AcmeChallengeStore>();
         builder.Services.AddSingleton<ReachabilityProbe>();
         builder.Services.AddSingleton<CameraAccessService>();

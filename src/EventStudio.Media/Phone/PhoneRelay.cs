@@ -347,6 +347,9 @@ public sealed class PhoneRelay : IPhoneRelay, IAsyncDisposable
         if (tell) StatusChanged?.Invoke();
     }
 
+    /// <summary>D-081: see <see cref="PhoneFeedStatus.IsSendingVideo"/>.</summary>
+    public static bool SendingVideo(PhoneFeedStatus s, DateTimeOffset now) => s.IsSendingVideo(now);
+
     /// <summary>How often the received-data counter alone is passed on (Studio text, phone page) (D-076, F-15c).</summary>
     internal static readonly TimeSpan CounterInterval = TimeSpan.FromSeconds(5);
 

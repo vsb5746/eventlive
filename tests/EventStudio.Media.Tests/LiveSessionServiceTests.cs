@@ -126,6 +126,45 @@ public class LiveSessionServiceTests
     }
 
     [Fact]
+    public async Task A_new_source_session_ends_the_back_off_and_starts_counting_again()
+    {
+        // D-082 (review 0.13.0 item 3): the phone reconnected at 09:28:42.7 but the restart waited for the back-off
+        // until 09:28:47.8. A new session now restarts at once and the back-off starts again from its first step.
+        Assert.SkipWhen(Locator.FindFfmpeg() is null, "FFmpeg not installed");
+        var ct = TestContext.Current.CancellationToken;
+        var paths = new AppPaths(Directory.CreateTempSubdirectory("es-skip").FullName);
+        var store = new FakeStore();
+        var ev = store.Add(new LiveEvent { Title = "Skip", State = EventState.Scheduled });
+        await using var runner = new LivePipelineRunner(Locator, paths, NullLoggerFactory.Instance);
+        var live = new LiveSessionService(store, runner, Locator, paths, NullLogger<LiveSessionService>.Instance)
+        {
+            Notifier = new RecordingNotifier(),
+        };
+        var healing = new List<(int Attempt, TimeSpan Delay)>();
+        live.Healing += (_, attempt, delay, _) => { lock (healing) healing.Add((attempt, delay)); };
+        int Count() { lock (healing) return healing.Count; }
+
+        await live.GoLiveAsync(ev.Id, Profile, ct);
+        for (var i = 1; i <= 3; i++)                                  // three quick failures: back-off 1 s, 2 s, then 5 s
+        {
+            await WaitForAsync(() => runner.IsRunning, ct, seconds: 10);
+            System.Diagnostics.Process.GetProcessById(GetPid(runner)).Kill();
+            await WaitForAsync(() => Count() == i, ct);
+        }
+        lock (healing) healing[^1].Delay.Should().Be(TimeSpan.FromSeconds(5));
+
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        live.SourceReconnected();                                     // the phone's new session
+        await WaitForAsync(() => runner.IsRunning, ct, seconds: 5);
+        sw.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(3), "the 5-s back-off wait ends at once");
+
+        System.Diagnostics.Process.GetProcessById(GetPid(runner)).Kill();
+        await WaitForAsync(() => Count() == 4, ct);
+        lock (healing) healing[^1].Should().Be((1, TimeSpan.FromSeconds(1)), "counting starts again");
+        await (await live.EndAsync(ct)).WaitAsync(TimeSpan.FromSeconds(60), ct);
+    }
+
+    [Fact]
     public async Task Waits_for_a_missing_source_without_starting_ffmpeg_then_recovers()
     {
         // D-056: with the phone gone, self-healing used to start FFmpeg every few seconds (404s flooding the log).

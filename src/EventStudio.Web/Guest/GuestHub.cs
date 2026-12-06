@@ -29,7 +29,7 @@ public sealed record SendResult(bool Ok, string? Error);
 /// the viewer is identified by the <c>esv_</c> cookie set with the page.
 /// </summary>
 public sealed class GuestHub(GuestAccessService access, ChatService chat, ViewerTracker viewers, EngagementStore store,
-    EventService events, TimeProvider time) : Hub
+    EventService events, TimeProvider time, GuestPlaybackTracker playback) : Hub
 {
     public static readonly string[] ReactionKinds = ["heart", "party", "clap"]; // ❤️ 🎉 👏
     private static readonly ConcurrentDictionary<string, DateTimeOffset> LastReaction = new();
@@ -98,9 +98,16 @@ public sealed class GuestHub(GuestAccessService access, ChatService chat, Viewer
         await Clients.Group(Group(id)).SendAsync("Reaction", kind);
     }
 
+    /// <summary>D-086: this guest's player state (D-085), for the phone's health light. Ignored before Join.</summary>
+    public void PlayerState(string state)
+    {
+        if (EventId is { } id) playback.Set(Context.ConnectionId, id, state);
+    }
+
     public override async Task OnDisconnectedAsync(Exception? exception)
     {
         LastReaction.TryRemove(Context.ConnectionId, out _);
+        playback.Remove(Context.ConnectionId);
         await viewers.LeaveAsync(Context.ConnectionId);
         await base.OnDisconnectedAsync(exception);
     }

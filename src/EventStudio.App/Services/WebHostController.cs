@@ -87,6 +87,7 @@ public sealed class WebHostController(
                 b.Services.AddSingleton<EventStudio.Core.Phone.IPhoneRelay>(phoneRelay); // FR-PHONE-03
                 b.Services.AddSingleton(phoneControls); // FR-PHONE-04
                 b.Services.AddSingleton<Core.Media.ICloudMedia>(cloud); // D-065
+                b.Services.AddSingleton<Core.Media.IStreamHealthSource>(new EventStudio.Media.LiveStreamHealth(live, cloud)); // D-086
             });
             await web.StartAsync();
             _web = web;
