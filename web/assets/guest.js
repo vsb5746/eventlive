@@ -158,15 +158,20 @@
   }
 
   // The one place that decides how to recover. kind:
-  //   'missing'  the playlist isn't there (yet): hls.js got a 404, or Safari's player failed (it doesn't say why)
-  //   'error'    a fatal error hls.js couldn't recover from itself (it already retried)
-  //   'network'  hls.js lost the network mid-stream: load again, keep what is buffered
-  //   'stuck'    the picture stood still while live (12 s; 5 s after a pause or coming back to the page)
-  function recover(kind, delay) {
+  //   'missing'      the playlist isn't there (yet): hls.js got a 404, or Safari's player couldn't load it
+  //   'unreachable'  hls.js couldn't load from the cloud at all (a network error it already retried)
+  //   'error'        any other fatal error (decoding, after the media-error steps): start afresh on the SAME source
+  //   'network'      hls.js lost the network mid-stream: load again, keep what is buffered
+  //   'stuck'        the picture stood still while live (12 s; 5 s after a pause or coming back to the page)
+  // D-089: only 'missing' (after 3 tries) and 'unreachable' move a guest from the cloud to the PC. A decoding error
+  // isn't the cloud's fault (the PC serves the same video), so it no longer sends the guest to the PC for 5 minutes —
+  // in the 0.15.0 test a guest left the cloud that way after the camera was stopped and started again.
+  // why: what hls.js/Safari reported, sent with the guest's measurements (D-088) when the guest moves to the PC.
+  function recover(kind, delay, why) {
     if (!wanted() || !P.src) return;
     if (onCloud()) {
       if (kind === 'missing' && ++P.cloudTries <= CLOUD_TRIES) { restartIn(2000); return; }
-      if (kind === 'missing' || kind === 'error') { fallback(); return; }
+      if (kind === 'missing' || kind === 'unreachable') { fallback(why || kind); return; }
     }
     if (kind === 'network') {
       setState('recovering');
@@ -185,7 +190,9 @@
     later(function () { if (wanted()) startPlayer(info); }, ms);
   }
 
-  function fallback() {
+  function fallback(why) {
+    M.fallbacks++;
+    M.fallbackWhy = String(why).replace(/[^A-Za-z0-9:_-]/g, '').slice(0, 60) || 'unknown';
     P.cloudFailed = true;
     P.retrying = true;
     setState('fallback');
@@ -220,11 +227,12 @@
     hls.on(window.Hls.Events.ERROR, function (_e, data) {
       if (!data.fatal || mine !== P.gen) return;
       var D = window.Hls.ErrorDetails;
+      var why = data.type + ':' + data.details;
       var notThere = data.details === D.MANIFEST_LOAD_ERROR && data.response && data.response.code === 404;
-      if (notThere) { recover('missing', 2000); return; }
-      if (onCloud()) { recover('error'); return; }
+      if (notThere) { recover('missing', 2000, why + ':404'); return; }
+      if (onCloud() && data.type === window.Hls.ErrorTypes.NETWORK_ERROR) { recover('unreachable', 0, why); return; }
       if (data.details === D.MANIFEST_LOAD_ERROR || data.details === D.MANIFEST_LOAD_TIMEOUT || data.details === D.MANIFEST_PARSING_ERROR) {
-        recover('missing', 2000); // just after Go Live the first chunk may not exist yet (startLoad can't recover without a playlist)
+        recover('missing', 2000, why); // just after Go Live the first chunk may not exist yet (startLoad can't recover without a playlist)
       } else if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) {
         recover('network');
       } else if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR) {
@@ -234,17 +242,19 @@
         P.mediaErrors.push(now);
         if (P.mediaErrors.length === 1) hls.recoverMediaError();
         else if (P.mediaErrors.length === 2) { hls.swapAudioCodec(); hls.recoverMediaError(); }
-        else recover('error', 1000);
+        else recover('error', 1000, why);
       } else {
-        recover('error', 3000);
+        recover('error', 3000, why);
       }
     });
   }
 
-  // Safari's own HLS player (iPhone/iPad): its error doesn't say "404", so every error counts as "missing".
+  // Safari's own HLS player (iPhone/iPad): its error doesn't say "404", so a loading error counts as "missing"; a
+  // decoding error (code 3) is started afresh on the same source (D-089).
   video.addEventListener('error', function () {
     if (useHlsJs || !nativeHls || !P.src) return;
-    recover('missing', 3000);
+    var code = video.error ? video.error.code : 0;
+    recover(code === 3 ? 'error' : 'missing', 3000, 'native:' + code);
   });
   video.addEventListener('playing', function () {
     measurePlaying();
@@ -352,7 +362,7 @@
   // event is on air and the page is in front of the guest.
   var M = {
     session: randomHex(8), firstAt: 0, firstFrameMs: null, played: false, stalls: 0, stalledS: 0, watchedS: 0,
-    stalledSince: 0, lastTick: Date.now(), source: 'pc',
+    stalledSince: 0, lastTick: Date.now(), source: 'pc', fallbacks: 0, fallbackWhy: null,
   };
   window.esMeasure = M; // read by the test harness
   function randomHex(n) {
@@ -387,7 +397,7 @@
     connection.invoke('PlayerStats', {
       session: M.session, firstFrameMs: M.firstFrameMs, stalls: M.stalls,
       stalledS: Math.round(M.stalledS * 10) / 10, watchedS: Math.round(M.watchedS * 10) / 10,
-      source: M.source, player: useHlsJs ? 'hlsjs' : 'native',
+      source: M.source, player: useHlsJs ? 'hlsjs' : 'native', fallbacks: M.fallbacks, fallbackWhy: M.fallbackWhy,
     }).catch(function () { /* the next one carries the totals */ });
   }
   setInterval(function () { if (onAir()) sendStats(); }, 30000);
