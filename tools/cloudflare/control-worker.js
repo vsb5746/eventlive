@@ -27,6 +27,7 @@ export default {
       return withHeaders(await route(request, env));
     } catch (err) {
       console.log('control page error', err && err.stack || String(err));
+      if (err instanceof SetupError) return withHeaders(json({ error: err.message }, 500));
       return withHeaders(json({ error: 'Something went wrong. Try again in a moment.' }, 500));
     }
   },
@@ -228,7 +229,11 @@ async function token(env) {
   return azureToken.value;
 }
 
+const AZURE_SETTINGS = ['AZURE_TENANT_ID', 'AZURE_CLIENT_ID', 'AZURE_CLIENT_SECRET', 'AZURE_SUBSCRIPTION_ID', 'AZURE_RESOURCE_GROUP', 'AZURE_VM_NAME'];
+
 async function azure(env, method, action) {
+  const missing = AZURE_SETTINGS.filter((n) => !env[n]);
+  if (missing.length) throw new SetupError('The control Worker is missing these settings: ' + missing.join(', ') + '.');
   const vm = `https://management.azure.com/subscriptions/${encodeURIComponent(env.AZURE_SUBSCRIPTION_ID)}` +
     `/resourceGroups/${encodeURIComponent(env.AZURE_RESOURCE_GROUP)}/providers/Microsoft.Compute/virtualMachines/` +
     `${encodeURIComponent(env.AZURE_VM_NAME)}${action}?api-version=${AZURE_API}`;
@@ -241,6 +246,9 @@ async function azure(env, method, action) {
 }
 
 // ---------------------------------------------------------------- helpers
+
+/** A Worker setting is missing: safe to show (names only, never values). */
+class SetupError extends Error {}
 
 function json(data, status = 200, headers = {}) {
   return new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...headers } });

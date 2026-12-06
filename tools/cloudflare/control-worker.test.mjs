@@ -120,3 +120,11 @@ test('Open Studio returns the PC\'s one-time host sign-in link', async () => {
   const r = await req('POST', '/api/host', { cookie, body: {} });
   assert.equal((await r.json()).url, 'https://live.example.com/host/login/abc');
 });
+
+test('a missing Azure setting is named on the page', async () => {
+  const cookie = await signIn();
+  const e = env(); delete e.AZURE_VM_NAME;
+  const r = await worker.fetch(new Request(ORIGIN + '/api/status', { headers: { Cookie: cookie } }), e);
+  assert.equal(r.status, 500);
+  assert.match((await r.json()).error, /AZURE_VM_NAME/);
+});
