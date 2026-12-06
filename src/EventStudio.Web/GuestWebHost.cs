@@ -150,6 +150,7 @@ public static class GuestWebHost
         app.MapCameraEndpoints(options);
         app.MapHub<CameraHub>("/hubs/camera");
         EventStudio.Web.Host.HostEndpoints.MapHostEndpoints(app, options);
+        EventStudio.Web.Host.ControlEndpoints.MapControlEndpoints(app, options); // D-090
         return app;
     }
 }

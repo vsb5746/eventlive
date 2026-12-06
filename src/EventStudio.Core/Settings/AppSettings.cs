@@ -68,6 +68,12 @@ public sealed class AppSettings
     /// </summary>
     public string? CloudLogsUrl { get; set; }
 
+    /// <summary>
+    /// D-090: the control page (e.g. https://control.mayilabel.com) that turns the PC on and off from a phone. When set,
+    /// its Worker may ask this PC for its status and a host page sign-in link with the control key. Empty: off.
+    /// </summary>
+    public string? ControlPageUrl { get; set; }
+
     /// <summary>Upload speed from the ISP plan or a speed test, in Mbps (FR-NET-07 Mode A). 0 = unknown.</summary>
     public double UploadMbps { get; set; }
 

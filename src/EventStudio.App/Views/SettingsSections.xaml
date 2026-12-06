@@ -134,6 +134,25 @@
       </StackPanel>
     </StackPanel></Border>
 
+    <Border Style="{StaticResource Card}" x:Name="ControlSection"><StackPanel>
+      <TextBlock Style="{StaticResource H}" Text="Control page (turn this PC on and off from your phone)" />
+      <TextBlock Style="{StaticResource Note}" TextWrapping="Wrap" MaxWidth="620" Margin="0,0,0,8"
+                 Text="A page on Cloudflare that starts and stops this Azure PC, shows when the Studio is ready and opens the host page. Leave the address empty to keep it off." />
+      <TextBlock Text="Control page address" />
+      <TextBox Text="{Binding ControlPageUrl, UpdateSourceTrigger=PropertyChanged}" Width="420" HorizontalAlignment="Left" Margin="0,4,0,6" />
+      <StackPanel Orientation="Horizontal" Margin="0,2,0,6">
+        <Button Style="{StaticResource Btn}" Content="Copy control key" Command="{Binding CopyControlKeyCommand}" Padding="10,4" />
+        <Button Style="{StaticResource Btn}" Content="Make a new key" Command="{Binding NewControlKeyCommand}" Padding="10,4" Margin="8,0,0,0" />
+        <Button Style="{StaticResource Btn}" Content="Test" Command="{Binding TestControlCommand}" Padding="10,4" Margin="8,0,0,0" />
+      </StackPanel>
+      <TextBlock Text="New sign-in PIN for the control page (6–8 digits)" />
+      <StackPanel Orientation="Horizontal" Margin="0,4,0,2">
+        <TextBox Text="{Binding ControlPin, UpdateSourceTrigger=PropertyChanged}" Width="140" FontFamily="Consolas" MaxLength="8" />
+        <Button Style="{StaticResource Btn}" Content="Set PIN" Command="{Binding SetControlPinCommand}" Padding="10,4" Margin="8,0,0,0" />
+      </StackPanel>
+      <TextBlock Text="{Binding ControlResult}" TextWrapping="Wrap" MaxWidth="620" Margin="0,6,0,0" />
+    </StackPanel></Border>
+
     <Border Style="{StaticResource Card}" x:Name="StorageSection"><StackPanel>
       <TextBlock Style="{StaticResource H}" Text="Storage" />
       <TextBlock Text="{Binding StorageText}" TextWrapping="Wrap" />

@@ -27,6 +27,7 @@ public sealed class HostPageTests : IAsyncLifetime
     private LiveEvent _event = null!;
     private HostAccessService _hosts = null!;
     private AppPaths _paths = null!;
+    private string? _controlKey = new('k', 64);
 
     public async ValueTask InitializeAsync()
     {
@@ -42,7 +43,7 @@ public sealed class HostPageTests : IAsyncLifetime
 
     private async Task StartAsync()
     {
-        _app = GuestWebHost.Build(new WebServerOptions { HttpPort = 0, WebRoot = Path.Combine(AppContext.BaseDirectory, "wwwroot"), BusinessName = "Pure Heart Events" }, b =>
+        _app = GuestWebHost.Build(new WebServerOptions { HttpPort = 0, WebRoot = Path.Combine(AppContext.BaseDirectory, "wwwroot"), BusinessName = "Pure Heart Events", ControlKey = () => _controlKey }, b =>
         {
             b.WebHost.UseTestServer();
             b.Services.AddSingleton(_events);
@@ -252,5 +253,85 @@ public sealed class HostPageTests : IAsyncLifetime
     private sealed class Factory(DbContextOptions<EventStudioDbContext> o) : IDbContextFactory<EventStudioDbContext>
     {
         public EventStudioDbContext CreateDbContext() => new(o);
+    }
+
+    // ---- D-090: control page routes and the new host page actions ----
+
+    private async Task<HttpResponseMessage> Control(HttpMethod method, string path, string? key, string site = Site)
+    {
+        var (client, _) = NewPhone(site);
+        var req = new HttpRequestMessage(method, path);
+        if (key is not null) req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", key);
+        return await client.SendAsync(req, Ct);
+    }
+
+    [Fact]
+    public async Task Control_routes_need_the_control_key_over_https_and_are_off_without_one()
+    {
+        (await Control(HttpMethod.Get, "/control/status", null)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        (await Control(HttpMethod.Get, "/control/status", new string('x', 64))).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        (await Control(HttpMethod.Get, "/control/status", _controlKey, "http://localhost")).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        (await Control(HttpMethod.Post, "/control/host-link", "wrong")).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+
+        var ok = await Control(HttpMethod.Get, "/control/status", _controlKey);
+        ok.StatusCode.Should().Be(HttpStatusCode.OK);
+        var json = JsonDocument.Parse(await ok.Content.ReadAsStringAsync(Ct)).RootElement;
+        json.GetProperty("studio").GetString().Should().Be("ready");
+        json.GetProperty("onAir").ValueKind.Should().Be(JsonValueKind.Null);
+        json.GetProperty("upcoming").GetInt32().Should().Be(1);
+
+        _controlKey = null; // no control page address in Settings
+        (await Control(HttpMethod.Get, "/control/status", new string('k', 64))).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task Control_host_link_signs_a_phone_in_once()
+    {
+        var r = await Control(HttpMethod.Post, "/control/host-link", _controlKey);
+        r.StatusCode.Should().Be(HttpStatusCode.OK);
+        var url = JsonDocument.Parse(await r.Content.ReadAsStringAsync(Ct)).RootElement.GetProperty("url").GetString()!;
+        url.Should().StartWith("https://localhost/host/login/");
+        var path = new Uri(url).AbsolutePath;
+        var (phone, _) = NewPhone();
+        (await Post(phone, path)).Headers.Location!.ToString().Should().Be("/host");
+        (await phone.GetAsync("/host/api/session", Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+        var (second, _) = NewPhone();
+        (await Post(second, path)).Headers.Location!.ToString().Should().Be("/host?login=failed");
+    }
+
+    [Fact]
+    public async Task Host_makes_a_camera_link_for_another_device_that_pairs_once()
+    {
+        var host = await SignedInAsync();
+        var r = await Post(host, $"/host/api/events/{_event.Id}/camera-link");
+        r.StatusCode.Should().Be(HttpStatusCode.OK);
+        var json = JsonDocument.Parse(await r.Content.ReadAsStringAsync(Ct)).RootElement;
+        var url = json.GetProperty("url").GetString()!;
+        url.Should().StartWith("https://localhost/camera/pair/");
+        json.GetProperty("qr").GetString().Should().StartWith("data:image/png;base64,");
+
+        var (tablet, _) = NewPhone();
+        (await Post(tablet, new Uri(url).AbsolutePath)).Headers.Location!.ToString().Should().Be("/camera");
+        var (other, _) = NewPhone();
+        (await Post(other, new Uri(url).AbsolutePath)).Headers.Location!.ToString().Should().Be("/camera?pair=failed");
+
+        var (stranger, _) = NewPhone();
+        (await Post(stranger, $"/host/api/events/{_event.Id}/camera-link")).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task Host_changes_and_removes_the_guest_pin()
+    {
+        var host = await SignedInAsync();
+        var r = await Post(host, $"/host/api/events/{_event.Id}/pin", new { pin = "98765" });
+        r.StatusCode.Should().Be(HttpStatusCode.OK);
+        JsonDocument.Parse(await r.Content.ReadAsStringAsync(Ct)).RootElement.GetProperty("pin").GetString().Should().Be("98765");
+
+        (await Post(host, $"/host/api/events/{_event.Id}/pin", new { pin = "12" })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await Post(host, $"/host/api/events/{_event.Id}/pin", new { pin = "98765" }, origin: "https://evil.example")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        var removed = await Post(host, $"/host/api/events/{_event.Id}/pin", new { pin = (string?)null });
+        JsonDocument.Parse(await removed.Content.ReadAsStringAsync(Ct)).RootElement.GetProperty("pin").ValueKind.Should().Be(JsonValueKind.Null);
+        (await _events.GetActiveAccessAsync(_event.Id, AccessKind.View, Ct))!.PinHash.Should().BeNull();
     }
 }

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.16.0 — 2026-12-07 — Control page: turn the Studio PC on and off from your phone
+
+- **Control page (Pure Heart Event Live Management Studio):** a new phone page at your own address (e.g.
+  control.mayilabel.com) shows whether the Azure Studio PC is off, turning on, starting EventStudio or ready; turns it
+  on and off (off releases the PC so it costs nothing); and opens the host page signed in. Sign in with a PIN set in
+  EventStudio (Settings → Control page). It warns before turning off while an event is live. Setup:
+  docs/CONTROL-PAGE-SETUP.md.
+- **Host page:** "Camera on another device" gives a one-time camera link and QR code for a second phone or tablet;
+  "Change PIN" changes, adds or removes the guest link's PIN. The header now says Pure Heart Event Live.
+
 ## 0.15.1 — 2026-12-07 — Fixes from the first test with guest measurements
 
 - **Guests stay on the cloud after a hiccup in the video:** a decoding error (for example right after the camera was

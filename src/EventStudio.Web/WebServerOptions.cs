@@ -25,6 +25,12 @@ public sealed class WebServerOptions
     /// </summary>
     public Func<int?> PhoneFallbackPort { get; set; } = () => null;
 
+    /// <summary>
+    /// D-090: the control page's key (Bearer, from its Worker) for <c>/control/*</c>; null or empty turns those routes off.
+    /// Read per request, so a new key from Settings applies at once.
+    /// </summary>
+    public Func<string?> ControlKey { get; set; } = () => null;
+
     /// <summary>Static guest assets; defaults to <c>wwwroot</c> next to the app.</summary>
     public string WebRoot { get; set; } = Path.Combine(AppContext.BaseDirectory, "wwwroot");
 
