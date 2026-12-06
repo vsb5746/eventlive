@@ -60,3 +60,9 @@ Turns the Azure Studio PC on and off from a phone and opens the host page: Worke
 (`control-worker.js`) on `control.mayilabel.com`, KV namespace `eventstudio-control` bound as `CONTROL`. Step-by-step
 setup (Azure, Windows, Cloudflare, EventStudio): [docs/CONTROL-PAGE-SETUP.md](../../docs/CONTROL-PAGE-SETUP.md).
 Tests: `node --test tools/cloudflare/control-worker.test.mjs`.
+
+Created 7 Dec 2026 (new resources only): KV namespace `eventstudio-control` (id `fa97069c91d84e7b9c76c28cb527de61`),
+Worker `eventstudio-control` with bindings `CONTROL` (that KV) and text `STUDIO_URL` = `https://live.mayilabel.com`,
+custom domain `control.mayilabel.com`. Added by the owner in the dashboard: text `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`,
+`AZURE_SUBSCRIPTION_ID`, `AZURE_RESOURCE_GROUP`, `AZURE_VM_NAME`; secrets `AZURE_CLIENT_SECRET`, `CONTROL_KEY`.
+When redeploying the code through the API, keep them: metadata `keep_bindings: ["secret_text", "plain_text"]`.
