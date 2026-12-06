@@ -625,6 +625,7 @@
     updateImmersive();
     var onAir = state === 'live' || state === 'paused';
     if (onAir || state === 'ended') stopPreflight();
+    if (healthTimer) askHealth(); // the light follows Go live / pause / end at once, not at the next 3-s ask
     $('camera-toggle').textContent = wantCamera ? 'Stop camera' : 'Start camera';
     $('camera-toggle').className = 'btn big ' + (wantCamera ? 'ghost' : 'primary');
     $('camera-toggle').hidden = state === 'ended';

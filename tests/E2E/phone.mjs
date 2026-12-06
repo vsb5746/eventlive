@@ -67,7 +67,7 @@ try {
     .then(() => { result.pcReceiving = true; }, () => { result.pcReceiving = false; });
   step('live');
   // D-086: the health light shows on the phone once the PC answers.
-  await phone.waitForSelector('#health:not([hidden])', { timeout: 15_000 })
+  await phone.waitForFunction(() => { const h = document.getElementById('health'); return !h.hidden && !/ready to go live/.test(h.textContent); }, null, { timeout: 15_000 })
     .then(async () => { result.health = (await phone.getAttribute('#health', 'class')) + ': ' + (await phone.textContent('#health-text')); },
       () => { result.health = null; });
   await sleep(2_000);
