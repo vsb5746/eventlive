@@ -7,6 +7,10 @@
   send a camera link with QR code to another device.
 - **The host page on live.mayilabel.com is gone,** and so is "Host page on phone" in the Studio. Guests still watch
   on live.mayilabel.com; the camera page's "‹ Control" link goes back to the control page.
+- **Tidier camera page, upright or sideways:** with the camera on, only the picture shows. A tap brings up a slim bar
+  with one **Controls** button; its drop-down holds every control (camera, Go live, Be right back, End, Front / Back,
+  mic, quality, music, chat). Sideways, the menu opens in two columns. Tap the picture to hide everything again. With
+  the camera off and the phone sideways, the controls sit beside the picture.
 
 ## 0.16.0 — 2026-12-07 — Control page: turn the Studio PC on and off from your phone
 

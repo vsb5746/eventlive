@@ -35,6 +35,10 @@
       <div class="stats">
         <span id="viewers" class="chip" title="Watching now">👀 0</span>
         <span id="battery" class="chip" hidden></span>
+        <!-- D-093: with the camera on, every control lives in this menu; tap the picture to bring it back. -->
+        <button id="menu-btn" type="button" class="menu-btn" aria-controls="menu" aria-expanded="false" aria-label="Controls">
+          <span class="menu-icon" aria-hidden="true"><i></i><i></i><i></i></span><span class="menu-label">Controls</span>
+        </button>
       </div>
     </header>
 
@@ -47,26 +51,30 @@
       <div id="send-badge" class="badge" hidden><span class="dot"></span><span id="send-text">Sending</span></div>
       <!-- D-086: are guests seeing video? Green / amber / red, worked out by the PC. Tap for the full line. -->
       <button id="health" type="button" class="health" hidden aria-live="polite"><span class="dot"></span><span id="health-text"></span></button>
-      <div class="stage-tools">
-        <button id="flip" type="button" class="pill-btn" aria-label="Switch between front and back camera">Front / Back</button>
-        <button id="mute" type="button" class="round" aria-label="Mute microphone">🎙</button>
-        <select id="quality" aria-label="Video quality">
-          <option value="720">720p HD</option>
-          <option value="1080">1080p Full HD</option>
-        </select>
-        <label class="pill-btn music"><input id="music" type="checkbox"> Music</label>
-      </div>
     </div>
 
-    <p id="status" class="status" role="status" aria-live="polite">Camera is off.</p>
     <p id="warning" class="warning" role="alert" hidden></p>
     <p id="wake-hint" class="wake-hint" hidden>This phone won't let the page keep the screen on, so it may lock and stop the camera. While streaming, set <b>Settings → Display &amp; Brightness → Auto-Lock</b> to <b>Never</b>.</p>
 
-    <div class="controls">
-      <button id="camera-toggle" type="button" class="btn primary big">Start camera</button>
-      <button id="go-live" type="button" class="btn go big">● Go live</button>
-      <button id="pause" type="button" class="btn warn" hidden>Be right back</button>
-      <button id="end" type="button" class="btn danger" hidden>End event</button>
+    <!-- All controls (D-093): in the page below the picture, or a drop-down menu over it with the camera on. -->
+    <div id="menu" class="menu">
+      <p id="status" class="status" role="status" aria-live="polite">Camera is off.</p>
+      <div class="controls">
+        <button id="camera-toggle" type="button" class="btn primary big">Start camera</button>
+        <button id="go-live" type="button" class="btn go big">● Go live</button>
+        <button id="pause" type="button" class="btn warn" hidden>Be right back</button>
+        <button id="end" type="button" class="btn danger" hidden>End event</button>
+      </div>
+      <div class="tools">
+        <button id="flip" type="button" class="tool" aria-label="Switch between front and back camera"><span aria-hidden="true">⟲</span> Front / Back</button>
+        <button id="mute" type="button" class="tool" aria-label="Mute microphone"><span aria-hidden="true">🎙</span> <span id="mute-text">Mic on</span></button>
+        <select id="quality" class="tool" aria-label="Video quality">
+          <option value="720">720p HD</option>
+          <option value="1080">1080p Full HD</option>
+        </select>
+        <label class="tool music"><input id="music" type="checkbox"> Music</label>
+        <button id="chat-open" type="button" class="tool chat-open"><span aria-hidden="true">💬</span> Chat <span id="chat-open-count" class="count">0</span></button>
+      </div>
     </div>
 
     <!-- D-087: a check of up to 20 s before going live. Never blocks: "Go live" works at any time. -->

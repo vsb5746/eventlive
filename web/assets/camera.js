@@ -533,31 +533,69 @@
     show();
   }
 
-  // ---------------------------------------------------------------- immersive view (D-059)
-  // With the camera on, a phone-sized screen shows only the picture with floating controls (camera.css). They fade
-  // after a few seconds without a touch; any tap brings them back (hidden controls ignore taps, so the first tap can't
-  // press a button). Not while the chat is open or something is being typed.
-  var IDLE_MS = 4000, idleTimer = null;
+  // ---------------------------------------------------------------- immersive view (D-059, D-093)
+  // With the camera on, a phone-sized screen shows only the picture. A tap shows a slim top bar with one "Controls"
+  // button; it opens a drop-down holding every control (camera, Go live, Be right back, End, Front/Back, mic, quality,
+  // music, chat). The bar and menu fade after a few seconds without a touch. Hidden controls ignore taps, so the
+  // first tap can't press a button; a tap on the bare picture closes the menu, or hides the bar. Not while the chat
+  // is open, the pre-flight check runs or something is being typed.
+  var IDLE_MS = 4000, MENU_IDLE_MS = 8000, idleTimer = null, uiWasHidden = false;
   var phoneSized = window.matchMedia('(max-width: 900px), (max-height: 520px)');
+  function immersive() { return document.body.classList.contains('immersive'); }
+  function menuOpen() { return document.body.classList.contains('menu-open'); }
   function updateImmersive() {
     var on = wantCamera && phoneSized.matches;
+    var was = immersive();
     document.body.classList.toggle('immersive', on);
-    if (on) showUi(); else { clearTimeout(idleTimer); document.body.classList.remove('ui-hidden'); }
+    if (on && !was) { setMenu(false); $('chat-panel').open = false; showUi(); }
+    if (!on) { clearTimeout(idleTimer); document.body.classList.remove('ui-hidden'); setMenu(false); }
+  }
+  function setMenu(open) {
+    document.body.classList.toggle('menu-open', open);
+    $('menu-btn').setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) { $('chat-panel').open = false; showUi(); }
   }
   function showUi() {
     document.body.classList.remove('ui-hidden');
     clearTimeout(idleTimer);
-    idleTimer = setTimeout(hideUi, IDLE_MS);
+    idleTimer = setTimeout(hideUi, menuOpen() ? MENU_IDLE_MS : IDLE_MS);
   }
   function hideUi() {
-    if (!document.body.classList.contains('immersive')) return;
+    if (!immersive()) return;
     var a = document.activeElement;
     var busy = $('chat-panel').open || !$('preflight').hidden || (a && (a.tagName === 'INPUT' || a.tagName === 'SELECT' || a.tagName === 'TEXTAREA'));
     if (busy) { idleTimer = setTimeout(hideUi, IDLE_MS); return; }
+    setMenu(false);
     document.body.classList.add('ui-hidden');
   }
-  document.addEventListener('pointerdown', showUi, true);
-  document.addEventListener('keydown', showUi, true);
+  document.addEventListener('pointerdown', function () {
+    uiWasHidden = document.body.classList.contains('ui-hidden');
+    showUi();
+  }, true);
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && menuOpen()) setMenu(false);
+    showUi();
+  }, true);
+  // A tap on the bare picture (nothing pressable under it): close the menu, else hide the bar.
+  document.addEventListener('click', function (e) {
+    if (!immersive() || uiWasHidden) return;
+    var t = e.target;
+    if (t && t.closest && t.closest('button, a, input, select, label, summary, form, .menu, .chat, .topbar, .preflight, .warning')) return;
+    if (menuOpen()) { setMenu(false); return; }
+    clearTimeout(idleTimer);
+    document.body.classList.add('ui-hidden');
+  });
+  $('menu-btn').addEventListener('click', function () { setMenu(!menuOpen()); });
+  // Actions that change what guests see close the menu (the tools stay open for a few changes in a row).
+  ['camera-toggle', 'go-live', 'pause', 'end'].forEach(function (id) {
+    $(id).addEventListener('click', function () { if (immersive()) setMenu(false); });
+  });
+  $('chat-open').addEventListener('click', function () {
+    setMenu(false);
+    $('chat-panel').open = true;
+    showUi();
+  });
+  $('chat-panel').addEventListener('toggle', function () { if ($('chat-panel').open && menuOpen()) setMenu(false); });
   if (phoneSized.addEventListener) phoneSized.addEventListener('change', updateImmersive);
 
   // iPhone Safari can stop drawing the live preview after the page re-lays out (turning the phone): the camera and the
@@ -668,6 +706,7 @@
     micMuted = !micMuted;
     $('mute').classList.toggle('off', micMuted);
     $('mute').setAttribute('aria-label', micMuted ? 'Unmute microphone' : 'Mute microphone');
+    $('mute-text').textContent = micMuted ? 'Mic off' : 'Mic on';
     applyAudio();
   });
   $('music').addEventListener('change', function () {
@@ -943,7 +982,7 @@
     p.textContent = m ? m.author + ': ' + m.text : '';
   }
 
-  function updateCount() { $('chat-count').textContent = String($('messages').children.length); }
+  function updateCount() { $('chat-count').textContent = $('chat-open-count').textContent = String($('messages').children.length); }
 
   $('host-form').addEventListener('submit', function (ev) {
     ev.preventDefault();

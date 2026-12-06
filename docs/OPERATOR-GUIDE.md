@@ -59,6 +59,12 @@ Use the back camera (**Front / Back** switches), plug it into a charger or power
 the screen on. If the phone loses signal or you switch apps, guests see "We'll be right back" and the stream returns
 when the page is open again. **Disconnect phone** on the PC stops the phone at once (pair again to reconnect).
 
+**Controls while filming.** Once the camera is on, the phone shows just the picture. Tap it to bring up the top bar,
+then tap **☰ Controls** for everything: Stop camera, Go live, Be right back, End event, Front / Back, Mic, quality,
+Music and Chat. The menu closes after Go live, Be right back or End. Tap the picture to close the menu, and tap it
+again to hide the bar. The bar hides by itself after a few seconds. Sideways, the menu opens in two columns, so it fits
+the screen.
+
 **Phones need a secure address.** Phones only allow the camera on `https://` pages, so set up your domain first
 (**Settings → Internet access**). Until then the phone page explains this instead of opening the camera.
 
