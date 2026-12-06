@@ -16,15 +16,18 @@ namespace EventStudio.Web.Engagement;
 /// <param name="WatchedS">Seconds the picture played (page in front of the guest).</param>
 /// <param name="Source">"cloud" or "pc": where the video comes from right now.</param>
 /// <param name="Player">"native" (Safari's own player: iPhone, iPad, Mac Safari) or "hlsjs".</param>
+/// <param name="Fallbacks">D-089: times this page's player gave up on the cloud and moved to the PC.</param>
+/// <param name="FallbackWhy">D-089: what the player reported the last time, e.g. "networkError:fragLoadError".</param>
 public sealed record PlaybackBeacon(string? Session, double? FirstFrameMs, int Stalls, double StalledS, double WatchedS,
-    string? Source, string? Player);
+    string? Source, string? Player, int Fallbacks = 0, string? FallbackWhy = null);
 
 /// <summary>D-088: guests' playback for the log and the Studio, from the beacons.</summary>
 /// <param name="Sessions">Page loads that played or tried to (since the event's numbers were last cleared).</param>
 /// <param name="FirstFrameMedianMs">Median time to the first picture; null without data.</param>
 /// <param name="FirstFrameP90Ms">Time to the first picture that 9 in 10 guests beat; null without data.</param>
+/// <param name="Fallbacks">D-089: times players moved themselves from the cloud to the PC, by reason.</param>
 public sealed record PlaybackQuality(int Sessions, double? FirstFrameMedianMs, double? FirstFrameP90Ms, int Stalls,
-    double StalledS, double WatchedS, int Cloud, int Pc, int Native, int HlsJs)
+    double StalledS, double WatchedS, int Cloud, int Pc, int Native, int HlsJs, IReadOnlyDictionary<string, int>? Fallbacks = null)
 {
     /// <summary>Share of the time on screen spent stalled (0–1).</summary>
     public double StalledShare => StalledS + WatchedS <= 0 ? 0 : StalledS / (StalledS + WatchedS);
@@ -83,6 +86,7 @@ public sealed partial class GuestPlaybackTracker(TimeProvider time)
         if (b.Stalls is < 0 or > 100_000 || !InRange(b.StalledS, MaxSeconds) || !InRange(b.WatchedS, MaxSeconds)) return false;
         if (b.FirstFrameMs is { } ff && !InRange(ff, MaxFirstFrameMs)) return false;
         if (b.Source is not ("cloud" or "pc") || b.Player is not ("native" or "hlsjs")) return false;
+        if (b.Fallbacks is < 0 or > 10_000 || b.FallbackWhy is { } why && !FallbackReason().IsMatch(why)) return false;
         var key = (eventId, b.Session);
         if (!_sessions.ContainsKey(key) && _sessions.Count(kv => kv.Key.Item1 == eventId) >= MaxSessionsPerEvent) DropOldest(eventId);
         _sessions[key] = new Measured(eventId, b, time.GetUtcNow());
@@ -97,7 +101,9 @@ public sealed partial class GuestPlaybackTracker(TimeProvider time)
         return new PlaybackQuality(all.Count, Percentile(ff, 0.5), Percentile(ff, 0.9), all.Sum(b => b.Stalls),
             all.Sum(b => b.StalledS), all.Sum(b => b.WatchedS),
             all.Count(b => b.Source == "cloud"), all.Count(b => b.Source == "pc"),
-            all.Count(b => b.Player == "native"), all.Count(b => b.Player == "hlsjs"));
+            all.Count(b => b.Player == "native"), all.Count(b => b.Player == "hlsjs"),
+            all.Where(b => b.Fallbacks > 0).GroupBy(b => b.FallbackWhy ?? "unknown")
+                .ToDictionary(g => g.Key, g => g.Sum(b => b.Fallbacks), StringComparer.Ordinal));
     }
 
     /// <summary>Events with measurements.</summary>
@@ -142,11 +148,17 @@ public sealed partial class GuestPlaybackTracker(TimeProvider time)
                 100 * Math.Max(0, stalledS) / (Math.Max(0, stalledS) + Math.Max(0, watchedS)), Duration(stalledS + watchedS),
                 Math.Max(0, stalls), stalls == 1 ? "" : "s"));
         if (q.Sessions > 0) parts.Add($"page loads from cloud {q.Cloud}, PC {q.Pc}; Safari player {q.Native}, hls.js {q.HlsJs}");
+        if (q.Fallbacks is { Count: > 0 } f)
+            parts.Add("players that left the cloud for the PC: " +
+                string.Join(", ", f.OrderByDescending(kv => kv.Value).ThenBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => $"{kv.Value}× {kv.Key}")));
         return string.Join(" · ", parts);
     }
 
     private static string Duration(double s) => string.Format(CultureInfo.InvariantCulture,
         s >= 3600 ? "{0:0.0} h" : s >= 60 ? "{1:0} min" : "{2:0} s", s / 3600, s / 60, s);
+
+    [GeneratedRegex("^[A-Za-z0-9:_-]{1,60}$")]
+    private static partial Regex FallbackReason();
 
     [GeneratedRegex("^[0-9a-f]{16}$")]
     private static partial Regex SessionId();

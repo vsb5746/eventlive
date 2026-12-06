@@ -105,6 +105,25 @@ public class GuestPlaybackMeasureTests
     }
 
     [Fact]
+    public void Players_that_left_the_cloud_are_counted_by_reason()
+    {
+        // D-089: why a guest's player moved itself to the PC, so the next real event tells us.
+        var t = new GuestPlaybackTracker(_clock);
+        t.Measure(Ev, B("00000000000000a1") with { Fallbacks = 1, FallbackWhy = "networkError:fragLoadError" }).Should().BeTrue();
+        t.Measure(Ev, B("00000000000000a2") with { Fallbacks = 2, FallbackWhy = "networkError:fragLoadError" });
+        t.Measure(Ev, B("00000000000000a3") with { Fallbacks = 1, FallbackWhy = "missing" });
+        t.Measure(Ev, B("00000000000000a4")); // an older page, or one that stayed on the cloud
+        t.Measure(Ev, B("00000000000000a5") with { Fallbacks = 1, FallbackWhy = "<b>bad</b>" }).Should().BeFalse();
+        t.Measure(Ev, B("00000000000000a6") with { Fallbacks = -1 }).Should().BeFalse();
+
+        var q = t.Quality(Ev);
+        q.Fallbacks.Should().BeEquivalentTo(new Dictionary<string, int> { ["networkError:fragLoadError"] = 3, ["missing"] = 1 });
+        GuestPlaybackTracker.Describe(null, q).Should().EndWith(
+            " · players that left the cloud for the PC: 3× networkError:fragLoadError, 1× missing");
+        GuestPlaybackTracker.Describe(null, t.Quality(Guid.NewGuid())).Should().NotContain("left the cloud");
+    }
+
+    [Fact]
     public void Log_line_reads_like_the_Studio()
     {
         var q = new PlaybackQuality(40, 2100, 5800, 7, 9, 2391, 35, 5, 21, 19);

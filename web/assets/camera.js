@@ -689,15 +689,31 @@
   function stopHealth() {
     clearInterval(healthTimer);
     healthTimer = null;
+    clearTimeout(redRecheck);
+    redRecheck = null;
+    redSince = 0;
     $('health').hidden = true;
   }
   function askHealth() {
     if (!hub || hub.state !== 'Connected' || document.visibilityState !== 'visible') return;
     hub.invoke('Health').then(showHealth).catch(function () { $('health').hidden = true; }); // an older PC: no light
   }
+  // D-089: red only when it lasts. One ask can land in a second-long gap in the phone's upload (the 0.15.0 test showed
+  // red for under a second after "Back live" while guests watched smoothly from their buffer); red is shown when the
+  // PC still says red 3 s later. Green and amber show at once.
+  var RED_AFTER_MS = 3000, redSince = 0, redRecheck = null;
   function showHealth(h) {
     var el = $('health');
     if (!h || !/^(green|amber|red)$/.test(h.level)) { el.hidden = true; return; }
+    if (h.level !== 'red') { redSince = 0; clearTimeout(redRecheck); redRecheck = null; }
+    else if (healthLevel !== 'red') {
+      if (!redSince) redSince = Date.now();
+      var wait = RED_AFTER_MS - (Date.now() - redSince);
+      if (wait > 0) {
+        if (!redRecheck) redRecheck = setTimeout(function () { redRecheck = null; askHealth(); }, Math.min(wait, 1500));
+        return; // keep showing the last light meanwhile
+      }
+    }
     el.hidden = false;
     el.classList.remove('green', 'amber', 'red');
     el.classList.add(h.level);
@@ -709,6 +725,7 @@
     }
   }
   $('health').addEventListener('click', function () { $('health').classList.toggle('open'); });
+  window.esShowHealth = showHealth; // used by the test harness
 
   // ---------------------------------------------------------------- pre-flight check (D-087)
   // Up to 20 s before going live: upload speed (on the open video connection, so the real path to the PC), battery,
