@@ -104,6 +104,12 @@ public sealed class GuestHub(GuestAccessService access, ChatService chat, Viewer
         if (EventId is { } id) playback.Set(Context.ConnectionId, id, state);
     }
 
+    /// <summary>D-088: what this guest's page measured so far (every 30 s and when it closes). Ignored before Join.</summary>
+    public void PlayerStats(PlaybackBeacon beacon)
+    {
+        if (EventId is { } id) playback.Measure(id, beacon);
+    }
+
     public override async Task OnDisconnectedAsync(Exception? exception)
     {
         LastReaction.TryRemove(Context.ConnectionId, out _);

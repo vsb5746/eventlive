@@ -212,6 +212,48 @@ public sealed class EngagementTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Guest_playback_reports_reach_the_log_each_minute_and_as_a_final_summary()
+    {
+        var (a, _) = await NewGuestAsync("A");
+        var (b, _) = await NewGuestAsync("B");
+        var playback = _app.Services.GetRequiredService<GuestPlaybackTracker>();
+        await a.Hub.InvokeAsync("PlayerState", "playing");
+        await b.Hub.InvokeAsync("PlayerState", "holding");
+        await a.Hub.InvokeAsync("PlayerStats", new PlaybackBeacon("00000000000000aa", 1800, 0, 0, 30, "cloud", "native"));
+        await b.Hub.InvokeAsync("PlayerStats", new PlaybackBeacon("00000000000000bb", 4200, 2, 3, 27, "pc", "hlsjs"));
+        await b.Hub.InvokeAsync("PlayerStats", new PlaybackBeacon("not a session", 1, 0, 0, 0, "pc", "hlsjs")); // ignored
+        await EventuallyAsync(() => playback.Quality(_event.Id).Sessions == 2);
+
+        var log = new ListLogger<GuestQualityLog>();
+        var writer = new GuestQualityLog(playback, _events, _time, log);
+        await writer.TickAsync(TestContext.Current.CancellationToken);
+        log.Lines.Should().ContainSingle().Which.Should().Be("Guest playback: 2 watching, 1 buffering · " +
+            "first picture median 1.8 s, slowest 10% 4.2 s (2 page loads) · stalled 5.0% of 1 min watched, 2 stalls · " +
+            "page loads from cloud 1, PC 1; Safari player 1, hls.js 1");
+
+        await _events.SetStateAsync(_event.Id, EventState.Ended, "test");
+        await writer.TickAsync(TestContext.Current.CancellationToken);
+        log.Lines.Should().HaveCount(1, "the final summary waits one pass for the guests' last reports");
+        await writer.TickAsync(TestContext.Current.CancellationToken);
+        log.Lines[^1].Should().Be("Guest playback for \"Garden party\", whole event: " +
+            "first picture median 1.8 s, slowest 10% 4.2 s (2 page loads) · stalled 5.0% of 1 min watched, 2 stalls · " +
+            "page loads from cloud 1, PC 1; Safari player 1, hls.js 1");
+        playback.MeasuredEvents().Should().BeEmpty("forgotten once summarised");
+    }
+
+    private sealed class ListLogger<T> : Microsoft.Extensions.Logging.ILogger<T>
+    {
+        public List<string> Lines { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+        public void Log<TState>(Microsoft.Extensions.Logging.LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId, TState state,
+            Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel >= Microsoft.Extensions.Logging.LogLevel.Information) lock (Lines) Lines.Add(formatter(state, exception));
+        }
+    }
+
+    [Fact]
     public async Task Watch_time_is_counted_for_guests_still_watching()
     {
         await NewGuestAsync("A");
