@@ -28,3 +28,28 @@ the Settings "Test connection" button. Nothing can be read or listed through it.
 ## Change the upload key
 
 Set a new `UPLOAD_KEY` secret on the Worker, then paste the same value in EventStudio Settings → Cloud delivery → Save.
+
+## Log copies (D-079, 6 Dec 2026)
+
+A copy of EventStudio's log files, so problems can be reviewed without copying logs off the PC. Separate from the
+video: nothing here is public.
+
+| Piece | Value |
+|---|---|
+| R2 bucket | `eventstudio-logs`, location hint Oceania, **no public domain**, no CORS |
+| Lifecycle | delete objects after 30 days (FR-OPS-01); abort unfinished uploads after 1 day |
+| Logs Worker | `eventstudio-logs` (this folder's `logs-worker.js`), on `eventstudio-logs.vsb546.workers.dev` |
+| Worker bindings | `LOGS` → bucket `eventstudio-logs`; secret `LOG_KEY` = **the same value as the upload key** |
+| Objects | `<pc name>/app-YYYYMMDD.log.gz`, `<pc name>/crash-YYYYMMDD-HHMMSS.txt.gz` (whole file, gzipped) |
+
+The Worker only accepts `PUT` of those names with `Authorization: Bearer <key>` and `GET /check`; nothing can be read or
+listed through it. The files are read with the Cloudflare API (R2 → bucket → objects), i.e. with account access only.
+
+Set up:
+1. Workers → `eventstudio-logs` → Settings → Variables and Secrets → Add → type **Secret**, name `LOG_KEY`, value: the
+   upload key from EventStudio Settings → Cloud delivery (the same value as `UPLOAD_KEY` on `eventstudio-upload`).
+2. In EventStudio: Settings → Cloud delivery → **Log copies address** `https://eventstudio-logs.vsb546.workers.dev` →
+   Test log copies → Save settings.
+
+When the upload key changes, set `LOG_KEY` to the new value too. Redeploying the Worker's code keeps the secret
+(`keep_bindings: ["secret_text"]`).

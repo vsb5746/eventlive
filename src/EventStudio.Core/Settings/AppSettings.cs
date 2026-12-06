@@ -62,6 +62,12 @@ public sealed class AppSettings
     /// <summary>D-065: the bucket's public address guests read from, e.g. https://live-media.example.com.</summary>
     public string? CloudMediaUrl { get; set; }
 
+    /// <summary>
+    /// D-079: the logs Worker (e.g. https://eventstudio-logs.example.workers.dev). When set, a copy of the log files goes
+    /// to a private R2 bucket every minute, sent with the cloud upload key. Empty: no log copies.
+    /// </summary>
+    public string? CloudLogsUrl { get; set; }
+
     /// <summary>Upload speed from the ISP plan or a speed test, in Mbps (FR-NET-07 Mode A). 0 = unknown.</summary>
     public double UploadMbps { get; set; }
 
