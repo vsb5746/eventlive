@@ -152,7 +152,9 @@ with Remote Desktop.
 ## D. EventStudio (on the PC)
 
 1. Open Settings → **Control page**.
-   - Address: `https://control.mayilabel.com`
+   - Address: `https://eventstudio-control.vsb546.workers.dev`. Use the Worker's workers.dev address, **not**
+     control.mayilabel.com. Bot Fight Mode is on for the whole mayilabel.com zone and challenges this PC's calls
+     (403); workers.dev is outside the zone. Your phone still uses control.mayilabel.com.
    - Click **Save settings**.
 2. Click **Copy control key**. Paste it as the Worker's `CONTROL_KEY` secret (C3).
 3. Click **Test**. It should say "✅ The control page has the same key as this PC".

@@ -63,6 +63,8 @@ Tests: `node --test tools/cloudflare/control-worker.test.mjs`.
 
 Created 7 Dec 2026 (new resources only): KV namespace `eventstudio-control` (id `fa97069c91d84e7b9c76c28cb527de61`),
 Worker `eventstudio-control` with bindings `CONTROL` (that KV) and text `STUDIO_URL` = `https://live.mayilabel.com`,
-custom domain `control.mayilabel.com`. Added by the owner in the dashboard: text `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`,
+custom domain `control.mayilabel.com` (for the phone), and `eventstudio-control.vsb546.workers.dev` enabled for
+EventStudio's calls (`/api/check`, `/api/pin`): the zone's Bot Fight Mode challenges the PC's calls on the custom domain
+with 403, and that zone-wide setting is left as it is. Added by the owner in the dashboard: text `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`,
 `AZURE_SUBSCRIPTION_ID`, `AZURE_RESOURCE_GROUP`, `AZURE_VM_NAME`; secrets `AZURE_CLIENT_SECRET`, `CONTROL_KEY`.
 When redeploying the code through the API, keep them: metadata `keep_bindings: ["secret_text", "plain_text"]`.

@@ -341,6 +341,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         if (!Core.Media.CloudDeliveryConfig.TryHttps(ControlPageUrl, out var url)) return "❌ The control page address must start with https://";
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("EventStudio/" + (typeof(SettingsViewModel).Assembly.GetName().Version?.ToString(3) ?? "0"));
         try
         {
             using var req = new HttpRequestMessage(method, new Uri(url.AbsoluteUri.TrimEnd('/') + path));

@@ -138,8 +138,10 @@
       <TextBlock Style="{StaticResource H}" Text="Control page (turn this PC on and off from your phone)" />
       <TextBlock Style="{StaticResource Note}" TextWrapping="Wrap" MaxWidth="620" Margin="0,0,0,8"
                  Text="A page on Cloudflare that starts and stops this Azure PC, shows when the Studio is ready and opens the host page. Leave the address empty to keep it off." />
-      <TextBlock Text="Control page address" />
-      <TextBox Text="{Binding ControlPageUrl, UpdateSourceTrigger=PropertyChanged}" Width="420" HorizontalAlignment="Left" Margin="0,4,0,6" />
+      <TextBlock Text="Control Worker address (its workers.dev address, e.g. https://eventstudio-control.you.workers.dev)" />
+      <TextBox Text="{Binding ControlPageUrl, UpdateSourceTrigger=PropertyChanged}" Width="420" HorizontalAlignment="Left" Margin="0,4,0,2" />
+      <TextBlock Style="{StaticResource Note}" TextWrapping="Wrap" MaxWidth="620" Margin="0,0,0,6"
+                 Text="Use the workers.dev address here, not your own domain: Cloudflare's bot protection on your domain blocks this PC's calls. Your phone opens the page on your domain as usual." />
       <StackPanel Orientation="Horizontal" Margin="0,2,0,6">
         <Button Style="{StaticResource Btn}" Content="Copy control key" Command="{Binding CopyControlKeyCommand}" Padding="10,4" />
         <Button Style="{StaticResource Btn}" Content="Make a new key" Command="{Binding NewControlKeyCommand}" Padding="10,4" Margin="8,0,0,0" />
