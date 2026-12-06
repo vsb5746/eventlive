@@ -197,18 +197,26 @@
   }
 
   // Safari's own HLS player (iPhone/iPad): retry when the playlist isn't there yet or the stream hiccups.
+  // D-083 (review 0.13.0 item 5): like hls.js, the cloud gets 3 tries 2 s apart before this guest moves to the PC — just
+  // after Go Live (or just after the PC moved guests to the cloud) the cloud playlist may not be there yet. Safari's
+  // error doesn't say "404", so any error counts as one try.
   video.addEventListener('error', function () {
     if (useHlsJs || !nativeHls || !currentSrc) return;
-    if (useFallback()) return;
+    var cloudTry = onCloud() && ++cloudMissing <= 3;
+    if (!cloudTry && useFallback()) return;
     $('reconnecting').hidden = false;
     var src = currentSrc;
     setTimeout(function () {
       if (currentSrc !== src) return;
       video.src = src;
       play();
-    }, 3000);
+    }, cloudTry ? 2000 : 3000);
   });
-  video.addEventListener('playing', function () { if (!useHlsJs) $('reconnecting').hidden = true; });
+  video.addEventListener('playing', function () {
+    if (useHlsJs) return;
+    $('reconnecting').hidden = true;
+    cloudMissing = 0;
+  });
 
   // D-069: after a stall, wait for a few seconds of video before playing again. When the phone camera stops and starts
   // again the stream continues where it stopped, so the player sits at the newest chunk with nothing in hand and froze

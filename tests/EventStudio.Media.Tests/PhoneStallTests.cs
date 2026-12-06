@@ -66,4 +66,18 @@ public sealed class PhoneStallTests
         PhoneRelay.ShouldNotify(Sending, Sending with { MimeType = "H264" }, last, now).Should().BeTrue();
         PhoneRelay.ShouldNotify(Sending with { LastDataAt = null }, Sending, last, now).Should().BeTrue("video started");
     }
+
+    // D-081 (review 0.13.0 item 2): "ready" for the pipeline means a video track and data in the last 3 s.
+    [Fact]
+    public void The_phone_counts_as_sending_video_only_with_a_video_track_and_recent_data()
+    {
+        var now = Sending.LastDataAt!.Value.AddSeconds(1);
+        PhoneRelay.SendingVideo(Sending, now).Should().BeTrue();
+        PhoneRelay.SendingVideo(Sending, now.AddSeconds(5)).Should().BeFalse("connected but nothing for 6 s");
+        PhoneRelay.SendingVideo(Sending with { LastDataAt = null }, now).Should().BeFalse("no data yet");
+        PhoneRelay.SendingVideo(Sending with { MimeType = "Opus" }, now).Should().BeFalse("sound only");
+        PhoneRelay.SendingVideo(Sending with { MimeType = null }, now).Should().BeFalse();
+        PhoneRelay.SendingVideo(Sending with { Connected = false }, now).Should().BeFalse();
+        PhoneRelay.SendingVideo(Sending with { MimeType = "Opus + VP8" }, now).Should().BeTrue();
+    }
 }

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.13.1 — 2026-12-06 — Faster recovery after the iPhone pauses its camera
+
+- **iPhone camera pause:** when the iPhone pauses its camera for a moment (Control Center, a notification), the phone
+  now restarts only its camera and keeps the connection, so the stream on the PC carries on instead of restarting. If
+  the video doesn't come back within 4 seconds, it reconnects as before.
+- **Faster restart when the phone reconnects:** the PC no longer waits out its retry delay (up to 10 s) when the phone
+  comes back; it restarts as soon as video arrives, and it waits for video rather than just a connection.
+- **Safari guests stay closer to live** after a hiccup: the live playlist no longer keeps a longer chunk length for the
+  rest of the event after one long chunk.
+- **iPhone/iPad guests** retry the cloud video a few times right after Go Live instead of moving to the PC at once.
+
 ## 0.13.0 — 2026-12-06 — A copy of the logs in your Cloudflare account
 
 - **Log copies:** with a logs address in Settings → Cloud delivery, EventStudio keeps a copy of its log files in a

@@ -185,8 +185,14 @@
       mutedAt = 0;
       report('info: camera resumed after ' + Math.round(paused / 1000) + ' s');
       // After a pause of more than a moment the video often doesn't pick up again on the PC until the camera starts
-      // afresh (0.8.2 log: ~25 s until the PC asked). Restart it now: ~2 s gap instead (D-059).
-      if (paused > 2000 && wantCamera) { retryDelay = 500; reconnectSoon(true, 'restarting the camera after a pause of ' + Math.round(paused / 1000) + ' s'); }
+      // afresh (0.8.2 log: ~25 s until the PC asked; D-059). D-084 (review 0.13.0 item 1): only the camera starts
+      // afresh, on the open connection — the PC's FFmpeg keeps running (the 6 Dec log: it ran through the pause and
+      // only died when the phone tore the connection down). If no frames go out within 4 s, reconnect after all.
+      if (paused > 2000 && wantCamera) {
+        var why = 'restarting the camera after a pause of ' + Math.round(paused / 1000) + ' s';
+        if (pc && videoSender && pc.connectionState === 'connected' && !changing) changeCamera(why);
+        else { retryDelay = 500; reconnectSoon(true, why); }
+      }
     };
   }
   function currentVideo() { return stream && stream.getVideoTracks()[0]; }
@@ -338,9 +344,11 @@
 
   // Front/Back or quality: swap the camera picture on the open connection — no reconnect, the PC keeps going.
   // The old camera stops first (iPhone can't run two), so the picture pauses for a moment.
-  function changeCamera() {
+  // reason (D-084): the camera is restarted after an iPhone pause; check that video frames go out again.
+  function changeCamera(reason) {
     if (!wantCamera || !stream || changing) return;
     changing = true;
+    if (reason) report('info: ' + reason + ' (same connection)');
     var old = currentVideo();
     if (old) { old.onended = null; old.stop(); }
     navigator.mediaDevices.getUserMedia({ video: constraints(false).video }).then(function (s) {
@@ -359,11 +367,43 @@
       });
     }).then(function () {
       if (pc && pc.connectionState === 'connected') onConnected(pc);
+      if (reason) checkFramesResume(reason);
     }).catch(function (err) {
       report('camera change: ' + (err && err.message || err));
       warn('Could not switch the camera — restarting it.');
       reconnectSoon(true, 'camera switch failed');
     }).then(function () { changing = false; });
+  }
+
+  // Video frames sent so far on the open connection (null: unknown).
+  function framesSent(sender) {
+    return sender.getStats().then(function (stats) {
+      var frames = null;
+      stats.forEach(function (s) {
+        if (s.type !== 'outbound-rtp' || s.kind !== 'video') return;
+        var f = s.framesEncoded != null ? s.framesEncoded : s.framesSent;
+        if (f != null) frames = (frames || 0) + f;
+      });
+      return frames;
+    });
+  }
+
+  // D-084: after the camera restarts on the open connection, frames must go out again within 4 s, else reconnect.
+  var RESUME_CHECK_MS = 4000;
+  function checkFramesResume(reason) {
+    var peer = pc, sender = videoSender;
+    if (!peer || !sender) return;
+    framesSent(sender).then(function (before) {
+      setTimeout(function () {
+        if (peer !== pc || sender !== videoSender || !wantCamera) return; // reconnected or stopped meanwhile
+        framesSent(sender).then(function (after) {
+          if (before == null || after == null || after > before) { report('info: video frames resumed after ' + reason); return; }
+          report('stall: no video frames 4 s after ' + reason + ' — reconnecting');
+          retryDelay = 500;
+          reconnectSoon(true, 'no video after the camera restarted');
+        }).catch(function () { /* closed */ });
+      }, RESUME_CHECK_MS);
+    }).catch(function () { /* closed */ });
   }
 
   // WebRTC lowers quality on a weak connection by itself; tell the operator when it does.

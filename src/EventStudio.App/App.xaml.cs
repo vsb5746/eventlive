@@ -210,9 +210,19 @@ public partial class App : Application
             // stall with the phone still connected asks the phone to restart its camera.
             var live = _host.Services.GetRequiredService<LiveSessionService>();
             var relay = _host.Services.GetRequiredService<EventStudio.Media.Phone.PhoneRelay>();
-            live.SourceReady = kind => kind != EventStudio.Core.Media.SourceKind.Phone || relay.Status.Connected;
+            // D-081: "ready" means video is arriving, not just a connection.
+            live.SourceReady = kind => kind != EventStudio.Core.Media.SourceKind.Phone
+                || EventStudio.Media.Phone.PhoneRelay.SendingVideo(relay.Status, DateTimeOffset.UtcNow);
             live.SourceStalled += (_, kind) => { if (kind == EventStudio.Core.Media.SourceKind.Phone) relay.OnPipelineStalled(); };
-            relay.StatusChanged += live.SourceMayBeReady; // D-073: restart as soon as the phone is back
+            var phoneSession = relay.Status.ConnectedAt;
+            relay.StatusChanged += () =>
+            {
+                // D-082: a new phone session starts healing afresh (no leftover back-off); else D-073: restart when it's back.
+                var session = relay.Status.ConnectedAt;
+                if (relay.Status.Connected && session is not null && session != phoneSession) live.SourceReconnected();
+                else live.SourceMayBeReady();
+                phoneSession = session;
+            };
             var cloud = _host.Services.GetRequiredService<EventStudio.Media.Cloud.CloudMirror>(); // D-065
             live.Mirror = cloud;
             // Cloud usable or not any more: guests re-check /info and move to the PC or back to the cloud.
