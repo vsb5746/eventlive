@@ -10,7 +10,22 @@ public sealed record PhoneFeedStatus(
     DateTimeOffset? ConnectedAt,
     DateTimeOffset? LastDataAt,
     long BytesReceived,
-    bool FeedingPipeline);
+    bool FeedingPipeline)
+{
+    /// <summary>How recent the last data must be for the phone to count as sending (D-081).</summary>
+    public static readonly TimeSpan SendingWithin = TimeSpan.FromSeconds(3);
+
+    /// <summary>
+    /// D-081: the phone's video reaches the PC — connected, with a video track, and data arrived in the last
+    /// <see cref="SendingWithin"/>. The data counter covers sound too, so this can't prove pictures.
+    /// </summary>
+    public bool IsSendingVideo(DateTimeOffset now) =>
+        Connected && HasVideoTrack(MimeType) && LastDataAt is { } t && now - t <= SendingWithin;
+
+    public static bool HasVideoTrack(string? tracks) =>
+        tracks is not null && tracks.Split('+', StringSplitOptions.TrimEntries)
+            .Any(x => x is "H264" or "H265" or "VP8" or "VP9" or "AV1");
+}
 
 /// <summary>
 /// What the phone should send (D-061): with pass-through its video goes to guests as is, so the Studio's quality preset

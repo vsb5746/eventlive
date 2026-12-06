@@ -1,3 +1,4 @@
+using EventStudio.Core.Media;
 using EventStudio.Core.Phone;
 using EventStudio.Web.Engagement;
 using Microsoft.AspNetCore.SignalR;
@@ -25,7 +26,9 @@ public sealed class CameraHub(
     ViewerTracker viewers,
     IPhoneCameraController controller,
     IServiceProvider services,
-    WebServerOptions options) : Hub
+    WebServerOptions options,
+    GuestPlaybackTracker playback,
+    PhonePublisher publisher) : Hub
 {
     public static string Group(Guid eventId) => "cam:" + eventId.ToString("N");
 
@@ -49,6 +52,19 @@ public sealed class CameraHub(
         return new CameraSnapshot(t.Event.Title, t.Event.State.ToString().ToLowerInvariant(), viewers.Count(t.EventId),
             [.. recent.Select(ChatDto.From)], pinned is null ? null : ChatDto.From(pinned),
             services.GetService<IPhoneRelay>()?.Status, options.BusinessName, services.GetService<IPhoneRelay>()?.Limits);
+    }
+
+    /// <summary>
+    /// D-086: the health light for this phone's event — video reaching the PC, the live stream and cloud uploads, and
+    /// how the guests' players are doing. The phone asks every few seconds while its page is open.
+    /// </summary>
+    public async Task<HealthLight> Health()
+    {
+        var t = await RequireAsync();
+        var feed = services.GetService<IPhoneRelay>()?.Status;
+        var sending = feed is not null && publisher.IsFor(t.EventId) && feed.IsSendingVideo(DateTimeOffset.UtcNow);
+        var pc = services.GetService<IStreamHealthSource>()?.Read(t.EventId);
+        return StreamHealth.Compute(t.Event.State.ToString().ToLowerInvariant(), sending, pc, playback.Summary(t.EventId));
     }
 
     public async Task<string?> GoLive() => await controller.GoLiveAsync((await RequireAsync()).EventId, Context.ConnectionAborted);

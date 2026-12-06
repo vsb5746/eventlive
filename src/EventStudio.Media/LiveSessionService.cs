@@ -38,6 +38,7 @@ public sealed class LiveSessionService
     private StreamProfile? _profile;
     private CancellationTokenSource _healCts = new();
     private int _attempt;
+    private CancellationTokenSource? _backoffSkip; // D-082: cancelled to end a back-off wait early
     private DateTimeOffset _startedAt;
     private long _lastFrame;
     private DateTimeOffset _lastFrameAt;
@@ -84,6 +85,13 @@ public sealed class LiveSessionService
     public Guid? LiveEventId { get; private set; }
     public bool IsStreaming => _runner.IsRunning;
     public bool IsHealing => _healing;
+
+    /// <summary>D-086: FFmpeg is running and got new video frames in the last <see cref="FlowingWithin"/>.</summary>
+    public bool VideoFlowing => _runner.IsRunning && _lastFrame > 0 && DateTimeOffset.UtcNow - _lastFrameAt <= FlowingWithin;
+    private static readonly TimeSpan FlowingWithin = TimeSpan.FromSeconds(5);
+
+    /// <summary>D-086: FFmpeg is running but hasn't produced its first frame yet (within the startup time).</summary>
+    public bool VideoStarting => _runner.IsRunning && _lastFrame == 0 && DateTimeOffset.UtcNow - _startedAt < StartupTimeout;
     public bool MasterRecordingStopped => _masterStopped;
 
     /// <summary>No new frames for this long while running → treat as stalled (FR-SRC-09).</summary>
@@ -248,6 +256,8 @@ public sealed class LiveSessionService
         var attempt = ++_attempt;
         var delay = Backoff[Math.Min(attempt - 1, Backoff.Length - 1)];
         var token = _healCts.Token;
+        var skip = CancellationTokenSource.CreateLinkedTokenSource(token);
+        Interlocked.Exchange(ref _backoffSkip, skip)?.Dispose();
         Healing?.Invoke(eventId, attempt, delay, detail);
         _ = Task.Run(async () =>
         {
@@ -257,7 +267,8 @@ public sealed class LiveSessionService
             {
                 if (await SetStateIfAsync(eventId, EventState.Live, EventState.Paused)) _autoPaused = true;
             }
-            try { await Task.Delay(delay, token); }
+            try { await Task.Delay(delay, skip.Token); }
+            catch (OperationCanceledException) when (!token.IsCancellationRequested) { } // D-082: skipped, restart now
             catch (OperationCanceledException) { return; }
             await RestartAsync(eventId, token);
         }, CancellationToken.None);
@@ -338,6 +349,20 @@ public sealed class LiveSessionService
         {
             _gate.Release();
         }
+    }
+
+    /// <summary>
+    /// D-082 (review 0.13.0 item 3): a new phone session started. Healing starts afresh — the back-off goes back to its
+    /// first step and a back-off wait in progress ends now — so a phone that reconnects isn't kept waiting up to 10 s
+    /// because of earlier failures.
+    /// </summary>
+    public void SourceReconnected()
+    {
+        if (LiveEventId is null) return;
+        _attempt = 0;
+        try { Volatile.Read(ref _backoffSkip)?.Cancel(); }
+        catch (ObjectDisposedException) { }
+        SourceMayBeReady();
     }
 
     /// <summary>

@@ -45,6 +45,8 @@
         rotation lock (iPhone: Control Center 🔒 · Android: Auto-rotate on).
       </div>
       <div id="send-badge" class="badge" hidden><span class="dot"></span><span id="send-text">Sending</span></div>
+      <!-- D-086: are guests seeing video? Green / amber / red, worked out by the PC. Tap for the full line. -->
+      <button id="health" type="button" class="health" hidden aria-live="polite"><span class="dot"></span><span id="health-text"></span></button>
       <div class="stage-tools">
         <button id="flip" type="button" class="pill-btn" aria-label="Switch between front and back camera">Front / Back</button>
         <button id="mute" type="button" class="round" aria-label="Mute microphone">🎙</button>
@@ -66,6 +68,24 @@
       <button id="pause" type="button" class="btn warn" hidden>Be right back</button>
       <button id="end" type="button" class="btn danger" hidden>End event</button>
     </div>
+
+    <!-- D-087: a check of up to 20 s before going live. Never blocks: "Go live" works at any time. -->
+    <section id="preflight" class="preflight" hidden role="dialog" aria-modal="true" aria-labelledby="preflight-title">
+      <div class="preflight-card">
+        <h2 id="preflight-title">Before you go live</h2>
+        <p id="preflight-progress" class="preflight-progress">Checking… 20 s</p>
+        <ul class="preflight-list">
+          <li id="pf-upload"><span class="mark">…</span><b>Upload speed</b><span class="val">measuring…</span></li>
+          <li id="pf-battery"><span class="mark">…</span><b>Battery</b><span class="val">checking…</span></li>
+          <li id="pf-screen"><span class="mark">…</span><b>Screen stays on</b><span class="val">checking…</span></li>
+          <li id="pf-network"><span class="mark">…</span><b>Network</b><span class="val">checking…</span></li>
+        </ul>
+        <div class="preflight-actions">
+          <button id="preflight-cancel" type="button" class="btn ghost">Cancel</button>
+          <button id="preflight-go" type="button" class="btn go">Go live now</button>
+        </div>
+      </div>
+    </section>
 
     <details class="chat" id="chat-panel">
       <summary>Chat <span id="chat-count" class="count">0</span></summary>

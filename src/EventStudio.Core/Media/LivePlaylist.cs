@@ -19,6 +19,7 @@ public static class LivePlaylist
     /// The newest <paramref name="keep"/> chunks of a live playlist as a sliding-window playlist. Chunk sequence numbers
     /// (EXT-X-MEDIA-SEQUENCE, EXT-X-DISCONTINUITY-SEQUENCE) stay those of the full playlist, so players move seamlessly
     /// to the full playlist uploaded at End. EXT-X-PLAYLIST-TYPE:EVENT is dropped (an EVENT playlist may not lose chunks).
+    /// EXT-X-TARGETDURATION is that of the chunks in the window (D-080).
     /// </summary>
     public static string LiveWindow(string playlist, int keep)
     {
@@ -50,13 +51,40 @@ public static class LivePlaylist
         for (var i = 0; i < skip; i++)
             if (blocks[i].Contains("#EXT-X-DISCONTINUITY")) discontinuitySequence++;
         var sb = new StringBuilder();
-        foreach (var h in header) sb.Append(h).Append('\n');
+        var target = TargetDuration(blocks, skip);
+        foreach (var h in header)
+            sb.Append(target is { } t && h.StartsWith(TargetTag, StringComparison.Ordinal) ? TargetTag + t.ToString(System.Globalization.CultureInfo.InvariantCulture) : h).Append('\n');
         sb.Append("#EXT-X-MEDIA-SEQUENCE:").Append((mediaSequence + skip).ToString(System.Globalization.CultureInfo.InvariantCulture)).Append('\n');
         if (discontinuitySequence > 0)
             sb.Append("#EXT-X-DISCONTINUITY-SEQUENCE:").Append(discontinuitySequence.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append('\n');
         for (var i = skip; i < blocks.Count; i++)
             foreach (var l in blocks[i]) sb.Append(l).Append('\n');
         return sb.ToString();
+    }
+
+    private const string TargetTag = "#EXT-X-TARGETDURATION:";
+
+    /// <summary>
+    /// D-080 (review 0.13.0 item 4): the target duration of the chunks in the window — the longest, rounded to the
+    /// nearest second (RFC 8216 §4.3.3.1). FFmpeg's playlist keeps the longest chunk of the whole event, so one 3–4 s
+    /// chunk after a reconnect raised it for good, and Safari, which stays about three target durations behind live,
+    /// fell ~6 s further behind. Null when no chunk has a duration (the header's value is kept).
+    /// </summary>
+    private static int? TargetDuration(List<List<string>> blocks, int skip)
+    {
+        int? longest = null;
+        for (var i = skip; i < blocks.Count; i++)
+            foreach (var l in blocks[i])
+            {
+                if (!l.StartsWith("#EXTINF:", StringComparison.Ordinal)) continue;
+                var value = l.AsSpan(8);
+                var comma = value.IndexOf(',');
+                if (comma >= 0) value = value[..comma];
+                if (!double.TryParse(value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var d)) continue;
+                var rounded = Math.Max(1, (int)Math.Round(d, MidpointRounding.AwayFromZero));
+                longest = Math.Max(longest ?? 0, rounded);
+            }
+        return longest;
     }
 
     private static bool IsSegmentTag(string line) =>
