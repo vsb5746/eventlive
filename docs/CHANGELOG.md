@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.15.0 — 2026-12-06 — What guests actually see
+
+- **What guests actually see:** each guest page measures its own playback — time to the first picture, how often and
+  how long the picture stood still, cloud or PC, which player — and sends the totals to the PC every 30 seconds. The
+  Studio shows "38 watching, 2 buffering"; the log (and so the cloud log copies) gets one summary line a minute while
+  live, e.g. "first picture median 2.1 s, slowest 10% 5.8 s · stalled 0.4% of 40 min watched", and a summary of the
+  whole event after it ends. No personal data; the privacy notice template says so.
+- **Phone health light:** the phone asks the PC for the light only when something changed and stops asking once the
+  event has ended (no more errors in the log from a phone whose event is over).
+
 ## 0.14.0 — 2026-12-06 — A health light and a pre-flight check on the phone; faster recovery after camera pauses
 
 - **Health light on the phone camera page:** one green, amber or red light tells the person filming whether guests

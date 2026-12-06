@@ -58,13 +58,14 @@ public sealed class CameraHub(
     /// D-086: the health light for this phone's event — video reaching the PC, the live stream and cloud uploads, and
     /// how the guests' players are doing. The phone asks every few seconds while its page is open.
     /// </summary>
-    public async Task<HealthLight> Health()
+    public async Task<HealthLight?> Health()
     {
-        var t = await RequireAsync();
+        // No light (not an error) for a phone that lost access: an ask still on its way when the event ends is normal.
+        if (await AuthenticateAsync() is not { } t) return null;
         var feed = services.GetService<IPhoneRelay>()?.Status;
         var sending = feed is not null && publisher.IsFor(t.EventId) && feed.IsSendingVideo(DateTimeOffset.UtcNow);
         var pc = services.GetService<IStreamHealthSource>()?.Read(t.EventId);
-        return StreamHealth.Compute(t.Event.State.ToString().ToLowerInvariant(), sending, pc, playback.Summary(t.EventId));
+        return StreamHealth.Compute(t.Event.State, sending, pc, playback.Summary(t.EventId));
     }
 
     public async Task<string?> GoLive() => await controller.GoLiveAsync((await RequireAsync()).EventId, Context.ConnectionAborted);

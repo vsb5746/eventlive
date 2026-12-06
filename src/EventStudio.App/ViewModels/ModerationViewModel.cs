@@ -34,16 +34,22 @@ public sealed partial class ModerationViewModel : ObservableObject
 {
     private readonly ChatService _chat;
     private readonly ViewerTracker _viewers;
+    private readonly GuestPlaybackTracker _playback;
+    private readonly DispatcherTimer _bufferingTimer;
+    private int _buffering;
     private readonly EventService _events;
     private readonly EngagementStore _store;
     private readonly AppSettings _settings;
     private readonly AppPaths _paths;
     private readonly Dispatcher _ui = Dispatcher.CurrentDispatcher;
 
-    public ModerationViewModel(ChatService chat, ViewerTracker viewers, EventService events, EngagementStore store, AppSettings settings, AppPaths paths)
+    public ModerationViewModel(ChatService chat, ViewerTracker viewers, GuestPlaybackTracker playback, EventService events, EngagementStore store, AppSettings settings, AppPaths paths)
     {
         _chat = chat;
         _viewers = viewers;
+        _playback = playback;
+        // D-088: "2 buffering" next to the viewer count, from the guests' players (D-085/D-086); a cheap in-memory count.
+        _bufferingTimer = new DispatcherTimer(TimeSpan.FromSeconds(2), DispatcherPriority.Background, (_, _) => UpdateBuffering(), _ui);
         _events = events;
         _store = store;
         _settings = settings;
@@ -82,7 +88,15 @@ public sealed partial class ModerationViewModel : ObservableObject
     partial void OnViewerCountChanged(int value) => UpdateViewerText();
 
     private void UpdateViewerText() =>
-        ViewerText = $"👀 {ViewerCount} watching" + (_cap is { } c ? $" (limit {c})" : "");
+        ViewerText = $"👀 {ViewerCount} watching" + (_buffering > 0 ? $", {_buffering} buffering" : "") + (_cap is { } c ? $" (limit {c})" : "");
+
+    private void UpdateBuffering()
+    {
+        var n = EventId is { } id ? _playback.Summary(id).Buffering : 0;
+        if (n == _buffering) return;
+        _buffering = n;
+        UpdateViewerText();
+    }
 
     /// <summary>Switches the panel to an event (selected or live).</summary>
     public async Task ShowAsync(Guid? eventId)

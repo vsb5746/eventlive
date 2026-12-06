@@ -100,6 +100,7 @@ public static class GuestWebHost
         builder.Services.AddSingleton<ChatService>();
         builder.Services.AddSingleton<ViewerTracker>();
         builder.Services.AddSingleton<GuestPlaybackTracker>(); // D-086
+        builder.Services.AddHostedService<GuestQualityLog>(); // D-088
         builder.Services.AddSingleton<AcmeChallengeStore>();
         builder.Services.AddSingleton<ReachabilityProbe>();
         builder.Services.AddSingleton<CameraAccessService>();

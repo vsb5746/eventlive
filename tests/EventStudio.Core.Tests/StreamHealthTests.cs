@@ -1,3 +1,4 @@
+using EventStudio.Core.Events;
 using EventStudio.Core.Media;
 
 namespace EventStudio.Core.Tests;
@@ -7,15 +8,15 @@ public class StreamHealthTests
 {
     private static readonly PcStreamHealth Flowing = new(VideoArriving: true, Restarting: false, CloudUploading: true);
 
-    private static HealthLight Light(string state = "live", bool phone = true, PcStreamHealth? pc = null, int watching = 4, int buffering = 0) =>
+    private static HealthLight Light(EventState state = EventState.Live, bool phone = true, PcStreamHealth? pc = null, int watching = 4, int buffering = 0) =>
         StreamHealth.Compute(state, phone, pc ?? Flowing, new GuestPlayback(watching, buffering));
 
     [Fact]
     public void Before_going_live_the_light_shows_whether_video_reaches_the_PC()
     {
-        StreamHealth.Compute("scheduled", true, null, GuestPlayback.None).Should().Be(new HealthLight("green", "Video reaches the PC — ready to go live"));
-        StreamHealth.Compute("scheduled", false, null, GuestPlayback.None).Level.Should().Be("red");
-        StreamHealth.Compute("live", true, null, GuestPlayback.None).Level.Should().Be("green", "not live on this PC (yet)");
+        StreamHealth.Compute(EventState.Scheduled, true, null, GuestPlayback.None).Should().Be(new HealthLight("green", "Video reaches the PC — ready to go live"));
+        StreamHealth.Compute(EventState.Scheduled, false, null, GuestPlayback.None).Level.Should().Be("red");
+        StreamHealth.Compute(EventState.Live, true, null, GuestPlayback.None).Level.Should().Be("green", "not live on this PC (yet)");
     }
 
     [Fact]
@@ -30,11 +31,11 @@ public class StreamHealthTests
     }
 
     [Theory]
-    [InlineData("paused", true, true, false, true, 4, 0, "Paused — guests see “We'll be right back”")]
-    [InlineData("live", true, true, true, true, 4, 0, "The stream is restarting")]
-    [InlineData("live", true, true, false, false, 4, 0, "Cloud upload behind — guests watch from the PC")]
-    [InlineData("live", true, true, false, true, 6, 2, "2 of 6 guests buffering")]
-    public void Amber_when_something_needs_an_eye(string state, bool phone, bool video, bool restarting, bool cloud, int watching, int buffering, string text) =>
+    [InlineData(EventState.Paused, true, true, false, true, 4, 0, "Paused — guests see “We'll be right back”")]
+    [InlineData(EventState.Live, true, true, true, true, 4, 0, "The stream is restarting")]
+    [InlineData(EventState.Live, true, true, false, false, 4, 0, "Cloud upload behind — guests watch from the PC")]
+    [InlineData(EventState.Live, true, true, false, true, 6, 2, "2 of 6 guests buffering")]
+    public void Amber_when_something_needs_an_eye(EventState state, bool phone, bool video, bool restarting, bool cloud, int watching, int buffering, string text) =>
         Light(state, phone, new PcStreamHealth(video, restarting, cloud), watching, buffering).Should().Be(new HealthLight("amber", text));
 
     [Theory]
@@ -43,7 +44,7 @@ public class StreamHealthTests
     [InlineData(true, false, true, 4, 0, "No video — the stream is restarting")]
     [InlineData(true, true, false, 3, 3, "All 3 guests are stuck buffering")]
     public void Red_when_guests_get_no_video(bool phone, bool video, bool restarting, int watching, int buffering, string text) =>
-        Light("live", phone, new PcStreamHealth(video, restarting, true), watching, buffering).Should().Be(new HealthLight("red", text));
+        Light(EventState.Live, phone, new PcStreamHealth(video, restarting, true), watching, buffering).Should().Be(new HealthLight("red", text));
 
     [Fact]
     public void Amber_not_red_while_the_stream_starts()

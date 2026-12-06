@@ -29,6 +29,7 @@ public sealed class WebHostController(
     EngagementStore engagement,
     EventStudio.Web.Engagement.ChatService chat,
     EventStudio.Web.Engagement.ViewerTracker viewers,
+    EventStudio.Web.Engagement.GuestPlaybackTracker playback,
     EventStudio.Media.Phone.PhoneRelay phoneRelay,
     EventStudio.Core.Phone.IPhoneCameraController phoneControls,
     EventStudio.Media.Cloud.CloudMirror cloud,
@@ -84,6 +85,7 @@ public sealed class WebHostController(
                 b.Services.AddSingleton(engagement);
                 b.Services.AddSingleton(chat);     // shared with the desktop moderation panel
                 b.Services.AddSingleton(viewers);
+                b.Services.AddSingleton(playback); // D-088: the Studio shows how many are buffering
                 b.Services.AddSingleton<EventStudio.Core.Phone.IPhoneRelay>(phoneRelay); // FR-PHONE-03
                 b.Services.AddSingleton(phoneControls); // FR-PHONE-04
                 b.Services.AddSingleton<Core.Media.ICloudMedia>(cloud); // D-065

@@ -38,13 +38,18 @@ folders and run `EventStudio.exe` — also no administrator needed, same firewal
    opens in Safari (iPhone) or Chrome (Android). Allow the camera and microphone when asked. Scan the QR code rather
    than sending the link through a chat app.
 4. On the phone press **Start camera**. The Studio shows "Phone sending video" and the phone's picture.
-5. Press **Go live** — on the phone (it asks you to confirm consent) or on the PC.
+5. Press **Go live** — on the phone or on the PC. On the phone a **pre-flight check** runs first (up to 20 seconds):
+   upload speed, battery, whether the screen stays on, and the network. It explains any problem but never stops you:
+   press **Go live** when ready (it then asks you to confirm consent).
 6. **Send the phone's own video to guests** (on by default) passes the phone's picture straight to guests: best
    quality, very little load on the PC. The Studio's stream quality then sets what the phone sends.
 7. With the camera on, the phone shows the picture full screen; the buttons fade after a few seconds — tap the screen
    to bring them back.
 8. During the event the phone can also do **Be right back**, **End event**, see how many are watching, and delete/pin
    chat messages or post as the host.
+9. The **health light** on the phone tells you whether guests are seeing video: **green** = video flowing and guests
+   watching smoothly; **amber** = something to keep an eye on (starting, paused, restarting, cloud upload behind, or a
+   third of guests buffering); **red** = guests get no new video. Tap it for the reason.
 
 Tips: turn the phone **sideways** before pressing Start camera — guests watch a wide (16:9) picture, so an upright
 phone shows as a narrow strip with black sides. If the picture doesn't turn when you rotate the phone, switch off
@@ -150,7 +155,9 @@ Cost: free for normal use. Cloudflare's free tier covers about 10 million guest 
 
 ## During the event: chat, pause, viewers
 
-- The **Studio** shows how many guests are watching and the chat on the right.
+- The **Studio** shows how many guests are watching (and how many are buffering right now, e.g. "38 watching,
+  2 buffering") and the chat on the right. Guests' pages report how their playback went (time to the first picture,
+  stalls, cloud or PC — no personal data); the log gets one summary line a minute and one for the whole event.
   - **Delete** removes a message for everyone; **Mute** stops that guest posting (they can still watch); **Pin** keeps a
     message at the top of everyone's chat.
   - **Post as host** — your message is highlighted for guests.
