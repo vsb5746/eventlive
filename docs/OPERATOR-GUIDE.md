@@ -49,7 +49,8 @@ folders and run `EventStudio.exe` — also no administrator needed, same firewal
    chat messages or post as the host.
 9. The **health light** on the phone tells you whether guests are seeing video: **green** = video flowing and guests
    watching smoothly; **amber** = something to keep an eye on (starting, paused, restarting, cloud upload behind, or a
-   third of guests buffering); **red** = guests get no new video. Tap it for the reason.
+   third of guests buffering); **red** = guests get no new video (shown once it has lasted 3 seconds, so a brief
+   blip doesn't flash red). Tap it for the reason.
 
 Tips: turn the phone **sideways** before pressing Start camera — guests watch a wide (16:9) picture, so an upright
 phone shows as a narrow strip with black sides. If the picture doesn't turn when you rotate the phone, switch off

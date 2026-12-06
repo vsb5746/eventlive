@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.15.1 — 2026-12-07 — Fixes from the first test with guest measurements
+
+- **Guests stay on the cloud after a hiccup in the video:** a decoding error (for example right after the camera was
+  stopped and started again) no longer moves a guest from the cloud to the PC for 5 minutes. Only a cloud that can't
+  be reached does, and the log now says why ("players that left the cloud for the PC: …").
+- **No false red light:** the phone's light turns red only when the problem lasts at least 3 seconds, so a
+  second-long gap (seen after "Back live") no longer flashes red while guests watch smoothly.
+
 ## 0.15.0 — 2026-12-06 — What guests actually see
 
 - **What guests actually see:** each guest page measures its own playback — time to the first picture, how often and
