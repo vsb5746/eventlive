@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.17.0 — 2026-12-07 — Run everything from the control page
+
+- **Control page does it all:** a Studio tab (Azure PC, EventStudio "open and running", what's on air, Turn on/off)
+  and an Events tab: create events, share or copy guest links, change guest PINs, use this phone as the camera, or
+  send a camera link with QR code to another device.
+- **The host page on live.mayilabel.com is gone,** and so is "Host page on phone" in the Studio. Guests still watch
+  on live.mayilabel.com; the camera page's "‹ Control" link goes back to the control page.
+
 ## 0.16.0 — 2026-12-07 — Control page: turn the Studio PC on and off from your phone
 
 - **Control page (Pure Heart Event Live Management Studio):** a new phone page at your own address (e.g.

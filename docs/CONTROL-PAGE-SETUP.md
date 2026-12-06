@@ -4,8 +4,8 @@ The control page (**Pure Heart Event Live Management Studio**) is a phone page o
 
 - turn the Azure Studio PC on and off;
 - see whether the PC and EventStudio are ready;
-- open the host page signed in, to create events, use the phone as the camera, send a camera link to another device,
-  and change guest PINs.
+- manage events once EventStudio is running: create events, share guest links, change guest PINs, use the phone as
+  the camera, and send a camera link to another device (D-092: the PC's own host page is gone).
 
 | Piece | Value |
 |---|---|
@@ -175,7 +175,7 @@ Every phone is signed out. If the PC is off, turn it on from the Azure portal fi
 | Off | The VM is deallocated, so no compute cost |
 | Turning on… | Azure is starting the VM (1–2 minutes) |
 | Studio starting… | Windows is up; waiting for EventStudio to answer at live.mayilabel.com |
-| Ready | EventStudio answers. **Open Studio** opens the host page, signed in with a one-time link (one tap) |
+| Ready | EventStudio is open and running. The **Events** tab works |
 | Turning off… | Azure is releasing the VM |
 
 **Turn off while an event is live:** the page names the event and asks again ("Turn off anyway"). The Worker also

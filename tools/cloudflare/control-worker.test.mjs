@@ -6,7 +6,8 @@ import worker, { _test } from './control-worker.js';
 
 const ORIGIN = 'https://control.example.com';
 const KEY = 'k'.repeat(64);
-let kv, power, studio, calls;
+let kv, power, studio, calls, pcCalls;
+const EID = '0d5c6f9e-1b2a-4c3d-8e9f-a0b1c2d3e4f5';
 
 function env() {
   return {
@@ -21,7 +22,7 @@ function env() {
 }
 
 beforeEach(() => {
-  kv = new Map(); power = 'deallocated'; studio = null; calls = [];
+  kv = new Map(); power = 'deallocated'; studio = null; calls = []; pcCalls = [];
   _test.resetAzureToken();
   globalThis.fetch = async (url, opts = {}) => {
     const u = String(url);
@@ -34,8 +35,13 @@ beforeEach(() => {
     }
     if (u.startsWith('https://live.example.com/')) {
       assert.equal(opts.headers.Authorization, 'Bearer ' + KEY);
+      assert.equal(opts.headers['X-Control-Home'], ORIGIN);
       if (!studio) throw new TypeError('fetch failed');
-      if (u.endsWith('/control/host-link')) return Response.json({ url: 'https://live.example.com/host/login/abc' });
+      pcCalls.push({ method: opts.method, path: new URL(u).pathname, body: opts.body ? JSON.parse(opts.body) : undefined });
+      if (u.endsWith('/control/events') && opts.method === 'GET') return Response.json({ events: [{ id: EID, title: 'Wedding' }] });
+      if (u.endsWith('/control/events')) return Response.json({ id: EID, title: JSON.parse(opts.body).title }, { status: 201 });
+      if (u.endsWith('/pin')) return JSON.parse(opts.body).pin === '12' ? Response.json({ error: 'PIN must be 4–8 digits.' }, { status: 400 }) : Response.json({ id: EID, pin: JSON.parse(opts.body).pin });
+      if (u.endsWith('/camera-link')) return Response.json({ url: 'https://live.example.com/camera/pair/abc', qr: 'data:image/png;base64,AA', minutes: 10 });
       return Response.json(studio);
     }
     throw new Error('unexpected fetch ' + u);
@@ -113,12 +119,26 @@ test('status walks off → waiting → ready, and Off is refused while live unle
   assert.ok(calls.some((c) => c.includes('/virtualMachines/vm/deallocate?')));
 });
 
-test('Open Studio returns the PC\'s one-time host sign-in link', async () => {
+test('events are passed to EventStudio, with its answers and errors', async () => {
   const cookie = await signIn();
-  assert.equal((await req('POST', '/api/host', { cookie, body: {} })).status, 503);
+  assert.equal((await req('GET', '/api/events', { cookie })).status, 503); // PC not answering
   studio = { studio: 'ready' };
-  const r = await req('POST', '/api/host', { cookie, body: {} });
-  assert.equal((await r.json()).url, 'https://live.example.com/host/login/abc');
+  assert.equal((await req('GET', '/api/events')).status, 401); // needs the session
+  assert.equal((await (await req('GET', '/api/events', { cookie })).json()).events[0].title, 'Wedding');
+
+  const made = await req('POST', '/api/events', { cookie, body: { title: 'Asha', type: 'Birthday', durationMin: 120, pin: '2468', extra: 'x' } });
+  assert.equal(made.status, 201);
+  assert.deepEqual(pcCalls.at(-1).body, { title: 'Asha', type: 'Birthday', startsAt: null, durationMin: 120, pin: '2468' });
+  assert.equal((await req('POST', '/api/events', { cookie, body: {} })).status, 400);
+  assert.equal((await req('POST', '/api/events', { cookie, body: { title: 'x' }, origin: 'https://evil.example' })).status, 403);
+
+  assert.equal((await (await req('POST', `/api/events/${EID}/pin`, { cookie, body: { pin: '9876' } })).json()).pin, '9876');
+  const bad = await req('POST', `/api/events/${EID}/pin`, { cookie, body: { pin: '12' } });
+  assert.equal(bad.status, 400);
+  assert.match((await bad.json()).error, /4–8/);
+  assert.equal((await (await req('POST', `/api/events/${EID}/camera-link`, { cookie, body: {} })).json()).url, 'https://live.example.com/camera/pair/abc');
+  assert.equal((await req('POST', '/api/events/not-a-guid/pin', { cookie, body: {} })).status, 404);
+  assert.equal((await req('POST', '/api/host', { cookie, body: {} })).status, 404); // the old host page sign-in is gone
 });
 
 test('a missing Azure setting is named on the page', async () => {

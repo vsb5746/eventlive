@@ -86,7 +86,9 @@
       $('view-message').hidden = true;
       $('view-camera').hidden = false;
       $('event-title').textContent = res.body.title;
-      $('host-link').hidden = !res.body.host;
+      // D-092: back to the control page (its address, as its Worker last told the PC).
+      if (res.body.home) $('host-link').href = res.body.home;
+      $('host-link').hidden = !res.body.home;
       // Leaving this page ends the phone's video: while on air, guests would see "We'll be right back" (0.10.1).
       $('host-link').addEventListener('click', function (e) {
         if (!wantCamera || !(state === 'live' || state === 'paused')) return;

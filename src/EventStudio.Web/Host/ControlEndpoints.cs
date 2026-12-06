@@ -1,21 +1,30 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using EventStudio.Core.Events;
 using EventStudio.Core.Security;
 using EventStudio.Data;
+using EventStudio.Web.Camera;
 using Microsoft.Extensions.Logging;
 
 namespace EventStudio.Web.Host;
 
 /// <summary>
-/// D-090: the two routes the control page's Worker (<c>tools/cloudflare/control-worker.js</c>) calls on this PC, with
-/// <c>Authorization: Bearer &lt;control key&gt;</c>, HTTPS only: "is Studio up, is anything on air?" and "a one-time host
-/// page sign-in link". Nothing else; the PC's admin functions stay off the web (SEC-01, as D-062).
+/// D-090/D-092: the routes the control page's Worker (<c>tools/cloudflare/control-worker.js</c>) calls on this PC, with
+/// <c>Authorization: Bearer &lt;control key&gt;</c>, HTTPS only. The control page is the only admin page outside the PC:
+/// status, events (list, create, guest PIN) and camera pairing links. Editing or deleting events, moderation, recordings
+/// and settings stay on the PC (SEC-01; D-092 replaced the cookie-based host page of D-062).
 /// </summary>
 public static class ControlEndpoints
 {
     /// <summary>Name of the control key in the secret store (SEC-09).</summary>
     public const string SecretName = "control-key";
+
+    /// <summary>Header the Worker sends with its own public address, for the camera page's "‹ Control" link.</summary>
+    public const string HomeHeader = "X-Control-Home";
+
+    public sealed record CreateEventRequest(string? Title, string? Type, DateTimeOffset? StartsAt, int? DurationMin, string? Pin);
+    public sealed record PinRequest(string? Pin);
 
     /// <summary>The control key (64 hex characters), made on first use.</summary>
     public static string Key(ISecretStore secrets) =>
@@ -50,14 +59,15 @@ public static class ControlEndpoints
             ctx.Response.Headers.CacheControl = "no-store";
             if (!IsAuthorized(ctx, options.ControlKey()))
             {
-                ctx.RequestServices.GetRequiredService<ILogger<HostAccessService>>()
+                ctx.RequestServices.GetRequiredService<ILogger<ControlHome>>()
                     .LogWarning("Control page request refused: missing or wrong control key ({Path})", ctx.Request.Path);
                 return Results.StatusCode(StatusCodes.Status401Unauthorized);
             }
+            ctx.RequestServices.GetRequiredService<ControlHome>().Remember(ctx.Request.Headers[HomeHeader].ToString());
             return await next(fc);
         });
 
-        // What the control page shows next to the VM's power state: Studio is ready, and what is live.
+        // Next to the VM's power state: EventStudio is open and answering, and what is live.
         api.MapGet("/status", async (EventService events, CancellationToken ct) =>
         {
             var onAir = await events.GetOnAirAsync(ct);
@@ -72,11 +82,109 @@ public static class ControlEndpoints
             });
         });
 
-        // A one-time host page sign-in link (D-062), the same as the PC's "Host page on phone" button.
-        api.MapPost("/host-link", (HttpContext ctx, HostAccessService hosts, ILogger<HostAccessService> log) =>
+        api.MapGet("/events", async (HttpContext ctx, EventService events, CancellationToken ct) =>
         {
-            log.LogInformation("Control page asked for a host page sign-in link");
-            return Results.Json(new { url = $"https://{ctx.Request.Host}/host/login/{hosts.CreateLoginCode()}" });
+            var list = new List<object>();
+            foreach (var e in (await events.ListAsync(EventFilter.All, null, ct))
+                         .Where(e => e.State is not (EventState.Ended or EventState.Archived))
+                         .OrderBy(e => e.State is EventState.Live or EventState.Paused ? 0 : 1).ThenBy(e => e.StartsAtUtc).Take(50))
+                list.Add(await EventJson(ctx, events, e, ct));
+            return Results.Json(new { events = list });
         });
+
+        api.MapPost("/events", async (CreateEventRequest req, HttpContext ctx, EventService events, ILogger<ControlHome> log, CancellationToken ct) =>
+        {
+            var type = Enum.TryParse<EventType>(req.Type, ignoreCase: true, out var t) && Enum.IsDefined(t) ? t : EventType.Other;
+            var pin = string.IsNullOrWhiteSpace(req.Pin) ? null : req.Pin.Trim();
+            try
+            {
+                var e = await events.CreateAsync(new LiveEvent
+                {
+                    Title = req.Title ?? "",
+                    Type = type,
+                    StartsAtUtc = (req.StartsAt ?? DateTimeOffset.UtcNow).UtcDateTime,
+                    TimeZoneId = EventText.SystemIanaZoneId(),
+                    DurationMin = Math.Clamp(req.DurationMin ?? 180, 15, 24 * 60),
+                }, pin, ct);
+                log.LogInformation("Control page created event {EventId}", e.Id);
+                return Results.Json(await EventJson(ctx, events, e, ct), statusCode: StatusCodes.Status201Created);
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.Json(new { error = ex.Message }, statusCode: StatusCodes.Status400BadRequest);
+            }
+        });
+
+        // Change or remove the guest link's PIN (FR-EVT-04), as in the Studio. Guests must enter the new PIN.
+        api.MapPost("/events/{id:guid}/pin", async (Guid id, PinRequest req, HttpContext ctx, EventService events,
+            ILogger<ControlHome> log, CancellationToken ct) =>
+        {
+            if (await Open(events, id, ct) is not { } e) return Ended();
+            var pin = string.IsNullOrWhiteSpace(req.Pin) ? null : req.Pin.Trim();
+            try
+            {
+                await events.SetPinAsync(e.Id, pin, ct);
+            }
+            catch (ArgumentException ex) { return Results.Json(new { error = ex.Message }, statusCode: StatusCodes.Status400BadRequest); }
+            catch (KeyNotFoundException) { return Results.Json(new { error = "This event has no guest link." }, statusCode: StatusCodes.Status409Conflict); }
+            log.LogInformation("Control page {Change} the guest link PIN of {EventId}", pin is null ? "removed" : "changed", e.Id);
+            return Results.Json(await EventJson(ctx, events, e, ct));
+        });
+
+        // A camera pairing link (FR-PHONE-01), the same single-use link and QR as the Studio's: for this phone (the control
+        // page opens it) or another device. Works once, for 10 minutes; the phone confirms with a tap (D-057).
+        api.MapPost("/events/{id:guid}/camera-link", async (Guid id, HttpContext ctx, EventService events, CameraAccessService cameras,
+            ILogger<ControlHome> log, CancellationToken ct) =>
+        {
+            if (await Open(events, id, ct) is not { } e) return Ended();
+            var url = $"https://{ctx.Request.Host}/camera/pair/{cameras.CreatePairingCode(e.Id)}";
+            log.LogInformation("Control page made a camera link for {EventId}", e.Id);
+            return Results.Json(new
+            {
+                url,
+                qr = "data:image/png;base64," + Convert.ToBase64String(EventService.QrPng(url, 8)),
+                minutes = (int)CameraAccessService.PairingLifetime.TotalMinutes,
+            });
+        });
+    }
+
+    private static async Task<LiveEvent?> Open(EventService events, Guid id, CancellationToken ct) =>
+        await events.GetAsync(id, ct) is { } e && e.State is not (EventState.Ended or EventState.Archived or EventState.Deleted) ? e : null;
+
+    private static IResult Ended() => Results.Json(new { error = "This event has ended." }, statusCode: StatusCodes.Status404NotFound);
+
+    private static async Task<object> EventJson(HttpContext ctx, EventService events, LiveEvent e, CancellationToken ct)
+    {
+        var access = await events.GetActiveAccessAsync(e.Id, AccessKind.View, ct);
+        var baseUrl = $"https://{ctx.Request.Host}";
+        return new
+        {
+            id = e.Id,
+            title = e.Title,
+            type = e.Type.ToString(),
+            state = e.State.ToString().ToLowerInvariant(),
+            startsAt = DateTime.SpecifyKind(e.StartsAtUtc, DateTimeKind.Utc).ToString("O", CultureInfo.InvariantCulture),
+            durationMin = e.DurationMin,
+            guestUrl = access is null ? null : events.LinkUrl(baseUrl, e, access),
+            pin = access is null ? null : events.PinFor(access),
+        };
+    }
+}
+
+/// <summary>
+/// D-092: the control page's public address, as its Worker last sent it (<see cref="ControlEndpoints.HomeHeader"/>), so
+/// the camera page can link back to it. Only https addresses are kept; set only by requests with the control key.
+/// </summary>
+public sealed class ControlHome
+{
+    private volatile string? _url;
+
+    public string? Url => _url;
+
+    public void Remember(string? value)
+    {
+        if (string.IsNullOrEmpty(value) || value.Length > 200) return;
+        if (Uri.TryCreate(value, UriKind.Absolute, out var u) && u.Scheme == Uri.UriSchemeHttps && u.AbsolutePath == "/" && u.Query.Length == 0)
+            _url = u.GetLeftPart(UriPartial.Authority);
     }
 }
