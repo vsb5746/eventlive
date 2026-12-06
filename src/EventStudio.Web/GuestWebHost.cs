@@ -104,7 +104,7 @@ public static class GuestWebHost
         builder.Services.AddSingleton<AcmeChallengeStore>();
         builder.Services.AddSingleton<ReachabilityProbe>();
         builder.Services.AddSingleton<CameraAccessService>();
-        builder.Services.AddSingleton<EventStudio.Web.Host.HostAccessService>();
+        builder.Services.AddSingleton<EventStudio.Web.Host.ControlHome>(); // D-092
         builder.Services.AddSingleton<CameraNotifier>();
         builder.Services.AddSingleton<PhonePublisher>();
         configure?.Invoke(builder);
@@ -149,8 +149,7 @@ public static class GuestWebHost
         app.MapHub<GuestHub>("/hubs/guest");
         app.MapCameraEndpoints(options);
         app.MapHub<CameraHub>("/hubs/camera");
-        EventStudio.Web.Host.HostEndpoints.MapHostEndpoints(app, options);
-        EventStudio.Web.Host.ControlEndpoints.MapControlEndpoints(app, options); // D-090
+        EventStudio.Web.Host.ControlEndpoints.MapControlEndpoints(app, options); // D-090/D-092
         return app;
     }
 }

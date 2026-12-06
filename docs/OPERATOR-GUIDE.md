@@ -59,6 +59,12 @@ Use the back camera (**Front / Back** switches), plug it into a charger or power
 the screen on. If the phone loses signal or you switch apps, guests see "We'll be right back" and the stream returns
 when the page is open again. **Disconnect phone** on the PC stops the phone at once (pair again to reconnect).
 
+**Controls while filming.** Once the camera is on, the phone shows just the picture. Tap it to bring up the top bar,
+then tap **☰ Controls** for everything: Stop camera, Go live, Be right back, End event, Front / Back, Mic, quality,
+Music and Chat. The menu closes after Go live, Be right back or End. Tap the picture to close the menu, and tap it
+again to hide the bar. The bar hides by itself after a few seconds. Sideways, the menu opens in two columns, so it fits
+the screen.
+
 **Phones need a secure address.** Phones only allow the camera on `https://` pages, so set up your domain first
 (**Settings → Internet access**). Until then the phone page explains this instead of opening the camera.
 
@@ -81,24 +87,27 @@ Optional: on the phone, "Add to Home Screen" gives the camera page an app icon.
    30 minutes. Afterwards look at the log (Settings → Open logs folder) for "video connection closed by the phone" and
    "Self-healing" lines — each one says why.
 
-## Set up and go live from your phone (host page)
+## Run everything from your phone (control page)
 
-1. In EventStudio on the PC, **Studio → Host page on phone**. A QR code and link appear (works once, for 10 minutes).
-2. Scan it with **your own** phone and tap **Sign in on this device**. The phone stays signed in for 30 days.
-3. On the host page: **Create event** (title, type, start, hours, optional PIN). Each event shows its guest link and
-   PIN — **Share guest link** opens the phone's share sheet (WhatsApp, Messages…), **Copy link** copies it.
-4. **Use this phone as the camera** opens the camera page for that event: **Start camera**, then **Go live**.
-   **‹ Events** goes back to the host page.
-5. **Camera on another device** shows a one-time link and QR code (10 minutes) for a second phone or tablet to film.
-   **Change PIN** changes, adds or removes the guest link's PIN; guests who already opened the page must enter the new one.
-6. Lost the phone or lent it out? On the PC press **Sign out all phones**.
+Open `https://control.mayilabel.com` on your phone (add it to the Home Screen) and sign in with the control PIN
+(set in EventStudio → Settings → Control page). Two tabs at the bottom:
 
-**Without going to the PC at all:** the control page (`https://control.mayilabel.com`, PIN set in Settings → Control
-page) turns the Azure Studio PC on, shows **Ready** once EventStudio is running, and **Open Studio** signs this phone in
-to the host page. Turn the PC off from there after the event. One-time setup: docs/CONTROL-PAGE-SETUP.md.
+**Studio**
+- **Turn on** starts the Azure Studio PC. The page walks through Off → Turning on → Studio starting → Ready.
+- Three checks: **Azure PC** (on/off), **EventStudio** ("Open and running" with its version), **On air** (what is live).
+- **Turn off** when you're done (it releases the PC, so it costs nothing). If an event is live it asks first.
 
-The PC must stay on with EventStudio open (it does the streaming); the host page needs your domain set up (https).
-Editing or deleting events, moderation settings and recordings stay on the PC.
+**Events** (once EventStudio shows Ready)
+1. **＋ New event**: title, type, hours, start, optional guest PIN.
+2. Each event shows its guest link (tap to copy) and PIN.
+   - **Share link** opens the phone's share sheet (WhatsApp, Messages…).
+   - **✱ PIN** changes, adds or removes the guest PIN; guests who already opened the page must enter the new one.
+3. **Use this phone as the camera** opens the camera page for that event (tap **Use this phone**), then
+   **Start camera** and **Go live**. **‹ Control** goes back to the control page.
+4. **⇄ Another device** shows a one-time camera link and QR code (10 minutes) for a second phone or tablet.
+
+Editing or deleting events, moderation settings and recordings stay on the PC. Guests still watch on
+live.mayilabel.com, and the camera page is there too: the video goes straight from the phone to the PC.
 
 ## Let guests watch from anywhere (one-time setup)
 

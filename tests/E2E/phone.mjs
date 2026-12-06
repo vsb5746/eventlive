@@ -12,10 +12,18 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const result = { pairUrl, guestUrl, channel, ok: false, steps: [] };
 const step = s => { result.steps.push(s); console.log('[phone]', s); };
 const logs = [];
-// D-059: with the camera on, the page's controls fade after a few seconds; a person taps the picture to bring them
-// back, then taps the button. The first tap only shows the controls.
+// D-059/D-093: with the camera on, the controls are in the "Controls" drop-down and the bar fades after a few seconds.
+// A person taps the picture to bring the bar back (the first tap only shows it), opens the menu, then taps the button.
 async function tap(page, selector) {
-  await page.mouse.click(4, 4);
+  const ui = await page.evaluate(sel => {
+    const b = document.body, el = document.querySelector(sel);
+    return { immersive: b.classList.contains('immersive'), hidden: b.classList.contains('ui-hidden'),
+      menuOpen: b.classList.contains('menu-open'), inMenu: !!(el && el.closest('#menu')) };
+  }, selector);
+  if (ui.immersive) {
+    if (ui.hidden) await page.mouse.click(4, 400); // the bare picture, left edge, below the top bar
+    if (ui.inMenu && !ui.menuOpen) await page.click('#menu-btn');
+  }
   await page.click(selector);
 }
 
@@ -96,7 +104,7 @@ try {
   step('guest playing');
 
   // 5. Host message from the phone reaches the guest.
-  await tap(phone, '#chat-panel summary');
+  await tap(phone, '#chat-open'); // D-093: the chat opens from the Controls menu
   await phone.fill('#host-input', 'Hello from the phone camera!');
   await tap(phone, '#host-form button');
   await guest.waitForFunction(() => document.body.textContent.includes('Hello from the phone camera!'), null, { timeout: 15_000 });

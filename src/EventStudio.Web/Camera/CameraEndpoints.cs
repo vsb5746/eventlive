@@ -59,7 +59,7 @@ internal static class CameraEndpoints
                 : Results.Json(new
                 {
                     paired = true, title = t.Event.Title, state = t.Event.State.ToString().ToLowerInvariant(), accent = t.Event.AccentColor,
-                    host = ctx.RequestServices.GetRequiredService<EventStudio.Web.Host.HostAccessService>().IsHost(ctx), // D-062: link back to the host page
+                    home = ctx.RequestServices.GetRequiredService<EventStudio.Web.Host.ControlHome>().Url, // D-092: link back to the control page
                 });
         });
 

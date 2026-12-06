@@ -1,7 +1,7 @@
 // Pure Heart Event Live Management Studio — control page (D-090).
 //
 // A phone page on Cloudflare that turns the Azure PC on and off, shows when EventStudio is ready, and opens the
-// host page (D-062) signed in. Sign-in with a PIN set from EventStudio (Settings → Control page). The page, its
+// event tools (D-092: create events, guest PINs, camera links) through EventStudio on the PC. Sign-in with a PIN set from EventStudio (Settings → Control page). The page, its
 // script and its style are served by this Worker (strict CSP: no inline script or style, nothing from elsewhere).
 //
 // Bindings (Workers → Settings → Variables and Secrets / Bindings):
@@ -74,27 +74,39 @@ async function route(request, env) {
   if (!(await validSession(request, env, pinRecord))) return json({ error: 'Sign in again.' }, 401);
 
   if (path === '/api/session' && method === 'GET') return json({ ok: true, brand: BRAND });
-  if (path === '/api/status' && method === 'GET') return json(await status(env));
+  if (path === '/api/status' && method === 'GET') return json(await status(env, url));
   if (path === '/api/vm/start' && method === 'POST') {
     await azure(env, 'POST', '/start');
     return json({ ok: true });
   }
   if (path === '/api/vm/stop' && method === 'POST') {
     const body = await readJson(request) || {};
-    const studio = await studioStatus(env);
+    const studio = await studioStatus(env, url);
     if (studio && studio.onAir && body.force !== true)
       return json({ error: `"${studio.onAir.title}" is live. Turning off ends it for guests.`, onAir: studio.onAir }, 409);
     await azure(env, 'POST', '/deallocate');
     return json({ ok: true });
   }
-  if (path === '/api/host' && method === 'POST') {
-    const r = await studioFetch(env, 'POST', '/control/host-link');
-    if (!r || !r.ok) return json({ error: 'EventStudio is not answering yet. Wait until it shows Ready.' }, 503);
-    const d = await r.json();
-    const studio = new URL(env.STUDIO_URL);
-    const link = new URL(d.url);
-    if (link.origin !== studio.origin || !link.pathname.startsWith('/host/login/')) return json({ error: 'Unexpected answer from EventStudio.' }, 502);
-    return json({ url: link.href });
+
+  // ---- events: passed to EventStudio on the PC (D-092) ----
+  if (path === '/api/events' && method === 'GET') return relay(env, url, 'GET', '/control/events');
+  if (path === '/api/events' && method === 'POST') {
+    const b = await readJson(request);
+    if (!b || typeof b.title !== 'string') return json({ error: 'Give the event a title.' }, 400);
+    return relay(env, url, 'POST', '/control/events', {
+      title: b.title.slice(0, 200), type: typeof b.type === 'string' ? b.type.slice(0, 20) : 'Other',
+      startsAt: typeof b.startsAt === 'string' ? b.startsAt.slice(0, 40) : null,
+      durationMin: Number.isFinite(b.durationMin) ? b.durationMin : 180,
+      pin: typeof b.pin === 'string' && b.pin ? b.pin.slice(0, 8) : null,
+    });
+  }
+  const m = /^\/api\/events\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(pin|camera-link)$/.exec(path);
+  if (m && method === 'POST') {
+    if (m[2] === 'pin') {
+      const b = await readJson(request) || {};
+      return relay(env, url, 'POST', `/control/events/${m[1]}/pin`, { pin: typeof b.pin === 'string' && b.pin ? b.pin.slice(0, 8) : null });
+    }
+    return relay(env, url, 'POST', `/control/events/${m[1]}/camera-link`, {});
   }
   return json({ error: 'Not found.' }, 404);
 }
@@ -175,12 +187,12 @@ function sameOrigin(request, url) {
 
 // ---------------------------------------------------------------- status
 
-async function status(env) {
+async function status(env, url) {
   const view = await azure(env, 'GET', '/instanceView');
   const codes = (view.statuses || []).map((s) => s.code || '');
   const power = (codes.find((c) => c.startsWith('PowerState/')) || 'PowerState/unknown').slice('PowerState/'.length);
   let studio = null;
-  if (power === 'running') studio = await studioStatus(env);
+  if (power === 'running') studio = await studioStatus(env, url);
   const phase =
     power === 'running' ? (studio ? 'ready' : 'waiting')
       : power === 'starting' ? 'starting'
@@ -189,22 +201,34 @@ async function status(env) {
   return { phase, power, studio, checkedAt: new Date().toISOString() };
 }
 
-async function studioStatus(env) {
-  const r = await studioFetch(env, 'GET', '/control/status');
+async function studioStatus(env, url) {
+  const r = await studioFetch(env, url, 'GET', '/control/status');
   if (!r || !r.ok) return null;
   try { return await r.json(); } catch { return null; }
 }
 
-async function studioFetch(env, method, path) {
+async function studioFetch(env, url, method, path, body) {
   try {
+    const headers = { Authorization: 'Bearer ' + env.CONTROL_KEY, 'X-Control-Home': url.origin };
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
     return await fetch(new URL(path, env.STUDIO_URL), {
-      method,
-      headers: { Authorization: 'Bearer ' + env.CONTROL_KEY },
-      signal: AbortSignal.timeout(5000),
+      method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(10000),
     });
   } catch {
     return null; // PC off, starting, or EventStudio not running yet
   }
+}
+
+/** Passes a request to EventStudio and its answer (JSON, status) back to the page. */
+async function relay(env, url, method, path, body) {
+  const r = await studioFetch(env, url, method, path, body);
+  if (!r) return json({ error: 'EventStudio is not answering. Check the Studio tab: it must show Ready.' }, 503);
+  if (r.status === 401) return json({ error: 'EventStudio refused the control key. Set CONTROL_KEY again from Settings → Control page.' }, 502);
+  // An unknown route on an older EventStudio answers 404 with no JSON.
+  const data = await r.json().catch(() => ({ error: r.status === 404
+    ? 'Update EventStudio on the PC to 0.17.0 or later to manage events here.'
+    : 'Unexpected answer from EventStudio (' + r.status + ').' }));
+  return json(data, r.status);
 }
 
 // ---------------------------------------------------------------- Azure
@@ -270,7 +294,7 @@ async function readJson(request) {
 function withHeaders(response) {
   const r = new Response(response.body, response);
   r.headers.set('Content-Security-Policy',
-    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; manifest-src 'self'; " +
+    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; " +
     "base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
   r.headers.set('Strict-Transport-Security', 'max-age=31536000');
   r.headers.set('X-Content-Type-Options', 'nosniff');
@@ -306,8 +330,9 @@ const PAGE = `<!doctype html>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="robots" content="noindex, nofollow">
-  <meta name="theme-color" content="#0b0c1a">
+  <meta name="theme-color" content="#07081a">
   <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Pure Heart Live">
   <title>${BRAND}</title>
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
@@ -322,14 +347,14 @@ const PAGE = `<!doctype html>
       <h1>Pure Heart Event Live</h1>
       <p>Management Studio</p>
     </div>
-    <button id="signout" type="button" class="icon-btn" hidden aria-label="Sign out">⏻</button>
+    <span id="live-badge" class="live-badge" hidden><span class="live-dot" aria-hidden="true"></span>LIVE</span>
+    <button id="signout" type="button" class="icon-btn" hidden aria-label="Sign out" title="Sign out">⏻</button>
   </header>
 
   <main>
-    <section id="view-loading" class="view center">
-      <div class="spinner" aria-hidden="true"></div>
-    </section>
+    <section id="view-loading" class="view center"><div class="spinner" aria-hidden="true"></div></section>
 
+    <!-- sign in -->
     <section id="view-login" class="view" hidden>
       <div class="glass login">
         <h2>Sign in</h2>
@@ -344,76 +369,159 @@ const PAGE = `<!doctype html>
       </div>
     </section>
 
-    <section id="view-main" class="view" hidden>
+    <!-- tab: studio -->
+    <section id="view-studio" class="view tabview" hidden>
       <div class="glass status-card" id="status-card" data-phase="unknown">
         <div class="orb" aria-hidden="true"><span class="orb-core"></span></div>
         <div class="status-text">
-          <p class="eyebrow">Studio PC</p>
+          <p class="eyebrow">Studio</p>
           <h2 id="phase-title">Checking…</h2>
           <p id="phase-text" class="muted"></p>
         </div>
       </div>
 
       <ol class="steps" aria-label="Progress">
-        <li data-step="off">Off</li>
-        <li data-step="starting">Turning on</li>
-        <li data-step="waiting">Studio starting</li>
-        <li data-step="ready">Ready</li>
+        <li>Off</li><li>Turning on</li><li>Studio starting</li><li>Ready</li>
       </ol>
 
-      <div id="onair" class="glass onair" hidden>
-        <span class="live-dot" aria-hidden="true"></span>
-        <div><p class="eyebrow">On air now</p><strong id="onair-title"></strong></div>
-      </div>
+      <ul class="glass checks" aria-label="Status">
+        <li><span class="dot" id="vm-dot"></span><span class="check-name">Azure PC</span><span class="check-val" id="vm-val">…</span></li>
+        <li><span class="dot" id="app-dot"></span><span class="check-name">EventStudio</span><span class="check-val" id="app-val">…</span></li>
+        <li><span class="dot" id="air-dot"></span><span class="check-name">On air</span><span class="check-val" id="air-val">…</span></li>
+      </ul>
 
-      <button id="open-host" class="btn primary wide big" type="button" disabled>
-        <span class="btn-title">Open Studio</span>
-        <span class="btn-sub">Create events · camera · guest links · PINs</span>
+      <button id="go-events" class="btn primary wide big" type="button" disabled>
+        <span class="btn-title">Manage events</span>
+        <span class="btn-sub">Create · camera · guest links · PINs</span>
       </button>
-
-      <div class="tiles">
-        <button type="button" class="tile" disabled><span class="tile-icon" aria-hidden="true">＋</span><span>Create events</span></button>
-        <button type="button" class="tile" disabled><span class="tile-icon" aria-hidden="true">◉</span><span>This phone as camera</span></button>
-        <button type="button" class="tile" disabled><span class="tile-icon" aria-hidden="true">⇄</span><span>Camera link for another device</span></button>
-        <button type="button" class="tile" disabled><span class="tile-icon" aria-hidden="true">✱</span><span>Guest link PINs</span></button>
-      </div>
-
       <button id="power" class="btn power wide" type="button" disabled>Turn on</button>
       <p id="message" class="message" role="status"></p>
       <p id="checked" class="hint"></p>
     </section>
+
+    <!-- tab: events -->
+    <section id="view-events" class="view tabview" hidden>
+      <div class="events-head">
+        <h2>Events</h2>
+        <button id="new-event" class="btn primary small" type="button">＋ New event</button>
+      </div>
+      <div id="events-locked" class="glass empty" hidden>
+        <p class="empty-title">EventStudio isn't running</p>
+        <p class="muted">Turn on the Studio first. Events appear here once it shows Ready.</p>
+        <button id="locked-studio" class="btn ghost" type="button">Go to Studio</button>
+      </div>
+      <div id="events-empty" class="glass empty" hidden>
+        <p class="empty-title">No upcoming events</p>
+        <p class="muted">Create one to get a guest link and use a phone as the camera.</p>
+      </div>
+      <ul id="events" class="events"></ul>
+      <p id="events-msg" class="message" role="status"></p>
+    </section>
   </main>
 
-  <div id="confirm" class="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+  <nav id="tabbar" class="tabbar" hidden>
+    <button id="tab-studio" type="button" class="tab active"><span class="tab-icon" aria-hidden="true">◉</span>Studio</button>
+    <button id="tab-events" type="button" class="tab"><span class="tab-icon" aria-hidden="true">▦</span>Events</button>
+  </nav>
+
+  <template id="event-tpl">
+    <li class="glass event">
+      <div class="event-head"><strong class="event-title"></strong><span class="pill event-state"></span></div>
+      <p class="event-when muted"></p>
+      <button type="button" class="linkrow copy-link"><span class="link-text"></span><span class="link-act">Copy</span></button>
+      <p class="event-pin"></p>
+      <button type="button" class="btn go wide this-phone">◉ Use this phone as the camera</button>
+      <div class="event-actions">
+        <button type="button" class="btn ghost small other-device">⇄ Another device</button>
+        <button type="button" class="btn ghost small share">↗ Share link</button>
+        <button type="button" class="btn ghost small pin-edit">✱ PIN</button>
+      </div>
+    </li>
+  </template>
+
+  <!-- sheets -->
+  <div id="sheet-confirm" class="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="confirm-title">
     <div class="sheet-card">
       <h2 id="confirm-title">Turn off the Studio PC?</h2>
       <p id="confirm-text" class="muted"></p>
       <div class="row">
-        <button id="confirm-no" class="btn ghost" type="button">Keep it on</button>
+        <button class="btn ghost" type="button" data-close>Keep it on</button>
         <button id="confirm-yes" class="btn danger" type="button">Turn off</button>
       </div>
     </div>
   </div>
 
-  <footer class="foot">${BRAND}</footer>
+  <div id="sheet-new" class="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="new-title">
+    <form id="new-form" class="sheet-card form" autocomplete="off">
+      <h2 id="new-title">New event</h2>
+      <label>Title <input id="f-title" maxlength="200" required placeholder="e.g. Asha's 1st birthday"></label>
+      <div class="two">
+        <label>Type
+          <select id="f-type">
+            <option>Birthday</option><option>Wedding</option><option>Anniversary</option><option>Corporate</option><option selected>Other</option>
+          </select>
+        </label>
+        <label>Hours <input id="f-hours" type="number" min="1" max="24" value="3"></label>
+      </div>
+      <label>Starts <input id="f-start" type="datetime-local"></label>
+      <label>Guest PIN (optional) <input id="f-pin" inputmode="numeric" pattern="[0-9]{4,8}" maxlength="8" placeholder="4–8 digits"></label>
+      <p id="new-error" class="error" hidden></p>
+      <div class="row">
+        <button class="btn ghost" type="button" data-close>Cancel</button>
+        <button id="new-save" class="btn primary" type="submit">Create</button>
+      </div>
+    </form>
+  </div>
+
+  <div id="sheet-camera" class="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="cam-title">
+    <div class="sheet-card">
+      <h2 id="cam-title">Camera on another device</h2>
+      <p id="cam-event" class="muted"></p>
+      <img id="cam-qr" class="qr" alt="QR code of the camera link">
+      <button type="button" class="linkrow" id="cam-copy"><span class="link-text" id="cam-link"></span><span class="link-act">Copy</span></button>
+      <p id="cam-note" class="hint"></p>
+      <div class="row">
+        <button id="cam-share" class="btn primary" type="button">Share link</button>
+        <button class="btn ghost" type="button" data-close>Done</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="sheet-pin" class="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="pin-title">
+    <form id="pin-form" class="sheet-card form" autocomplete="off">
+      <h2 id="pin-title">Guest link PIN</h2>
+      <p id="pin-event" class="muted"></p>
+      <label>New PIN <input id="pin-value" inputmode="numeric" pattern="[0-9]{4,8}" maxlength="8" placeholder="4–8 digits"></label>
+      <p class="hint">Guests who already opened the page must enter the new PIN.</p>
+      <p id="pin-error" class="error" hidden></p>
+      <div class="row">
+        <button id="pin-remove" class="btn ghost" type="button">Remove PIN</button>
+        <button id="pin-save" class="btn primary" type="submit">Save PIN</button>
+      </div>
+    </form>
+  </div>
+
+  <div id="toast" class="toast" role="status" hidden></div>
   <script src="/app.js"></script>
 </body>
-</html>`;
+</html>
+`;
 
 const SCRIPT = `(function () {
   'use strict';
   var $ = function (id) { return document.getElementById(id); };
-  var phase = 'unknown', studio = null, busy = false, timer = 0, pending = null;
+  var phase = 'unknown', studio = null, power = '', busy = false, timer = 0, pending = null, tab = 'studio', events = [];
 
   var TEXT = {
-    off: ['Off', 'The Studio PC is turned off. Nothing is being charged for computing time.'],
+    off: ['Off', 'The Studio PC is off. Nothing is charged for computing time.'],
     starting: ['Turning on…', 'Windows is starting. Usually 1–2 minutes.'],
-    waiting: ['Studio starting…', 'The PC is on. Waiting for EventStudio to open (about a minute).'],
-    ready: ['Ready', 'EventStudio is running. Open it to set up events and cameras.'],
-    stopping: ['Turning off…', 'Shutting down and releasing the PC. About a minute.'],
+    waiting: ['Studio starting…', 'The PC is on. Waiting for EventStudio to open.'],
+    ready: ['Ready', 'EventStudio is open and running.'],
+    stopping: ['Turning off…', 'Shutting down and releasing the PC.'],
     unknown: ['Checking…', '']
   };
 
+  // ---------------------------------------------------------------- helpers
   function api(method, path, body) {
     var opts = { method: method, credentials: 'same-origin', headers: {} };
     if (body !== undefined) { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
@@ -423,60 +531,296 @@ const SCRIPT = `(function () {
         if (!r.ok) { var e = new Error(d.error || ('Request failed (' + r.status + ')')); e.status = r.status; e.data = d; throw e; }
         return d;
       });
-    });
+    }, function () { throw new Error('No connection. Check your internet and try again.'); });
   }
 
+  var toastTimer = 0;
+  function toast(text) {
+    var t = $('toast');
+    t.textContent = text; t.hidden = false; t.className = 'toast show';
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { t.className = 'toast'; setTimeout(function () { t.hidden = true; }, 250); }, 2600);
+  }
+
+  function say(id, text, kind) { $(id).textContent = text || ''; $(id).className = 'message' + (kind ? ' ' + kind : ''); }
+
+  function copy(text, what) {
+    if (navigator.clipboard && navigator.clipboard.writeText)
+      return navigator.clipboard.writeText(text).then(function () { toast(what + ' copied'); }, function () { toast('Press and hold to copy'); });
+    toast('Press and hold to copy');
+  }
+
+  function share(title, text, url) {
+    if (navigator.share) return navigator.share({ title: title, text: text, url: url }).catch(function () { /* cancelled */ });
+    copy(text + ' ' + url, 'Link');
+  }
+
+  function openSheet(id) { $(id).hidden = false; document.body.classList.add('sheet-open'); }
+  function closeSheets() {
+    Array.prototype.forEach.call(document.querySelectorAll('.sheet'), function (s) { s.hidden = true; });
+    document.body.classList.remove('sheet-open');
+  }
+  Array.prototype.forEach.call(document.querySelectorAll('[data-close]'), function (b) { b.addEventListener('click', closeSheets); });
+  Array.prototype.forEach.call(document.querySelectorAll('.sheet'), function (s) {
+    s.addEventListener('click', function (ev) { if (ev.target === s) closeSheets(); });
+  });
+  document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') closeSheets(); });
+
+  // ---------------------------------------------------------------- views and tabs
   function show(view) {
-    ['loading', 'login', 'main'].forEach(function (v) { $('view-' + v).hidden = v !== view; });
-    $('signout').hidden = view !== 'main';
+    $('view-loading').hidden = view !== 'loading';
+    $('view-login').hidden = view !== 'login';
+    var main = view === 'main';
+    $('tabbar').hidden = !main;
+    $('signout').hidden = !main;
+    $('view-studio').hidden = !(main && tab === 'studio');
+    $('view-events').hidden = !(main && tab === 'events');
     if (view === 'login') { clearTimeout(timer); setTimeout(function () { $('pin').focus(); }, 50); }
   }
 
-  function say(text, kind) {
-    $('message').textContent = text || '';
-    $('message').className = 'message' + (kind ? ' ' + kind : '');
+  function setTab(t) {
+    tab = t;
+    $('tab-studio').className = 'tab' + (t === 'studio' ? ' active' : '');
+    $('tab-events').className = 'tab' + (t === 'events' ? ' active' : '');
+    show('main');
+    window.scrollTo(0, 0);
+    if (t === 'events') loadEvents();
   }
+  $('tab-studio').addEventListener('click', function () { setTab('studio'); });
+  $('tab-events').addEventListener('click', function () { setTab('events'); });
+  $('go-events').addEventListener('click', function () { setTab('events'); });
+  $('locked-studio').addEventListener('click', function () { setTab('studio'); });
+
+  // ---------------------------------------------------------------- studio tab
+  function check(dot, val, kind, text) { $(dot).className = 'dot ' + kind; $(val).textContent = text; }
 
   function render(s) {
     // Right after Turn on/off, Azure still reports the old state for a few seconds: show the new one meanwhile.
     if (pending && (s.phase !== pending.from || Date.now() > pending.deadline)) pending = null;
     phase = pending ? pending.shown : s.phase;
     studio = s.studio;
+    if (s.power) power = s.power;
     var t = TEXT[phase] || TEXT.unknown;
     $('status-card').setAttribute('data-phase', phase);
     $('phase-title').textContent = t[0];
-    $('phase-text').textContent = phase === 'ready' && studio && studio.version ? t[1] + ' (version ' + studio.version + ')' : t[1];
-    var order = ['off', 'starting', 'waiting', 'ready'];
-    var at = order.indexOf(phase);
+    $('phase-text').textContent = t[1];
+    var at = ['off', 'starting', 'waiting', 'ready'].indexOf(phase);
     Array.prototype.forEach.call(document.querySelectorAll('.steps li'), function (li, i) {
       li.className = at < 0 ? '' : i < at ? 'done' : i === at ? 'now' : '';
     });
+
+    var vm = { off: ['off', 'Off'], starting: ['busy', 'Starting'], waiting: ['ok', 'On'], ready: ['ok', 'On'], stopping: ['busy', 'Turning off'] }[phase] || ['', '…'];
+    check('vm-dot', 'vm-val', vm[0], vm[1]);
+    if (phase === 'ready') check('app-dot', 'app-val', 'ok', 'Open and running' + (studio && studio.version ? ' · v' + studio.version : ''));
+    else if (phase === 'waiting') check('app-dot', 'app-val', 'busy', 'Opening…');
+    else check('app-dot', 'app-val', 'off', 'Not running');
     var live = studio && studio.onAir;
-    $('onair').hidden = !live;
-    if (live) $('onair-title').textContent = studio.onAir.title + (studio.onAir.state === 'paused' ? ' (paused)' : '');
-    $('open-host').disabled = phase !== 'ready' || busy;
-    Array.prototype.forEach.call(document.querySelectorAll('.tile'), function (t) { t.disabled = $('open-host').disabled; });
-    if ((phase === 'ready' || phase === 'off') && !pending && $('message').className === 'message good') say('');
-    var power = $('power');
-    power.disabled = busy || phase === 'starting' || phase === 'stopping' || phase === 'unknown';
-    power.textContent = phase === 'off' ? 'Turn on' : phase === 'starting' ? 'Turning on…' : phase === 'stopping' ? 'Turning off…' : 'Turn off';
-    power.className = 'btn power wide ' + (phase === 'off' ? 'on' : 'off');
+    if (live) check('air-dot', 'air-val', 'live', studio.onAir.title + (studio.onAir.state === 'paused' ? ' (paused)' : ''));
+    else check('air-dot', 'air-val', 'off', phase === 'ready' ? 'Nothing live' : '—');
+    $('live-badge').hidden = !live;
+
+    var ready = phase === 'ready';
+    $('go-events').disabled = !ready;
+    $('new-event').disabled = !ready;
+    $('events-locked').hidden = ready;
+    if (!ready) { $('events').textContent = ''; $('events-empty').hidden = true; }
+
+    var p = $('power');
+    p.disabled = busy || phase === 'starting' || phase === 'stopping' || phase === 'unknown';
+    p.textContent = phase === 'off' ? 'Turn on' : phase === 'starting' ? 'Turning on…' : phase === 'stopping' ? 'Turning off…' : 'Turn off';
+    p.className = 'btn power wide ' + (phase === 'off' ? 'on' : 'off');
+    if ((phase === 'ready' || phase === 'off') && !pending && $('message').className === 'message good') say('message', '');
     $('checked').textContent = 'Checked ' + new Date(s.checkedAt || Date.now()).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' });
   }
 
   function poll() {
     clearTimeout(timer);
-    if (document.hidden || $('view-main').hidden) return;
+    if (document.hidden || !$('view-login').hidden) return;
     api('GET', '/api/status').then(function (s) {
+      var was = phase;
       render(s);
-      var steady = phase === 'off' || phase === 'ready';
-      timer = setTimeout(poll, steady ? 20000 : 4000);
+      if (phase === 'ready' && was !== 'ready' && tab === 'events') loadEvents();
+      timer = setTimeout(poll, phase === 'off' || phase === 'ready' ? 20000 : 4000);
     }, function (err) {
-      if (!$('view-main').hidden) { say(err.message, 'bad'); timer = setTimeout(poll, 10000); }
+      if ($('view-login').hidden) { say('message', err.message, 'bad'); timer = setTimeout(poll, 10000); }
     });
   }
 
-  function start() { show('main'); say(''); poll(); }
+  function powerAction(path, body, shown, done) {
+    var from = phase;
+    busy = true; render({ phase: phase, studio: studio });
+    return api('POST', path, body).then(function () {
+      say('message', done, 'good');
+      busy = false; pending = null;
+      render({ phase: shown, studio: shown === 'stopping' ? null : studio });
+      pending = { from: from, shown: shown, deadline: Date.now() + 90000 };
+      timer = setTimeout(poll, 4000);
+    }, function (err) { busy = false; render({ phase: phase, studio: studio }); throw err; });
+  }
+
+  $('power').addEventListener('click', function () {
+    if (phase === 'off') {
+      powerAction('/api/vm/start', undefined, 'starting', 'Turning on. This page updates by itself.').catch(function (e) { say('message', e.message, 'bad'); });
+      return;
+    }
+    var live = studio && studio.onAir;
+    $('confirm-title').textContent = live ? '"' + studio.onAir.title + '" is live' : 'Turn off the Studio PC?';
+    $('confirm-text').textContent = live
+      ? 'Turning off now ends the stream for every guest. Only do this if the event is over.'
+      : 'EventStudio closes and the PC is released, so it costs nothing while off. Turn it on again here any time.';
+    $('confirm-yes').textContent = live ? 'Turn off anyway' : 'Turn off';
+    openSheet('sheet-confirm');
+  });
+
+  $('confirm-yes').addEventListener('click', function () {
+    closeSheets();
+    powerAction('/api/vm/stop', { force: !!(studio && studio.onAir) }, 'stopping', 'Turning off.').catch(function (e) {
+      if (e.status === 409 && e.data && e.data.onAir) { studio = { onAir: e.data.onAir }; $('power').click(); return; }
+      say('message', e.message, 'bad');
+    });
+  });
+
+  // ---------------------------------------------------------------- events tab
+  function when(iso, minutes) {
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return '';
+    var s = d.toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+    return minutes ? s + ' · ' + Math.round(minutes / 60 * 10) / 10 + ' h' : s;
+  }
+
+  function loadEvents() {
+    if (phase !== 'ready') return Promise.resolve();
+    say('events-msg', events.length ? '' : 'Loading events…');
+    return api('GET', '/api/events').then(function (d) {
+      events = d.events || [];
+      renderEvents();
+      say('events-msg', '');
+    }, function (e) { say('events-msg', e.message, 'bad'); });
+  }
+
+  function renderEvents() {
+    var list = $('events');
+    list.textContent = '';
+    $('events-empty').hidden = events.length > 0 || phase !== 'ready';
+    events.forEach(function (e) {
+      var li = $('event-tpl').content.firstElementChild.cloneNode(true);
+      li.querySelector('.event-title').textContent = e.title;
+      var pill = li.querySelector('.event-state');
+      pill.textContent = { live: 'LIVE', paused: 'Paused', scheduled: 'Scheduled', draft: 'Draft' }[e.state] || e.state;
+      pill.className = 'pill event-state ' + e.state;
+      if (e.state === 'live' || e.state === 'paused') li.classList.add('on-air');
+      li.querySelector('.event-when').textContent = when(e.startsAt, e.durationMin);
+      var link = li.querySelector('.copy-link');
+      if (e.guestUrl) {
+        link.querySelector('.link-text').textContent = e.guestUrl.replace(/^https:[/][/]/, '');
+        link.addEventListener('click', function () { copy(e.guestUrl, 'Guest link'); });
+      } else link.hidden = true;
+      var pin = li.querySelector('.event-pin');
+      pin.textContent = e.pin ? 'Guest PIN ' + e.pin : 'No guest PIN';
+      pin.className = 'event-pin' + (e.pin ? ' set' : '');
+      li.querySelector('.this-phone').addEventListener('click', function (ev) { thisPhone(e, ev.currentTarget); });
+      li.querySelector('.other-device').addEventListener('click', function (ev) { otherDevice(e, ev.currentTarget); });
+      var sh = li.querySelector('.share');
+      sh.hidden = !e.guestUrl;
+      sh.addEventListener('click', function () {
+        share(e.title, 'Watch "' + e.title + '" live' + (e.pin ? ' (PIN ' + e.pin + ')' : '') + ':', e.guestUrl);
+      });
+      var pe = li.querySelector('.pin-edit');
+      pe.hidden = !e.guestUrl;
+      pe.addEventListener('click', function () { openPin(e); });
+      list.appendChild(li);
+    });
+  }
+
+  function cameraLink(e) { return api('POST', '/api/events/' + encodeURIComponent(e.id) + '/camera-link', {}); }
+
+  function thisPhone(e, button) {
+    button.disabled = true;
+    toast('Opening the camera…');
+    cameraLink(e).then(function (d) { window.location.assign(d.url); }, function (err) {
+      button.disabled = false; say('events-msg', err.message, 'bad');
+    });
+  }
+
+  var camUrl = '', camTitle = '';
+  function otherDevice(e, button) {
+    button.disabled = true;
+    cameraLink(e).then(function (d) {
+      camUrl = d.url; camTitle = e.title;
+      $('cam-event').textContent = '"' + e.title + '": scan or open this on the phone or tablet that will film.';
+      $('cam-qr').src = d.qr;
+      $('cam-link').textContent = d.url.replace(/^https:[/][/]/, '');
+      $('cam-note').textContent = 'Works once, for ' + (d.minutes || 10) + ' minutes. Make a new one if it expires.';
+      openSheet('sheet-camera');
+    }, function (err) { say('events-msg', err.message, 'bad'); }).then(function () { button.disabled = false; });
+  }
+  $('cam-copy').addEventListener('click', function () { copy(camUrl, 'Camera link'); });
+  $('cam-share').addEventListener('click', function () { share('Camera for ' + camTitle, 'Use your device as the camera for "' + camTitle + '":', camUrl); });
+
+  // new event
+  function defaultStart() {
+    var d = new Date(Date.now() + 15 * 60000);
+    d.setSeconds(0, 0);
+    var pad = function (n) { return (n < 10 ? '0' : '') + n; };
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+  }
+  $('new-event').addEventListener('click', function () {
+    $('new-form').reset();
+    $('f-start').value = defaultStart();
+    $('new-error').hidden = true;
+    openSheet('sheet-new');
+    setTimeout(function () { $('f-title').focus(); }, 80);
+  });
+  $('new-form').addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    var err = $('new-error');
+    err.hidden = true;
+    var pin = $('f-pin').value.trim();
+    if (pin && !/^[0-9]{4,8}$/.test(pin)) { err.textContent = 'The guest PIN is 4–8 digits.'; err.hidden = false; return; }
+    var start = $('f-start').value ? new Date($('f-start').value) : new Date();
+    var hours = Math.min(24, Math.max(1, parseFloat($('f-hours').value) || 3));
+    $('new-save').disabled = true;
+    api('POST', '/api/events', {
+      title: $('f-title').value.trim(), type: $('f-type').value,
+      startsAt: isNaN(start.getTime()) ? null : start.toISOString(), durationMin: Math.round(hours * 60), pin: pin || null
+    }).then(function (e) {
+      closeSheets();
+      toast('Created "' + e.title + '"');
+      return loadEvents();
+    }, function (e) { err.textContent = e.message; err.hidden = false; }).then(function () { $('new-save').disabled = false; });
+  });
+
+  // guest PIN
+  var pinEvent = null;
+  function openPin(e) {
+    pinEvent = e;
+    $('pin-event').textContent = '"' + e.title + '" · ' + (e.pin ? 'PIN now ' + e.pin : 'no PIN now');
+    $('pin-value').value = '';
+    $('pin-error').hidden = true;
+    $('pin-remove').hidden = !e.pin;
+    openSheet('sheet-pin');
+    setTimeout(function () { $('pin-value').focus(); }, 80);
+  }
+  function savePin(pin) {
+    $('pin-error').hidden = true;
+    $('pin-save').disabled = $('pin-remove').disabled = true;
+    api('POST', '/api/events/' + encodeURIComponent(pinEvent.id) + '/pin', { pin: pin }).then(function (e) {
+      closeSheets();
+      toast(e.pin ? 'Guest PIN is now ' + e.pin : 'Guest PIN removed');
+      return loadEvents();
+    }, function (err) { $('pin-error').textContent = err.message; $('pin-error').hidden = false; })
+      .then(function () { $('pin-save').disabled = $('pin-remove').disabled = false; });
+  }
+  $('pin-form').addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    var v = $('pin-value').value.trim();
+    if (!/^[0-9]{4,8}$/.test(v)) { $('pin-error').textContent = 'The PIN is 4–8 digits.'; $('pin-error').hidden = false; return; }
+    savePin(v);
+  });
+  $('pin-remove').addEventListener('click', function () { savePin(null); });
+
+  // ---------------------------------------------------------------- sign-in
+  function start() { show('main'); say('message', ''); poll(); }
 
   $('login-form').addEventListener('submit', function (ev) {
     ev.preventDefault();
@@ -494,61 +838,13 @@ const SCRIPT = `(function () {
     api('POST', '/api/logout').then(function () { show('login'); }, function () { show('login'); });
   });
 
-  function powerAction(path, body, shown, done) {
-    var from = phase;
-    busy = true; render({ phase: phase, studio: studio });
-    return api('POST', path, body).then(function () {
-      say(done, 'good');
-      busy = false;
-      pending = null;
-      render({ phase: shown, studio: shown === 'stopping' ? null : studio });
-      pending = { from: from, shown: shown, deadline: Date.now() + 90000 };
-      timer = setTimeout(poll, 4000);
-    }, function (err) {
-      busy = false;
-      render({ phase: phase, studio: studio });
-      throw err;
-    });
-  }
-
-  $('power').addEventListener('click', function () {
-    if (phase === 'off') {
-      powerAction('/api/vm/start', undefined, 'starting', 'Turning on. This page updates by itself.').catch(function (e) { say(e.message, 'bad'); });
-      return;
-    }
-    var live = studio && studio.onAir;
-    $('confirm-title').textContent = live ? '"' + studio.onAir.title + '" is live' : 'Turn off the Studio PC?';
-    $('confirm-text').textContent = live
-      ? 'Turning off now ends the stream for every guest. Only do this if the event is over.'
-      : 'EventStudio closes and the PC is released, so it costs nothing while off. Turn it on again here any time.';
-    $('confirm-yes').textContent = live ? 'Turn off anyway' : 'Turn off';
-    $('confirm').hidden = false;
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) return;
+    poll();
+    if (tab === 'events') loadEvents();
   });
-
-  $('confirm-no').addEventListener('click', function () { $('confirm').hidden = true; });
-  $('confirm-yes').addEventListener('click', function () {
-    $('confirm').hidden = true;
-    var force = !!(studio && studio.onAir);
-    powerAction('/api/vm/stop', { force: force }, 'stopping', 'Turning off.').catch(function (e) {
-      if (e.status === 409 && e.data && e.data.onAir) { studio = { onAir: e.data.onAir }; $('power').click(); return; }
-      say(e.message, 'bad');
-    });
-  });
-
-  $('open-host').addEventListener('click', function () {
-    var b = $('open-host');
-    b.disabled = true;
-    say('Opening EventStudio…');
-    api('POST', '/api/host').then(function (d) { window.location.assign(d.url); }, function (e) {
-      say(e.message, 'bad'); b.disabled = phase !== 'ready';
-    });
-  });
-
-  Array.prototype.forEach.call(document.querySelectorAll('.tile'), function (t) {
-    t.addEventListener('click', function () { $('open-host').click(); });
-  });
-
-  document.addEventListener('visibilitychange', function () { if (!document.hidden) poll(); });
+  // Events change on the PC too (going live, new events): refresh while the list is open.
+  setInterval(function () { if (!document.hidden && tab === 'events' && $('view-login').hidden) loadEvents(); }, 30000);
 
   api('GET', '/api/session').then(start, function () { show('login'); });
 })();
@@ -556,17 +852,18 @@ const SCRIPT = `(function () {
 
 const STYLE = `:root {
   --pink: #ff4d8d; --violet: #8b5cf6; --cyan: #22d3ee; --green: #10b981; --red: #ff3b5c; --amber: #fbbf24;
-  --bg: #07081a; --glass: rgba(26, 29, 62, .72); --stroke: rgba(140, 150, 255, .18);
+  --bg: #07081a; --glass: rgba(26, 29, 62, .72); --glass2: rgba(255, 255, 255, .05); --stroke: rgba(140, 150, 255, .18);
   --fg: #f4f5ff; --muted: #a9addb; --dim: #7a7fb2;
   --brand: linear-gradient(120deg, var(--pink), var(--violet) 55%, var(--cyan));
+  --tabh: 64px;
   color-scheme: dark;
 }
-* { box-sizing: border-box; }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; min-height: 100%; }
 body {
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--fg);
-  -webkit-font-smoothing: antialiased; line-height: 1.4; display: flex; flex-direction: column; min-height: 100vh;
-  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  -webkit-font-smoothing: antialiased; line-height: 1.4; min-height: 100vh;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
 }
 body::before {
   content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
@@ -575,58 +872,65 @@ body::before {
               radial-gradient(60% 40% at 50% 110%, rgba(34, 211, 238, .16), transparent 70%);
 }
 [hidden] { display: none !important; }
-button, input { font: inherit; color: inherit; }
-main { flex: 1; width: 100%; max-width: 520px; margin: 0 auto; padding: 6px 16px 16px; }
-.view { animation: fade .25s ease-out; }
+button, input, select { font: inherit; color: inherit; }
+main { width: 100%; max-width: 560px; margin: 0 auto; padding: 4px 16px calc(var(--tabh) + 28px + env(safe-area-inset-bottom)); }
+.view { animation: fade .22s ease-out; }
 .center { display: grid; place-items: center; min-height: 50vh; }
 
-.brandbar { display: flex; align-items: center; gap: 12px; width: 100%; max-width: 520px; margin: 0 auto; padding: 16px 16px 10px; }
-.mark { width: 44px; height: 44px; border-radius: 13px; box-shadow: 0 10px 30px -10px rgba(255, 77, 141, .9); }
+/* header */
+.brandbar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 12px; width: 100%; max-width: 560px; margin: 0 auto;
+  padding: 14px 16px 10px; background: linear-gradient(180deg, rgba(7, 8, 26, .92), rgba(7, 8, 26, .6) 70%, transparent);
+  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+.mark { width: 42px; height: 42px; border-radius: 13px; box-shadow: 0 10px 30px -10px rgba(255, 77, 141, .9); }
 .brandtext { flex: 1; min-width: 0; }
-.brandtext h1 {
-  margin: 0; font-size: 1.2rem; font-weight: 800; letter-spacing: -.01em;
-  background: var(--brand); -webkit-background-clip: text; background-clip: text; color: transparent;
-}
-.brandtext p { margin: 0; font-size: .72rem; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
-.icon-btn { width: 42px; height: 42px; border-radius: 50%; border: 1px solid var(--stroke); background: var(--glass); font-size: 1.1rem; cursor: pointer; }
+.brandtext h1 { margin: 0; font-size: clamp(.92rem, 4.3vw, 1.15rem); font-weight: 800; letter-spacing: -.01em;
+  background: var(--brand); -webkit-background-clip: text; background-clip: text; color: transparent; white-space: nowrap; }
+.brandtext p { margin: 0; font-size: .68rem; letter-spacing: .16em; text-transform: uppercase; color: var(--muted); }
+.icon-btn { width: 40px; height: 40px; border-radius: 50%; border: 1px solid var(--stroke); background: var(--glass); font-size: 1.05rem; cursor: pointer; }
+.live-badge { flex: none; display: inline-flex; align-items: center; gap: 5px; padding: 4px 8px; border-radius: 999px; font-size: .7rem; font-weight: 800;
+  letter-spacing: .1em; background: linear-gradient(120deg, var(--red), var(--pink)); box-shadow: 0 6px 18px -8px rgba(255, 59, 92, .9); }
+.live-badge .live-dot { width: 8px; height: 8px; background: #fff; }
 
-.glass {
-  background: var(--glass); border: 1px solid var(--stroke); border-radius: 22px; padding: 20px;
-  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); box-shadow: 0 20px 50px -30px rgba(0, 0, 0, .9);
-}
+/* surfaces */
+.glass { background: var(--glass); border: 1px solid var(--stroke); border-radius: 22px; padding: 18px;
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); box-shadow: 0 20px 50px -30px rgba(0, 0, 0, .9); }
 .muted { color: var(--muted); margin: 4px 0 0; }
-.hint { color: var(--dim); font-size: .8rem; text-align: center; margin: 14px 0 0; }
+.hint { color: var(--dim); font-size: .8rem; text-align: center; margin: 12px 0 0; }
 .eyebrow { margin: 0; font-size: .7rem; letter-spacing: .14em; text-transform: uppercase; color: var(--dim); }
+.error { color: #ff8fa8; font-weight: 600; margin: 4px 0 8px; }
+.message { min-height: 1.4em; margin: 12px 0 0; text-align: center; color: var(--muted); }
+.message.good { color: #7ff0c6; }
+.message.bad { color: #ff8fa8; }
 
-.login { margin-top: 8vh; text-align: center; }
+/* sign-in */
+.login { margin-top: 8vh; text-align: center; padding: 24px 20px; }
 .login h2 { margin: 0; font-size: 1.5rem; }
-.pin-input {
-  display: block; width: 100%; margin: 20px 0 12px; padding: 16px; text-align: center; font-size: 1.8rem; letter-spacing: .5em;
-  background: rgba(0, 0, 0, .3); border: 1px solid var(--stroke); border-radius: 16px; outline: none;
-}
+.pin-input { display: block; width: 100%; margin: 20px 0 12px; padding: 16px; text-align: center; font-size: 1.8rem; letter-spacing: .5em;
+  background: rgba(0, 0, 0, .3); border: 1px solid var(--stroke); border-radius: 16px; outline: none; }
 .pin-input:focus { border-color: var(--pink); box-shadow: 0 0 0 4px rgba(255, 77, 141, .18); }
-.error { color: #ff8fa8; font-weight: 600; margin: 0 0 10px; }
 
-.btn {
-  border: 0; border-radius: 16px; padding: 14px 18px; min-height: 52px; cursor: pointer; font-weight: 700; color: #fff;
-  transition: transform .12s ease, opacity .2s ease, filter .2s ease;
-}
+/* buttons */
+.btn { border: 0; border-radius: 16px; padding: 13px 18px; min-height: 50px; cursor: pointer; font-weight: 700; color: #fff;
+  transition: transform .12s ease, opacity .2s ease, filter .2s ease; }
 .btn:active { transform: scale(.97); }
 .btn:disabled { opacity: .38; cursor: default; filter: grayscale(.5); }
 .btn.wide { display: block; width: 100%; }
+.btn.small { min-height: 42px; padding: 8px 14px; font-size: .88rem; border-radius: 13px; }
 .btn.primary { background: var(--brand); box-shadow: 0 14px 30px -14px rgba(255, 77, 141, .95); }
+.btn.go { background: linear-gradient(120deg, var(--green), var(--cyan)); box-shadow: 0 14px 30px -14px rgba(16, 185, 129, .9); }
 .btn.ghost { background: rgba(255, 255, 255, .08); border: 1px solid var(--stroke); }
 .btn.danger { background: linear-gradient(120deg, var(--red), var(--pink)); }
-.btn.big { min-height: 76px; margin-top: 14px; text-align: left; padding: 14px 20px; }
-.btn-title { display: block; font-size: 1.15rem; }
+.btn.big { min-height: 72px; margin-top: 14px; text-align: left; padding: 14px 20px; }
+.btn-title { display: block; font-size: 1.12rem; }
 .btn-sub { display: block; font-size: .8rem; font-weight: 500; opacity: .85; }
-.btn.power { margin-top: 14px; background: rgba(255, 255, 255, .07); border: 1px solid var(--stroke); }
+.btn.power { margin-top: 12px; background: rgba(255, 255, 255, .07); border: 1px solid var(--stroke); }
 .btn.power.on { background: linear-gradient(120deg, var(--green), var(--cyan)); border: 0; box-shadow: 0 14px 30px -14px rgba(16, 185, 129, .9); }
 .btn.power.off { color: #ffb3c4; }
 
+/* studio tab */
 .status-card { display: flex; align-items: center; gap: 18px; }
 .status-text h2 { margin: 2px 0 0; font-size: 1.6rem; letter-spacing: -.01em; }
-.orb { --c: var(--dim); position: relative; width: 66px; height: 66px; flex: none; border-radius: 50%; display: grid; place-items: center;
+.orb { --c: var(--dim); position: relative; width: 64px; height: 64px; flex: none; border-radius: 50%; display: grid; place-items: center;
   background: radial-gradient(circle, color-mix(in srgb, var(--c) 35%, transparent), transparent 70%); }
 .orb::before { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 2px solid var(--c); opacity: .5; }
 .orb-core { width: 22px; height: 22px; border-radius: 50%; background: var(--c); box-shadow: 0 0 24px var(--c); }
@@ -639,43 +943,86 @@ main { flex: 1; width: 100%; max-width: 520px; margin: 0 auto; padding: 6px 16px
 [data-phase="ready"] .orb::before { animation: ping 2.2s ease-out infinite; }
 
 .steps { list-style: none; display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding: 0; margin: 14px 0 0; }
-.steps li { position: relative; padding-top: 12px; font-size: .72rem; color: var(--dim); text-align: center; }
+.steps li { position: relative; padding-top: 12px; font-size: .7rem; color: var(--dim); text-align: center; }
 .steps li::before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 4px; border-radius: 4px; background: rgba(255, 255, 255, .1); }
 .steps li.done::before { background: var(--violet); }
 .steps li.now { color: var(--fg); font-weight: 600; }
 .steps li.now::before { background: var(--brand); }
 
-.onair { display: flex; align-items: center; gap: 14px; margin-top: 14px; padding: 14px 18px;
-  border-color: rgba(255, 59, 92, .45); background: linear-gradient(120deg, rgba(255, 59, 92, .22), rgba(26, 29, 62, .72)); }
-.live-dot { width: 14px; height: 14px; border-radius: 50%; background: var(--red); box-shadow: 0 0 0 0 rgba(255, 59, 92, .7); animation: live 1.6s infinite; }
+.checks { list-style: none; margin: 14px 0 0; padding: 6px 16px; }
+.checks li { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid rgba(140, 150, 255, .1); }
+.checks li:last-child { border-bottom: 0; }
+.check-name { color: var(--muted); font-size: .9rem; }
+.check-val { margin-left: auto; font-weight: 600; text-align: right; overflow-wrap: anywhere; }
+.dot { width: 10px; height: 10px; flex: none; border-radius: 50%; background: #565b85; }
+.dot.ok { background: var(--green); box-shadow: 0 0 10px var(--green); }
+.dot.busy { background: var(--amber); animation: blink 1.2s ease-in-out infinite; }
+.dot.live { background: var(--red); box-shadow: 0 0 0 0 rgba(255, 59, 92, .7); animation: live 1.6s infinite; }
 
-.tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
-.tile { display: flex; align-items: center; gap: 10px; padding: 12px; border-radius: 16px; background: rgba(255, 255, 255, .04);
-  border: 1px solid var(--stroke); font-size: .82rem; color: var(--muted); text-align: left; cursor: pointer; min-height: 56px; }
-.tile:disabled { opacity: .5; cursor: default; }
-.tile:not(:disabled):active { transform: scale(.97); }
-.tile-icon { width: 30px; height: 30px; flex: none; border-radius: 10px; display: grid; place-items: center; background: rgba(139, 92, 246, .22); color: var(--fg); }
+/* events tab */
+.events-head { display: flex; align-items: center; justify-content: space-between; margin: 4px 2px 12px; }
+.events-head h2 { margin: 0; font-size: 1.5rem; }
+.empty { text-align: center; padding: 26px 20px; }
+.empty-title { margin: 0; font-weight: 700; font-size: 1.05rem; }
+.empty .btn { margin-top: 14px; }
+.events { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.event { padding: 16px; }
+.event.on-air { border-color: rgba(255, 59, 92, .5); background: linear-gradient(160deg, rgba(255, 59, 92, .18), var(--glass) 55%); }
+.event-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.event-title { font-size: 1.08rem; overflow-wrap: anywhere; }
+.pill { flex: none; padding: 4px 10px; border-radius: 999px; font-size: .68rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase;
+  background: rgba(255, 255, 255, .08); color: var(--muted); }
+.pill.live { background: linear-gradient(120deg, var(--red), var(--pink)); color: #fff; }
+.pill.paused { background: var(--amber); color: #1b1300; }
+.event-when { font-size: .86rem; margin: 4px 0 10px; }
+.linkrow { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 12px; border-radius: 12px; background: rgba(0, 0, 0, .25);
+  border: 1px solid var(--stroke); cursor: pointer; text-align: left; }
+.link-text { flex: 1; min-width: 0; color: var(--cyan); font-size: .82rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.link-act { flex: none; font-size: .75rem; font-weight: 700; color: var(--muted); }
+.event-pin { margin: 8px 2px 12px; font-size: .85rem; color: var(--dim); }
+.event-pin.set { color: var(--amber); font-weight: 700; }
+.event-actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 8px; }
+.event-actions .btn { padding: 8px 6px; font-size: .8rem; }
 
-.message { min-height: 1.4em; margin: 12px 0 0; text-align: center; color: var(--muted); }
-.message.good { color: #7ff0c6; }
-.message.bad { color: #ff8fa8; }
-.foot { text-align: center; padding: 14px 16px 20px; font-size: .72rem; color: var(--dim); }
+/* tab bar */
+.tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; display: flex; justify-content: center; gap: 8px;
+  padding: 8px 16px calc(8px + env(safe-area-inset-bottom)); background: rgba(10, 11, 32, .86); border-top: 1px solid var(--stroke);
+  backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); }
+.tab { flex: 1; max-width: 260px; height: 48px; display: flex; align-items: center; justify-content: center; gap: 8px; border: 0; border-radius: 14px;
+  background: transparent; color: var(--dim); font-weight: 700; cursor: pointer; transition: background .2s ease, color .2s ease; }
+.tab.active { color: var(--fg); background: rgba(139, 92, 246, .22); }
+.tab-icon { font-size: 1.05rem; }
 
+/* sheets */
 .sheet { position: fixed; inset: 0; z-index: 10; display: flex; align-items: flex-end; justify-content: center;
-  background: rgba(3, 4, 14, .6); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
-.sheet-card { width: 100%; max-width: 520px; padding: 22px 20px calc(20px + env(safe-area-inset-bottom));
+  background: rgba(3, 4, 14, .6); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); animation: fade .15s ease-out; }
+.sheet-card { width: 100%; max-width: 560px; max-height: 92vh; overflow-y: auto; padding: 22px 20px calc(20px + env(safe-area-inset-bottom));
   background: linear-gradient(180deg, #262a58, #14173a); border: 1px solid var(--stroke); border-bottom: 0; border-radius: 26px 26px 0 0;
   animation: up .22s ease-out; }
-.sheet-card h2 { margin: 0; font-size: 1.25rem; }
-.row { display: flex; gap: 10px; margin-top: 18px; }
+.sheet-card h2 { margin: 0 0 6px; font-size: 1.25rem; }
+.row { display: flex; gap: 10px; margin-top: 16px; }
 .row .btn { flex: 1; }
+.form label { display: flex; flex-direction: column; gap: 5px; margin-top: 12px; font-size: .82rem; color: var(--muted); flex: 1; min-width: 0; }
+.form input, .form select { width: 100%; min-height: 48px; padding: 11px 12px; border-radius: 13px; border: 1px solid var(--stroke);
+  background: rgba(0, 0, 0, .28); font-size: 1rem; outline: none; }
+.form input:focus, .form select:focus { border-color: var(--pink); box-shadow: 0 0 0 3px rgba(255, 77, 141, .16); }
+.two { display: flex; gap: 10px; }
+.qr { display: block; width: 220px; height: 220px; margin: 14px auto; border-radius: 16px; background: #fff; padding: 10px; image-rendering: pixelated; }
+body.sheet-open { overflow: hidden; }
+
+.toast { position: fixed; left: 50%; top: calc(env(safe-area-inset-top) + 72px); z-index: 20; transform: translate(-50%, -10px);
+  opacity: 0; padding: 10px 16px; border-radius: 999px; background: #f4f5ff; color: #12142e; font-weight: 700; font-size: .88rem;
+  box-shadow: 0 10px 30px -10px rgba(0, 0, 0, .8); transition: opacity .2s ease, transform .2s ease; pointer-events: none; }
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
 
 .spinner { width: 42px; height: 42px; border-radius: 50%; border: 3px solid rgba(255, 255, 255, .12); border-top-color: var(--pink); animation: spin .9s linear infinite; }
+.live-dot { display: inline-block; width: 12px; height: 12px; border-radius: 50%; background: var(--red); }
 
 @keyframes spin { to { transform: rotate(360deg); } }
 @keyframes ping { 0% { transform: scale(1); opacity: .7; } 100% { transform: scale(1.5); opacity: 0; } }
-@keyframes live { 0% { box-shadow: 0 0 0 0 rgba(255, 59, 92, .7); } 100% { box-shadow: 0 0 0 14px rgba(255, 59, 92, 0); } }
-@keyframes fade { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes live { 0% { box-shadow: 0 0 0 0 rgba(255, 59, 92, .7); } 100% { box-shadow: 0 0 0 10px rgba(255, 59, 92, 0); } }
+@keyframes blink { 50% { opacity: .35; } }
+@keyframes fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes up { from { transform: translateY(40px); opacity: 0; } to { transform: none; opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { *, *::before { animation: none !important; transition: none !important; } }
 `;
@@ -689,7 +1036,7 @@ const ICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96">
 
 const MANIFEST = JSON.stringify({
   name: BRAND, short_name: 'Pure Heart Live', start_url: '/', display: 'standalone',
-  background_color: '#07081a', theme_color: '#0b0c1a', icons: [{ src: '/icon.svg', sizes: 'any', type: 'image/svg+xml' }],
+  background_color: '#07081a', theme_color: '#07081a', icons: [{ src: '/icon.svg', sizes: 'any', type: 'image/svg+xml' }],
 });
 
 // For tests (node --test tools/cloudflare/control-worker.test.mjs).
