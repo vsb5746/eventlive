@@ -53,6 +53,7 @@
       case 'ended': show('view-ended'); stopPlayer(); break;
       default: show('view-gone'); stopPlayer(); $('host-message').hidden = true;
     }
+    if ((was === 'live' || was === 'paused') && !onAir()) sendStats(); // the event's final numbers (D-088)
     $('paused-overlay').hidden = i.state !== 'paused';
     $('live-badge').hidden = !(i.state === 'live' || i.state === 'paused');
     $('replay-badge').hidden = i.state !== 'replay';
@@ -125,6 +126,7 @@
 
   function setState(s) {
     if (P.state !== s) { P.state = s; reportState(); }
+    if (s === 'holding' || s === 'recovering' || s === 'fallback') stallBegin();
     $('reconnecting').hidden = !(s === 'recovering' || s === 'fallback' || (s === 'loading' && P.retrying));
   }
 
@@ -137,9 +139,10 @@
     if (hls) { hls.destroy(); hls = null; window.esHls = null; }
     if (P.src) { video.removeAttribute('src'); video.load(); P.src = null; }
   }
-  function stopPlayer() { teardown(); P.retrying = false; setState('idle'); }
+  function stopPlayer() { teardown(); P.retrying = false; setState('idle'); stallEnd(); }
 
   function startPlayer(i) {
+    measureStart();
     if (wantHlsJs && !useHlsJs && !hlsTried) {
       loadHls().then(function () { hlsTried = true; if (wanted()) startPlayer(info); });
       return;
@@ -244,6 +247,7 @@
     recover('missing', 3000);
   });
   video.addEventListener('playing', function () {
+    measurePlaying();
     P.started = true;
     P.retrying = false;
     if (!useHlsJs) P.cloudTries = 0;
@@ -341,6 +345,53 @@
       connection.invoke('PlayerState', s).catch(function () { sentState = null; });
     }, wait);
   }
+
+  // D-088: what this guest actually sees, sent to the PC every 30 s (and when the page closes or the event goes off
+  // air): time to the first picture, how often and how long the picture stood still, cloud or PC, which player. Totals
+  // for this page load only, under a random number made for it — no name, cookie or address. Counted only while the
+  // event is on air and the page is in front of the guest.
+  var M = {
+    session: randomHex(8), firstAt: 0, firstFrameMs: null, played: false, stalls: 0, stalledS: 0, watchedS: 0,
+    stalledSince: 0, lastTick: Date.now(), source: 'pc',
+  };
+  window.esMeasure = M; // read by the test harness
+  function randomHex(n) {
+    var a = new Uint8Array(n), out = '';
+    (window.crypto || window.msCrypto).getRandomValues(a);
+    for (var k = 0; k < n; k++) out += (a[k] < 16 ? '0' : '') + a[k].toString(16);
+    return out;
+  }
+  function measureStart() { if (!M.firstAt && onAir()) M.firstAt = Date.now(); }
+  function measurePlaying() {
+    if (M.firstAt && M.firstFrameMs === null) M.firstFrameMs = Date.now() - M.firstAt;
+    M.played = true;
+    M.source = onCloud() ? 'cloud' : 'pc';
+    stallEnd();
+  }
+  function stallBegin() {
+    if (!M.played || M.stalledSince || !onAir() || document.hidden) return;
+    M.stalledSince = Date.now();
+    M.stalls++;
+  }
+  function stallEnd() { M.stalledSince = 0; }
+  video.addEventListener('waiting', function () { if (!video.seeking) stallBegin(); });
+  setInterval(function () {
+    var now = Date.now(), dt = Math.min(2000, now - M.lastTick) / 1000; // a sleeping page's gap isn't counted
+    M.lastTick = now;
+    if (document.hidden || !onAir() || !M.played) return;
+    if (M.stalledSince) M.stalledS += dt;
+    else if (!video.paused) M.watchedS += dt;
+  }, 1000);
+  function sendStats() {
+    if (!M.firstAt || !connection || connection.state !== 'Connected') return;
+    connection.invoke('PlayerStats', {
+      session: M.session, firstFrameMs: M.firstFrameMs, stalls: M.stalls,
+      stalledS: Math.round(M.stalledS * 10) / 10, watchedS: Math.round(M.watchedS * 10) / 10,
+      source: M.source, player: useHlsJs ? 'hlsjs' : 'native',
+    }).catch(function () { /* the next one carries the totals */ });
+  }
+  setInterval(function () { if (onAir()) sendStats(); }, 30000);
+  window.addEventListener('pagehide', sendStats);
 
   function play() {
     var p = video.play();

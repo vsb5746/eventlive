@@ -1,10 +1,15 @@
 # Changelog
 
-## 0.14.0 — 2026-12-06 — A health light and a pre-flight check on the phone; faster recovery after camera pauses
+## 0.14.0 — 2026-12-06 — A health light and a pre-flight check on the phone; what guests actually see; faster recovery after camera pauses
 
 - **Health light on the phone camera page:** one green, amber or red light tells the person filming whether guests
   are seeing video — worked out by the PC from the video arriving, the cloud uploads and how guests' players are
   doing. Tap it for the reason (e.g. "2 of 6 guests buffering").
+- **What guests actually see:** each guest page measures its own playback — time to the first picture, how often and
+  how long the picture stood still, cloud or PC, which player — and sends the totals to the PC every 30 seconds. The
+  Studio shows "38 watching, 2 buffering"; the log (and so the cloud log copies) gets one summary line a minute while
+  live, e.g. "first picture median 2.1 s, slowest 10% 5.8 s · stalled 0.4% of 40 min watched", and a summary of the
+  whole event after it ends. No personal data; the privacy notice template says so.
 - **Pre-flight check before Go live** on the phone (up to 20 seconds): upload speed, battery, whether the screen stays
   on, and the network. You can go live at any time; problems are explained.
 - **Guest player:** its recovery steps (waiting for a cushion, restarting a stuck player, coming back to the page,

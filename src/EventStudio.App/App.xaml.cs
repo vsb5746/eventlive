@@ -177,6 +177,7 @@ public partial class App : Application
         builder.Services.AddSingleton(sp => new EventStudio.Web.Engagement.ChatService(sp.GetRequiredService<EngagementStore>(),
             sp.GetRequiredService<EventService>(), TimeProvider.System) { WordFilter = () => settings.ChatWordFilter });
         builder.Services.AddSingleton<EventStudio.Web.Engagement.ViewerTracker>();
+        builder.Services.AddSingleton<EventStudio.Web.Engagement.GuestPlaybackTracker>(); // D-086/D-088, shared with the Studio
         builder.Services.AddSingleton<WebHostController>();
         builder.Services.AddSingleton<DiagnosticsBundle>();
         builder.Services.AddSingleton<ModerationViewModel>();

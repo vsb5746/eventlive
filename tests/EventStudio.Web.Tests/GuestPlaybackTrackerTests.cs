@@ -31,3 +31,88 @@ public class GuestPlaybackTrackerTests
         t.Summary(ev).Should().Be(new EventStudio.Core.Media.GuestPlayback(3, 2));
     }
 }
+
+/// <summary>D-088: what guests' pages measured, totalled per event for the log and the Studio.</summary>
+public class GuestPlaybackMeasureTests
+{
+    private readonly FakeTimeProvider _clock = new(DateTimeOffset.Parse("2026-12-06T10:00:00Z", System.Globalization.CultureInfo.InvariantCulture));
+    private static readonly Guid Ev = Guid.NewGuid();
+
+    private static PlaybackBeacon B(string session, double? ff = 2000, int stalls = 0, double stalled = 0, double watched = 60,
+        string source = "cloud", string player = "hlsjs") => new(session, ff, stalls, stalled, watched, source, player);
+
+    [Fact]
+    public void Totals_per_page_load_with_first_picture_percentiles()
+    {
+        var t = new GuestPlaybackTracker(_clock);
+        for (var i = 0; i < 10; i++)
+            t.Measure(Ev, B($"{i:x16}", ff: (i + 1) * 1000, stalls: i == 9 ? 3 : 0, stalled: i == 9 ? 6 : 0, watched: 54,
+                source: i < 8 ? "cloud" : "pc", player: i % 2 == 0 ? "native" : "hlsjs")).Should().BeTrue();
+        t.Measure(Ev, B("aaaaaaaaaaaaaaaa", ff: null, watched: 0)); // opened, no picture yet
+        t.Measure(Guid.NewGuid(), B("bbbbbbbbbbbbbbbb", ff: 99_000)); // another event
+
+        var q = t.Quality(Ev);
+        q.Sessions.Should().Be(11);
+        q.FirstFrameMedianMs.Should().Be(5000);
+        q.FirstFrameP90Ms.Should().Be(9000);
+        q.Stalls.Should().Be(3);
+        q.StalledS.Should().Be(6);
+        q.WatchedS.Should().Be(540);
+        q.StalledShare.Should().BeApproximately(6.0 / 546, 1e-9);
+        (q.Cloud, q.Pc, q.Native, q.HlsJs).Should().Be((9, 2, 5, 6));
+    }
+
+    [Fact]
+    public void A_reconnecting_page_replaces_its_totals_instead_of_adding_them()
+    {
+        var t = new GuestPlaybackTracker(_clock);
+        t.Measure(Ev, B("0123456789abcdef", stalls: 1, stalled: 2, watched: 30));
+        t.Measure(Ev, B("0123456789abcdef", stalls: 2, stalled: 5, watched: 90)); // same page, new connection, totals so far
+        var q = t.Quality(Ev);
+        (q.Sessions, q.Stalls, q.StalledS, q.WatchedS).Should().Be((1, 2, 5.0, 90.0));
+    }
+
+    [Theory]
+    [InlineData(null, 0, 0.0, 0.0, "cloud", "hlsjs")]               // no session id
+    [InlineData("not-hex-at-all!!", 0, 0.0, 0.0, "cloud", "hlsjs")]
+    [InlineData("0123456789abcdef", -1, 0.0, 0.0, "cloud", "hlsjs")]
+    [InlineData("0123456789abcdef", 0, double.NaN, 0.0, "cloud", "hlsjs")]
+    [InlineData("0123456789abcdef", 0, 0.0, 1e9, "cloud", "hlsjs")]
+    [InlineData("0123456789abcdef", 0, 0.0, 0.0, "cdn", "hlsjs")]
+    [InlineData("0123456789abcdef", 0, 0.0, 0.0, "cloud", "flash")]
+    public void Malformed_or_out_of_range_reports_are_ignored(string? session, int stalls, double stalled, double watched, string source, string player)
+    {
+        var t = new GuestPlaybackTracker(_clock);
+        t.Measure(Ev, new PlaybackBeacon(session, 1000, stalls, stalled, watched, source, player)).Should().BeFalse();
+        t.Measure(Ev, null).Should().BeFalse();
+        t.Quality(Ev).Sessions.Should().Be(0);
+    }
+
+    [Fact]
+    public void Memory_is_bounded_and_forgotten_after_the_event()
+    {
+        var t = new GuestPlaybackTracker(_clock);
+        for (var i = 0; i < GuestPlaybackTracker.MaxSessionsPerEvent + 5; i++)
+        {
+            t.Measure(Ev, B($"{i:x16}"));
+            _clock.Advance(TimeSpan.FromMilliseconds(1));
+        }
+        t.Quality(Ev).Sessions.Should().Be(GuestPlaybackTracker.MaxSessionsPerEvent);
+        t.MeasuredEvents().Should().Equal(Ev);
+        t.Forget(Ev);
+        t.Quality(Ev).Sessions.Should().Be(0);
+        t.MeasuredEvents().Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Log_line_reads_like_the_Studio()
+    {
+        var q = new PlaybackQuality(40, 2100, 5800, 7, 9, 2391, 35, 5, 21, 19);
+        GuestPlaybackTracker.Describe(new EventStudio.Core.Media.GuestPlayback(38, 2), q).Should().Be(
+            "38 watching, 2 buffering · first picture median 2.1 s, slowest 10% 5.8 s (40 page loads) · " +
+            "stalled 0.4% of 40 min watched, 7 stalls · page loads from cloud 35, PC 5; Safari player 21, hls.js 19");
+        var before = q with { Stalls = 6, StalledS = 6, WatchedS = 2391 - 57 }; // last minute: 3 s stalled, 57 s played
+        GuestPlaybackTracker.Describe(new EventStudio.Core.Media.GuestPlayback(38, 0), q, before).Should().Contain(
+            "last minute: stalled 5.0% of 1 min watched, 1 stall ·");
+    }
+}

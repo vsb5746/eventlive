@@ -290,6 +290,9 @@ public sealed class CameraTests : IAsyncLifetime
         var light = await hub.InvokeAsync<EventStudio.Core.Media.HealthLight>("Health", ct);
         light.Level.Should().Be("red");
         light.Text.Should().Be("No video reaching the PC yet");
+
+        await _cameras.DisconnectAsync(_event.Id, ct);
+        (await hub.InvokeAsync<EventStudio.Core.Media.HealthLight?>("Health", ct)).Should().BeNull("no light, and no error, once access is gone");
     }
 
     [Fact]
