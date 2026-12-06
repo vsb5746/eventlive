@@ -64,7 +64,7 @@ public sealed class CameraHub(
         var feed = services.GetService<IPhoneRelay>()?.Status;
         var sending = feed is not null && publisher.IsFor(t.EventId) && feed.IsSendingVideo(DateTimeOffset.UtcNow);
         var pc = services.GetService<IStreamHealthSource>()?.Read(t.EventId);
-        return StreamHealth.Compute(t.Event.State.ToString().ToLowerInvariant(), sending, pc, playback.Summary(t.EventId));
+        return StreamHealth.Compute(t.Event.State, sending, pc, playback.Summary(t.EventId));
     }
 
     public async Task<string?> GoLive() => await controller.GoLiveAsync((await RequireAsync()).EventId, Context.ConnectionAborted);
