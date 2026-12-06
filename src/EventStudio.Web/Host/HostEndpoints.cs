@@ -14,6 +14,7 @@ namespace EventStudio.Web.Host;
 internal static class HostEndpoints
 {
     public sealed record CreateEventRequest(string? Title, string? Type, DateTimeOffset? StartsAt, int? DurationMin, string? Pin);
+    public sealed record PinRequest(string? Pin);
 
     public static void MapHostEndpoints(this IEndpointRouteBuilder app, WebServerOptions options)
     {
@@ -97,6 +98,40 @@ internal static class HostEndpoints
             if (paired is null) return Results.Json(new { error = "Could not pair this phone. Try again." }, statusCode: StatusCodes.Status409Conflict);
             log.LogInformation("Host page paired this phone as the camera for {EventId}", e.Id);
             return Results.Json(new { url = "/camera" });
+        });
+
+        // D-090: a camera link for another device (FR-PHONE-01): the same single-use pairing link and QR the Studio
+        // shows, for a second phone or a tablet. Works once, for 10 minutes.
+        api.MapPost("/events/{id:guid}/camera-link", async (Guid id, HttpContext ctx, EventService events, CameraAccessService cameras,
+            ILogger<HostAccessService> log, CancellationToken ct) =>
+        {
+            if (await events.GetAsync(id, ct) is not { } e || e.State is EventState.Ended or EventState.Archived)
+                return Results.Json(new { error = "This event has ended." }, statusCode: StatusCodes.Status404NotFound);
+            var url = $"{ctx.Request.Scheme}://{ctx.Request.Host}/camera/pair/{cameras.CreatePairingCode(e.Id)}";
+            log.LogInformation("Host page made a camera link for another device for {EventId}", e.Id);
+            return Results.Json(new
+            {
+                url,
+                qr = "data:image/png;base64," + Convert.ToBase64String(EventService.QrPng(url, 8)),
+                minutes = (int)CameraAccessService.PairingLifetime.TotalMinutes,
+            });
+        });
+
+        // D-090: change or remove the guest link's PIN (FR-EVT-04), as in the Studio. Guests must enter the new PIN.
+        api.MapPost("/events/{id:guid}/pin", async (Guid id, PinRequest req, HttpContext ctx, EventService events,
+            ILogger<HostAccessService> log, CancellationToken ct) =>
+        {
+            if (await events.GetAsync(id, ct) is not { } e || e.State is EventState.Ended or EventState.Archived)
+                return Results.Json(new { error = "This event has ended." }, statusCode: StatusCodes.Status404NotFound);
+            var pin = string.IsNullOrWhiteSpace(req.Pin) ? null : req.Pin.Trim();
+            try
+            {
+                await events.SetPinAsync(e.Id, pin, ct);
+            }
+            catch (ArgumentException ex) { return Results.Json(new { error = ex.Message }, statusCode: StatusCodes.Status400BadRequest); }
+            catch (KeyNotFoundException) { return Results.Json(new { error = "This event has no guest link." }, statusCode: StatusCodes.Status409Conflict); }
+            log.LogInformation("Host page {Change} the guest link PIN of {EventId}", pin is null ? "removed" : "changed", e.Id);
+            return Results.Json(await EventJson(ctx, events, e, ct));
         });
 
         api.MapPost("/signout", (HttpContext ctx) =>

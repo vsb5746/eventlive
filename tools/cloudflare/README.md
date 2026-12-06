@@ -53,3 +53,10 @@ Set up:
 
 When the upload key changes, set `LOG_KEY` to the new value too. Redeploying the Worker's code keeps the secret
 (`keep_bindings: ["secret_text"]`).
+
+## Control page (D-090, 7 Dec 2026)
+
+Turns the Azure Studio PC on and off from a phone and opens the host page: Worker `eventstudio-control`
+(`control-worker.js`) on `control.mayilabel.com`, KV namespace `eventstudio-control` bound as `CONTROL`. Step-by-step
+setup (Azure, Windows, Cloudflare, EventStudio): [docs/CONTROL-PAGE-SETUP.md](../../docs/CONTROL-PAGE-SETUP.md).
+Tests: `node --test tools/cloudflare/control-worker.test.mjs`.

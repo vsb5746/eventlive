@@ -76,6 +76,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         CloudUploadUrl = settings.CloudUploadUrl ?? "";
         CloudMediaUrl = settings.CloudMediaUrl ?? "";
         CloudLogsUrl = settings.CloudLogsUrl ?? "";
+        ControlPageUrl = settings.ControlPageUrl ?? "";
         UpdateCloudKeyText();
         UpdateLogo();
         HttpPort = settings.HttpPort;
@@ -296,6 +297,67 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
     }
 
+    // ---- control page (D-090) ----
+    /// <summary>The control page's address, e.g. https://control.mayilabel.com; empty: off.</summary>
+    [ObservableProperty] public partial string ControlPageUrl { get; set; } = "";
+    /// <summary>A new sign-in PIN for the control page (6–8 digits); never saved here.</summary>
+    [ObservableProperty] public partial string ControlPin { get; set; } = "";
+    [ObservableProperty] public partial string ControlResult { get; set; } = "";
+
+    /// <summary>Copies the control key, for the control Worker's CONTROL_KEY secret.</summary>
+    [RelayCommand]
+    private void CopyControlKey()
+    {
+        System.Windows.Clipboard.SetText(EventStudio.Web.Host.ControlEndpoints.Key(_secrets));
+        ControlResult = "Control key copied. Paste it as the CONTROL_KEY secret of the control Worker, then press Test.";
+    }
+
+    /// <summary>Makes a new control key: the old one stops working on this PC at once.</summary>
+    [RelayCommand]
+    private void NewControlKey()
+    {
+        System.Windows.Clipboard.SetText(EventStudio.Web.Host.ControlEndpoints.NewKey(_secrets));
+        _logger.LogInformation("Control page: new control key made");
+        ControlResult = "New control key made and copied. Set it as CONTROL_KEY on the control Worker: until then the control page can't reach this PC.";
+    }
+
+    /// <summary>Checks the control Worker answers and has the same control key.</summary>
+    [RelayCommand]
+    private async Task TestControlAsync() =>
+        ControlResult = await ControlCallAsync(HttpMethod.Get, "/api/check", null, "✅ The control page has the same key as this PC.");
+
+    /// <summary>Sets the control page's sign-in PIN. Signs out every phone signed in to it.</summary>
+    [RelayCommand]
+    private async Task SetControlPinAsync()
+    {
+        var pin = ControlPin.Trim();
+        if (pin.Length is < 6 or > 8 || !pin.All(char.IsAsciiDigit)) { ControlResult = "❌ The control page PIN must be 6–8 digits."; return; }
+        ControlResult = await ControlCallAsync(HttpMethod.Post, "/api/pin", System.Text.Json.JsonSerializer.Serialize(new { pin }),
+            "✅ PIN set. Phones signed in to the control page were signed out; sign in again with the new PIN.");
+        if (ControlResult.StartsWith('✅')) { ControlPin = ""; _logger.LogInformation("Control page: sign-in PIN changed"); }
+    }
+
+    private async Task<string> ControlCallAsync(HttpMethod method, string path, string? json, string ok)
+    {
+        if (!Core.Media.CloudDeliveryConfig.TryHttps(ControlPageUrl, out var url)) return "❌ The control page address must start with https://";
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+        try
+        {
+            using var req = new HttpRequestMessage(method, new Uri(url.AbsoluteUri.TrimEnd('/') + path));
+            req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", EventStudio.Web.Host.ControlEndpoints.Key(_secrets));
+            if (json is not null) req.Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json");
+            using var r = await http.SendAsync(req);
+            return r.StatusCode == System.Net.HttpStatusCode.Unauthorized
+                ? "❌ The control page refused this PC's key: press Copy control key and set it as CONTROL_KEY on the control Worker."
+                : r.IsSuccessStatusCode ? ok : $"❌ The control page answered {(int)r.StatusCode}. Check the address.";
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            _logger.LogWarning(ex, "Control page call failed");
+            return "❌ Could not reach the control page: " + ex.Message;
+        }
+    }
+
     /// <summary>Checks the upload address accepts the key and the media address answers (no files are written).</summary>
     [RelayCommand]
     private async Task TestCloudAsync()
@@ -370,6 +432,11 @@ public sealed partial class SettingsViewModel : ObservableObject
             ErrorMessage = "Log copies: the address must start with https://";
             return;
         }
+        if (!string.IsNullOrWhiteSpace(ControlPageUrl) && !Core.Media.CloudDeliveryConfig.TryHttps(ControlPageUrl, out _))
+        {
+            ErrorMessage = "Control page: the address must start with https://";
+            return;
+        }
         if (CloudDelivery && string.IsNullOrWhiteSpace(CloudKey) && SavedCloudKey.Length == 0)
         {
             ErrorMessage = "Cloud delivery: paste the upload key.";
@@ -388,6 +455,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         _settings.CloudUploadUrl = string.IsNullOrWhiteSpace(CloudUploadUrl) ? null : CloudUploadUrl.Trim();
         _settings.CloudMediaUrl = string.IsNullOrWhiteSpace(CloudMediaUrl) ? null : CloudMediaUrl.Trim();
         _settings.CloudLogsUrl = string.IsNullOrWhiteSpace(CloudLogsUrl) ? null : CloudLogsUrl.Trim();
+        _settings.ControlPageUrl = string.IsNullOrWhiteSpace(ControlPageUrl) ? null : ControlPageUrl.Trim();
         if (!string.IsNullOrWhiteSpace(CloudKey))
         {
             _secrets.Set(EventStudio.Media.Cloud.CloudMirror.UploadKeySecret, System.Text.Encoding.UTF8.GetBytes(CloudKey.Trim()));

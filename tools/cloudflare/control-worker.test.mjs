@@ -1,0 +1,122 @@
+// Tests for control-worker.js (D-090): node --test tools/cloudflare/control-worker.test.mjs
+// Azure, the PC and KV are fakes; nothing leaves this machine.
+import { test, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import worker, { _test } from './control-worker.js';
+
+const ORIGIN = 'https://control.example.com';
+const KEY = 'k'.repeat(64);
+let kv, power, studio, calls;
+
+function env() {
+  return {
+    CONTROL: {
+      get: async (k, type) => (kv.has(k) ? (type === 'json' ? JSON.parse(kv.get(k)) : kv.get(k)) : null),
+      put: async (k, v) => { kv.set(k, v); },
+      delete: async (k) => { kv.delete(k); },
+    },
+    CONTROL_KEY: KEY, AZURE_CLIENT_SECRET: 's', AZURE_TENANT_ID: 't', AZURE_CLIENT_ID: 'c',
+    AZURE_SUBSCRIPTION_ID: 'sub', AZURE_RESOURCE_GROUP: 'rg', AZURE_VM_NAME: 'vm', STUDIO_URL: 'https://live.example.com',
+  };
+}
+
+beforeEach(() => {
+  kv = new Map(); power = 'deallocated'; studio = null; calls = [];
+  _test.resetAzureToken();
+  globalThis.fetch = async (url, opts = {}) => {
+    const u = String(url);
+    calls.push(`${opts.method || 'GET'} ${u}`);
+    if (u.startsWith('https://login.microsoftonline.com/t/')) return Response.json({ access_token: 'tok', expires_in: 3600 });
+    if (u.startsWith('https://management.azure.com/')) {
+      assert.equal(opts.headers.Authorization, 'Bearer tok');
+      if (u.includes('/instanceView')) return Response.json({ statuses: [{ code: 'ProvisioningState/succeeded' }, { code: 'PowerState/' + power }] });
+      return new Response(null, { status: 202 });
+    }
+    if (u.startsWith('https://live.example.com/')) {
+      assert.equal(opts.headers.Authorization, 'Bearer ' + KEY);
+      if (!studio) throw new TypeError('fetch failed');
+      if (u.endsWith('/control/host-link')) return Response.json({ url: 'https://live.example.com/host/login/abc' });
+      return Response.json(studio);
+    }
+    throw new Error('unexpected fetch ' + u);
+  };
+});
+
+const req = (method, path, { body, cookie, key, origin = ORIGIN, ip = '1.1.1.1' } = {}) => {
+  const headers = { 'CF-Connecting-IP': ip };
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  if (cookie) headers.Cookie = cookie;
+  if (key) headers.Authorization = 'Bearer ' + key;
+  if (origin && method !== 'GET') headers.Origin = origin;
+  return worker.fetch(new Request(ORIGIN + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) }), env());
+};
+
+async function signIn(pin = '246810') {
+  assert.equal((await req('POST', '/api/pin', { key: KEY, body: { pin } })).status, 200);
+  const r = await req('POST', '/api/login', { body: { pin } });
+  assert.equal(r.status, 200);
+  return r.headers.get('Set-Cookie').split(';')[0];
+}
+
+test('page and assets are served with a strict CSP', async () => {
+  const r = await req('GET', '/');
+  assert.equal(r.status, 200);
+  const html = await r.text();
+  assert.match(html, /Pure Heart Event Live/);
+  assert.doesNotMatch(html, /<script>|style=/);
+  assert.match(r.headers.get('Content-Security-Policy'), /script-src 'self'/);
+  assert.equal((await req('GET', '/app.js')).status, 200);
+});
+
+test('PIN can only be set with the control key, and must be 6–8 digits', async () => {
+  assert.equal((await req('POST', '/api/pin', { key: 'x'.repeat(64), body: { pin: '123456' } })).status, 401);
+  assert.equal((await req('POST', '/api/pin', { key: KEY, body: { pin: '1234' } })).status, 400);
+  assert.equal((await req('POST', '/api/pin', { key: KEY, body: { pin: '123456' } })).status, 200);
+  assert.equal((await (await req('GET', '/api/check', { key: KEY })).json()).pinSet, true);
+});
+
+test('wrong PINs are limited per address, and a new PIN signs everyone out', async () => {
+  const cookie = await signIn();
+  assert.equal((await req('GET', '/api/session', { cookie })).status, 200);
+  for (let i = 0; i < 5; i++) assert.equal((await req('POST', '/api/login', { body: { pin: '999999' }, ip: '2.2.2.2' })).status, 401);
+  assert.equal((await req('POST', '/api/login', { body: { pin: '246810' }, ip: '2.2.2.2' })).status, 429);
+  assert.equal((await req('POST', '/api/login', { body: { pin: '246810' }, ip: '3.3.3.3' })).status, 200);
+
+  await req('POST', '/api/pin', { key: KEY, body: { pin: '13579135' } });
+  assert.equal((await req('GET', '/api/session', { cookie })).status, 401);
+  assert.equal((await req('GET', '/api/session', { cookie: cookie.slice(0, -2) + 'xx' })).status, 401);
+});
+
+test('actions need the session and the same origin', async () => {
+  assert.equal((await req('GET', '/api/status')).status, 401);
+  const cookie = await signIn();
+  assert.equal((await req('POST', '/api/vm/start', { cookie, origin: 'https://evil.example' })).status, 403);
+  assert.equal((await req('POST', '/api/vm/start', { cookie, body: {} })).status, 200);
+  assert.ok(calls.some((c) => c.startsWith('POST https://management.azure.com/') && c.includes('/virtualMachines/vm/start?')));
+});
+
+test('status walks off → waiting → ready, and Off is refused while live unless forced', async () => {
+  const cookie = await signIn();
+  const status = async () => (await (await req('GET', '/api/status', { cookie })).json());
+  assert.equal((await status()).phase, 'off');
+  power = 'starting'; assert.equal((await status()).phase, 'starting');
+  power = 'running'; assert.equal((await status()).phase, 'waiting');
+  studio = { studio: 'ready', version: '0.16.0', onAir: { title: 'Wedding', state: 'live' }, upcoming: 1 };
+  const s = await status();
+  assert.equal(s.phase, 'ready');
+  assert.equal(s.studio.onAir.title, 'Wedding');
+
+  const refused = await req('POST', '/api/vm/stop', { cookie, body: {} });
+  assert.equal(refused.status, 409);
+  assert.ok(!calls.some((c) => c.includes('/deallocate')));
+  assert.equal((await req('POST', '/api/vm/stop', { cookie, body: { force: true } })).status, 200);
+  assert.ok(calls.some((c) => c.includes('/virtualMachines/vm/deallocate?')));
+});
+
+test('Open Studio returns the PC\'s one-time host sign-in link', async () => {
+  const cookie = await signIn();
+  assert.equal((await req('POST', '/api/host', { cookie, body: {} })).status, 503);
+  studio = { studio: 'ready' };
+  const r = await req('POST', '/api/host', { cookie, body: {} });
+  assert.equal((await r.json()).url, 'https://live.example.com/host/login/abc');
+});

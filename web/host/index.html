@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="robots" content="noindex, nofollow">
   <meta name="theme-color" content="#0b0c1a">
-  <title>EventStudio Host</title>
+  <title>Pure Heart Event Live Management Studio · Host</title>
   <link rel="apple-touch-icon" href="/assets/camera-icon-192.png">
   <link rel="stylesheet" href="/assets/camera.css">
   <link rel="stylesheet" href="/assets/host.css">
@@ -22,7 +22,8 @@
 
   <main id="view-host" class="screen host" hidden>
     <header class="topbar">
-      <div class="title"><span class="logo small" aria-hidden="true">●</span><h1>EventStudio Host</h1></div>
+      <div class="title"><span class="logo small" aria-hidden="true">●</span>
+        <div class="brand"><h1>Pure Heart Event Live</h1><span class="brand-sub">Management Studio · Host</span></div></div>
       <button id="signout" type="button" class="btn ghost small">Sign out</button>
     </header>
 
@@ -72,9 +73,43 @@
         <button type="button" class="btn go camera">Use this phone as the camera</button>
         <button type="button" class="btn ghost small share">Share guest link</button>
         <button type="button" class="btn ghost small copy">Copy link</button>
+        <button type="button" class="btn ghost small other-camera">Camera on another device</button>
+        <button type="button" class="btn ghost small pin-edit">Change PIN</button>
       </div>
     </li>
   </template>
+
+  <!-- D-090: camera link for another device -->
+  <div id="sheet-camera" class="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="cam-title">
+    <div class="sheet-card">
+      <h2 id="cam-title">Camera on another device</h2>
+      <p class="note" id="cam-event"></p>
+      <img id="cam-qr" class="qr" alt="QR code of the camera link">
+      <a id="cam-link" class="event-link" target="_blank" rel="noopener"></a>
+      <p class="note" id="cam-note"></p>
+      <div class="event-actions">
+        <button id="cam-share" type="button" class="btn primary small">Share link</button>
+        <button id="cam-copy" type="button" class="btn ghost small">Copy link</button>
+        <button id="cam-close" type="button" class="btn ghost small">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- D-090: change or remove the guest link's PIN -->
+  <div id="sheet-pin" class="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="pin-title">
+    <form id="pin-form" class="sheet-card form" autocomplete="off">
+      <h2 id="pin-title">Guest link PIN</h2>
+      <p class="note" id="pin-event"></p>
+      <label>New PIN <input id="pin-value" inputmode="numeric" pattern="[0-9]{4,8}" maxlength="8" placeholder="4–8 digits"></label>
+      <p class="note">Guests who already opened the page must enter the new PIN.</p>
+      <p id="pin-error" class="warning" hidden></p>
+      <div class="event-actions">
+        <button id="pin-save" type="submit" class="btn primary small">Save PIN</button>
+        <button id="pin-remove" type="button" class="btn ghost small">Remove PIN</button>
+        <button id="pin-cancel" type="button" class="btn ghost small">Cancel</button>
+      </div>
+    </form>
+  </div>
 
   <script src="/assets/host.js"></script>
 </body>

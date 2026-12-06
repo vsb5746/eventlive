@@ -1,4 +1,5 @@
 // Host page (D-062): create events, share guest links, and use this phone as the camera. No PC needed once signed in.
+// D-090: also a camera link for another device, and changing or removing an event's guest PIN.
 (function () {
   'use strict';
   var $ = function (id) { return document.getElementById(id); };
@@ -38,9 +39,9 @@
     return { live: 'LIVE', paused: 'Paused', scheduled: 'Scheduled', draft: 'Draft' }[s] || s;
   }
 
-  function copy(text) {
+  function copy(text, what) {
     if (navigator.clipboard && navigator.clipboard.writeText) {
-      return navigator.clipboard.writeText(text).then(function () { status('Guest link copied.'); }, function () { status('Copy failed — press and hold the link to copy it.'); });
+      return navigator.clipboard.writeText(text).then(function () { status((what || 'Guest link') + ' copied.'); }, function () { status('Copy failed — press and hold the link to copy it.'); });
     }
     status('Press and hold the link to copy it.');
     return Promise.resolve();
@@ -68,6 +69,11 @@
         if (navigator.share) navigator.share({ title: e.title, text: text }).catch(function () { /* cancelled */ });
         else copy(text);
       });
+      li.querySelector('.other-camera').addEventListener('click', function (ev) { cameraLink(e, ev.currentTarget); });
+      var pinEdit = li.querySelector('.pin-edit');
+      if (!e.guestUrl) pinEdit.hidden = true;
+      pinEdit.textContent = e.pin ? 'Change PIN' : 'Add PIN';
+      pinEdit.addEventListener('click', function () { openPin(e); });
       var cp = li.querySelector('.copy');
       if (!e.guestUrl) cp.hidden = true;
       cp.addEventListener('click', function () { copy(e.guestUrl); });
@@ -89,6 +95,65 @@
       status(err.message);
     });
   }
+
+  // ---- D-090: camera link for another device ----
+  var camUrl = '';
+  function cameraLink(e, button) {
+    button.disabled = true;
+    api('POST', '/events/' + encodeURIComponent(e.id) + '/camera-link').then(function (d) {
+      camUrl = d.url;
+      $('cam-event').textContent = '"' + e.title + '": open this on the phone or tablet that will film.';
+      $('cam-qr').src = d.qr;
+      $('cam-link').href = d.url;
+      $('cam-link').textContent = d.url;
+      $('cam-note').textContent = 'Works once, for ' + (d.minutes || 10) + ' minutes. Make a new one if it expires.';
+      $('cam-share').hidden = !navigator.share;
+      openSheet('sheet-camera');
+    }, function (err) { status(err.message); }).then(function () { button.disabled = false; });
+  }
+  $('cam-share').addEventListener('click', function () {
+    navigator.share({ title: 'EventStudio camera', text: 'Open this to use your device as the camera: ' + camUrl }).catch(function () { /* cancelled */ });
+  });
+  $('cam-copy').addEventListener('click', function () { copy(camUrl, 'Camera link'); });
+  $('cam-close').addEventListener('click', function () { closeSheet('sheet-camera'); });
+
+  // ---- D-090: change or remove the guest PIN ----
+  var pinEvent = null;
+  function openPin(e) {
+    pinEvent = e;
+    $('pin-event').textContent = '"' + e.title + '"' + (e.pin ? ' — PIN now ' + e.pin : ' — no PIN now');
+    $('pin-value').value = '';
+    $('pin-error').hidden = true;
+    $('pin-remove').hidden = !e.pin;
+    openSheet('sheet-pin');
+    $('pin-value').focus();
+  }
+  function savePin(pin) {
+    $('pin-error').hidden = true;
+    $('pin-save').disabled = $('pin-remove').disabled = true;
+    api('POST', '/events/' + encodeURIComponent(pinEvent.id) + '/pin', { pin: pin }).then(function (e) {
+      closeSheet('sheet-pin');
+      status(e.pin ? 'PIN for "' + e.title + '" is now ' + e.pin + '.' : 'PIN removed from "' + e.title + '".');
+      return load();
+    }, function (err) {
+      $('pin-error').textContent = err.message;
+      $('pin-error').hidden = false;
+    }).then(function () { $('pin-save').disabled = $('pin-remove').disabled = false; });
+  }
+  $('pin-form').addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    var v = $('pin-value').value.trim();
+    if (!/^[0-9]{4,8}$/.test(v)) { $('pin-error').textContent = 'PIN must be 4–8 digits.'; $('pin-error').hidden = false; return; }
+    savePin(v);
+  });
+  $('pin-remove').addEventListener('click', function () { savePin(null); });
+  $('pin-cancel').addEventListener('click', function () { closeSheet('sheet-pin'); });
+
+  function openSheet(id) { $(id).hidden = false; document.body.classList.add('sheet-open'); }
+  function closeSheet(id) { $(id).hidden = true; document.body.classList.remove('sheet-open'); }
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape') { closeSheet('sheet-camera'); closeSheet('sheet-pin'); }
+  });
 
   function defaultStart() {
     var d = new Date(Date.now() + 15 * 60000);

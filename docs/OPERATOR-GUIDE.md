@@ -89,7 +89,13 @@ Optional: on the phone, "Add to Home Screen" gives the camera page an app icon.
    PIN — **Share guest link** opens the phone's share sheet (WhatsApp, Messages…), **Copy link** copies it.
 4. **Use this phone as the camera** opens the camera page for that event: **Start camera**, then **Go live**.
    **‹ Events** goes back to the host page.
-5. Lost the phone or lent it out? On the PC press **Sign out all phones**.
+5. **Camera on another device** shows a one-time link and QR code (10 minutes) for a second phone or tablet to film.
+   **Change PIN** changes, adds or removes the guest link's PIN; guests who already opened the page must enter the new one.
+6. Lost the phone or lent it out? On the PC press **Sign out all phones**.
+
+**Without going to the PC at all:** the control page (`https://control.mayilabel.com`, PIN set in Settings → Control
+page) turns the Azure Studio PC on, shows **Ready** once EventStudio is running, and **Open Studio** signs this phone in
+to the host page. Turn the PC off from there after the event. One-time setup: docs/CONTROL-PAGE-SETUP.md.
 
 The PC must stay on with EventStudio open (it does the streaming); the host page needs your domain set up (https).
 Editing or deleting events, moderation settings and recordings stay on the PC.

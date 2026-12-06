@@ -21,3 +21,24 @@
 .event-actions .small { flex: 1 1 40%; }
 .note { color: var(--text2); font-size: .85rem; margin: 4px 0; }
 .event-pin { color: var(--amber); font-weight: 600; }
+
+/* D-090: brand header, bottom sheets (camera link, PIN). */
+.brand { display: flex; flex-direction: column; line-height: 1.15; }
+.brand h1 { background: var(--brand); -webkit-background-clip: text; background-clip: text; color: transparent; font-weight: 800; }
+.brand-sub { font-size: .72rem; color: var(--text2); letter-spacing: .08em; text-transform: uppercase; }
+.title { display: flex; align-items: center; gap: 10px; }
+.event-actions .other-camera, .event-actions .pin-edit { flex: 1 1 40%; }
+.sheet {
+  position: fixed; inset: 0; z-index: 20; display: flex; align-items: flex-end; justify-content: center;
+  background: rgba(5, 6, 16, .66); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+}
+.sheet-card {
+  width: 100%; max-width: 520px; margin: 0; padding: 20px 18px calc(18px + env(safe-area-inset-bottom));
+  background: linear-gradient(180deg, #232750, var(--surface)); border: 1px solid var(--stroke); border-bottom: 0;
+  border-radius: 22px 22px 0 0; animation: sheet-up .22s ease-out;
+}
+.sheet-card h2 { margin: 0 0 6px; font-size: 1.1rem; }
+.qr { display: block; width: 220px; height: 220px; margin: 12px auto; border-radius: 14px; background: #fff; padding: 8px; image-rendering: pixelated; }
+body.sheet-open { overflow: hidden; }
+@keyframes sheet-up { from { transform: translateY(40px); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .sheet-card { animation: none; } }
