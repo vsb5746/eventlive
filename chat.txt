@@ -1,0 +1,4 @@
+﻿Chat – Self-test 2026-12-06 12:58
+
+[12:58] Pure Heart Events (Host): Self-test: hello from the host!
+[12:58] E2E Guest: Hello from the E2E test 🎉
