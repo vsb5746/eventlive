@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.13.0 — 2026-12-06 — A copy of the logs in your Cloudflare account
+
+- **Log copies:** with a logs address in Settings → Cloud delivery, EventStudio keeps a copy of its log files in a
+  private Cloudflare bucket, updated every minute, so problems can be reviewed without copying logs off the PC. The
+  logs on the PC stay as they are. Links that give access (phone pairing, host login, guest links) are blanked in the
+  copy, which is deleted after 30 days. Set-up: `tools/cloudflare/README.md`.
+- **Fixed (0.12.1):** when the phone can't keep its screen on, the tip about Auto-Lock no longer covers the chat
+  button in full screen.
+
 ## 0.12.1 — 2026-12-06 — Fix: the phone camera stream no longer stops for good after a camera hiccup
 
 - **Fixed (0.12.0 regression):** after the iPhone paused its camera for a moment, the stream could stop for good —

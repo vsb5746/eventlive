@@ -159,6 +159,13 @@ public partial class App : Application
                     settings.CloudMediaUrl, CloudKey(secrets)),
             };
         });
+        // D-079: a copy of the log files in a private R2 bucket (logs Worker), for review without copying them off the PC.
+        builder.Services.AddSingleton(sp =>
+        {
+            var secrets = sp.GetRequiredService<ISecretStore>();
+            return new EventStudio.Media.Cloud.LogShipper(paths.LogsDir, () => LogTarget(settings, secrets),
+                new HttpClient { Timeout = TimeSpan.FromSeconds(90) }, sp.GetRequiredService<ILogger<EventStudio.Media.Cloud.LogShipper>>());
+        });
         builder.Services.AddSingleton<AcmeChallengeStore>();
         builder.Services.AddSingleton<ReachabilityProbe>();
         builder.Services.AddSingleton(sp => new CertificateService(paths, sp.GetRequiredService<ISecretStore>(),
@@ -211,6 +218,7 @@ public partial class App : Application
             // Cloud usable or not any more: guests re-check /info and move to the PC or back to the cloud.
             cloud.UsableChanged += id => _ = live.Notifier.EventStateChangedAsync(id, EventStudio.Core.Events.EventState.Live);
         }
+        _host.Services.GetRequiredService<EventStudio.Media.Cloud.LogShipper>().Start(); // D-079
         _ = RunRetentionLoopAsync(_host.Services.GetRequiredService<RetentionService>());
 
         var window = _host.Services.GetRequiredService<MainWindow>();
@@ -272,6 +280,12 @@ public partial class App : Application
     internal static EventStudio.Core.Media.CloudDeliveryConfig? CloudConfig(AppSettings settings, ISecretStore secrets) =>
         settings.CloudDelivery
             ? EventStudio.Core.Media.CloudDeliveryConfig.From(true, settings.CloudUploadUrl, settings.CloudMediaUrl, CloudKey(secrets))
+            : null;
+
+    /// <summary>D-079: where log copies go — the logs Worker with the cloud upload key — or null while not set up.</summary>
+    internal static EventStudio.Media.Cloud.LogShipTarget? LogTarget(AppSettings settings, ISecretStore secrets) =>
+        EventStudio.Core.Media.CloudDeliveryConfig.TryHttps(settings.CloudLogsUrl, out var url) && CloudKey(secrets) is { Length: > 0 } key
+            ? new EventStudio.Media.Cloud.LogShipTarget(url, key)
             : null;
 
     private static string CloudKey(ISecretStore secrets) =>
@@ -355,6 +369,12 @@ public partial class App : Application
                 await _host.Services.GetRequiredService<WebHostController>().StopAsync();
                 // Stop the phone relay explicitly (the job object also ends it if anything below fails, D-056).
                 await _host.Services.GetRequiredService<EventStudio.Media.Phone.PhoneRelay>().DisposeAsync();
+                // D-079: the last minutes of the log (the shutdown itself) go to the cloud copy too; a few seconds at most.
+                using (var last = new CancellationTokenSource(TimeSpan.FromSeconds(5)))
+                {
+                    try { await _host.Services.GetRequiredService<EventStudio.Media.Cloud.LogShipper>().ShipOnceAsync(last.Token); }
+                    catch (OperationCanceledException) { /* offline or slow: the next start sends it */ }
+                }
                 await _host.StopAsync(TimeSpan.FromSeconds(5));
                 // Async: some services (the phone relay) only support asynchronous disposal.
                 if (_host is IAsyncDisposable asyncHost) await asyncHost.DisposeAsync(); else _host.Dispose();

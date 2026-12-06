@@ -75,6 +75,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         CloudDelivery = settings.CloudDelivery;
         CloudUploadUrl = settings.CloudUploadUrl ?? "";
         CloudMediaUrl = settings.CloudMediaUrl ?? "";
+        CloudLogsUrl = settings.CloudLogsUrl ?? "";
         UpdateCloudKeyText();
         UpdateLogo();
         HttpPort = settings.HttpPort;
@@ -257,6 +258,9 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] public partial string CloudKey { get; set; } = "";
     [ObservableProperty] public partial string CloudKeyText { get; set; } = "";
     [ObservableProperty] public partial string CloudTestResult { get; set; } = "";
+    /// <summary>D-079: the logs Worker; empty: no log copies in the cloud.</summary>
+    [ObservableProperty] public partial string CloudLogsUrl { get; set; } = "";
+    [ObservableProperty] public partial string LogsTestResult { get; set; } = "";
 
     partial void OnCloudDeliveryChanged(bool value) => UpdateCapacity();
 
@@ -265,6 +269,32 @@ public sealed partial class SettingsViewModel : ObservableObject
     private void UpdateCloudKeyText() => CloudKeyText = SavedCloudKey.Length > 0
         ? "An upload key is saved. Paste a new one only to replace it."
         : "No upload key saved yet.";
+
+    /// <summary>D-079: checks the logs Worker accepts the cloud upload key (nothing is written).</summary>
+    [RelayCommand]
+    private async Task TestLogsAsync()
+    {
+        var key = string.IsNullOrWhiteSpace(CloudKey) ? SavedCloudKey : CloudKey.Trim();
+        if (!Core.Media.CloudDeliveryConfig.TryHttps(CloudLogsUrl, out var logs)) { LogsTestResult = "❌ The address must start with https://"; return; }
+        if (key.Length == 0) { LogsTestResult = "❌ Paste the upload key above first."; return; }
+        LogsTestResult = "Testing…";
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, new Uri(logs.AbsoluteUri.TrimEnd('/') + "/check"));
+            req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", key);
+            using var r = await http.SendAsync(req);
+            LogsTestResult = r.StatusCode == System.Net.HttpStatusCode.Unauthorized
+                ? "❌ The logs Worker refused the key: set its LOG_KEY secret to the same value as the upload key."
+                : r.IsSuccessStatusCode ? "✅ Key accepted. Press Save settings: log copies start within a minute."
+                : $"❌ The logs address answered {(int)r.StatusCode}. Check the address.";
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            _logger.LogWarning(ex, "Log copies test failed");
+            LogsTestResult = "❌ Could not reach the address: " + ex.Message;
+        }
+    }
 
     /// <summary>Checks the upload address accepts the key and the media address answers (no files are written).</summary>
     [RelayCommand]
@@ -335,6 +365,11 @@ public sealed partial class SettingsViewModel : ObservableObject
             ErrorMessage = "Cloud delivery: both addresses must start with https://";
             return;
         }
+        if (!string.IsNullOrWhiteSpace(CloudLogsUrl) && !Core.Media.CloudDeliveryConfig.TryHttps(CloudLogsUrl, out _))
+        {
+            ErrorMessage = "Log copies: the address must start with https://";
+            return;
+        }
         if (CloudDelivery && string.IsNullOrWhiteSpace(CloudKey) && SavedCloudKey.Length == 0)
         {
             ErrorMessage = "Cloud delivery: paste the upload key.";
@@ -352,6 +387,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         _settings.CloudDelivery = CloudDelivery;
         _settings.CloudUploadUrl = string.IsNullOrWhiteSpace(CloudUploadUrl) ? null : CloudUploadUrl.Trim();
         _settings.CloudMediaUrl = string.IsNullOrWhiteSpace(CloudMediaUrl) ? null : CloudMediaUrl.Trim();
+        _settings.CloudLogsUrl = string.IsNullOrWhiteSpace(CloudLogsUrl) ? null : CloudLogsUrl.Trim();
         if (!string.IsNullOrWhiteSpace(CloudKey))
         {
             _secrets.Set(EventStudio.Media.Cloud.CloudMirror.UploadKeySecret, System.Text.Encoding.UTF8.GetBytes(CloudKey.Trim()));

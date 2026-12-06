@@ -124,6 +124,14 @@
         <Button Style="{StaticResource Btn}" Content="Test connection" Command="{Binding TestCloudCommand}" Padding="10,4" />
         <TextBlock Text="{Binding CloudTestResult}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="10,0,0,0" MaxWidth="520" />
       </StackPanel>
+      <TextBlock Text="Log copies address (the logs Worker, optional)" Margin="0,12,0,0" />
+      <TextBox Text="{Binding CloudLogsUrl, UpdateSourceTrigger=PropertyChanged}" Width="420" HorizontalAlignment="Left" Margin="0,4,0,2" />
+      <TextBlock Style="{StaticResource Note}" TextWrapping="Wrap" MaxWidth="620"
+                 Text="Keeps a copy of this PC's log files in a private cloud bucket (every minute, links that grant access blanked out), so problems can be reviewed without copying the logs. The logs here are kept as before. Uses the upload key above." />
+      <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+        <Button Style="{StaticResource Btn}" Content="Test log copies" Command="{Binding TestLogsCommand}" Padding="10,4" />
+        <TextBlock Text="{Binding LogsTestResult}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="10,0,0,0" MaxWidth="520" />
+      </StackPanel>
     </StackPanel></Border>
 
     <Border Style="{StaticResource Card}" x:Name="StorageSection"><StackPanel>

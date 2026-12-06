@@ -19,3 +19,6 @@
   FFmpeg flags against that version, not the distro's). `windows-e2e.yml` and `installer.yml` run on PRs to main (or
   manually); docs-only changes run nothing. `release.yml` on main builds the installer and publishes it as a GitHub
   Release `v<Version>` — no Actions artifacts (the free plan's artifact storage fills up, D-052).
+- Owner's logs (D-079): copies of the PC's logs are in the private R2 bucket `eventstudio-logs`
+  (`<pc>/app-YYYYMMDD.log.gz`, gzipped, 30 days). Read them with the Cloudflare API (list/get objects) when the owner
+  reports a problem, instead of asking for the log file. Read only; never change existing Cloudflare resources.
