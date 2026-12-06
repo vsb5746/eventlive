@@ -608,6 +608,7 @@
 
   // ---------------------------------------------------------------- controls (FR-PHONE-04)
   function setState(s) {
+    var changed = s !== state;
     state = s;
     var pill = $('state-pill');
     pill.className = 'pill' + (s === 'live' ? ' live' : s === 'paused' ? ' paused' : s === 'ended' ? ' ended' : '');
@@ -619,13 +620,14 @@
       setStatus('The event has ended. Thank you!');
     }
     updateButtons();
+    // The light follows Go live / pause / end at once, not at the next 3-s ask; after the end it is no longer asked.
+    if (changed && healthTimer) { if (s === 'ended') stopHealth(); else askHealth(); }
   }
 
   function updateButtons() {
     updateImmersive();
     var onAir = state === 'live' || state === 'paused';
     if (onAir || state === 'ended') stopPreflight();
-    if (healthTimer) askHealth(); // the light follows Go live / pause / end at once, not at the next 3-s ask
     $('camera-toggle').textContent = wantCamera ? 'Stop camera' : 'Start camera';
     $('camera-toggle').className = 'btn big ' + (wantCamera ? 'ghost' : 'primary');
     $('camera-toggle').hidden = state === 'ended';
@@ -679,9 +681,15 @@
   // players are doing. Asked every 3 s while the page is visible; changes go to the PC's log while on air.
   var healthLevel = '', healthTimer = null;
   function pollHealth() {
-    clearInterval(healthTimer);
+    stopHealth();
+    if (state === 'ended') return;
     healthTimer = setInterval(askHealth, 3000);
     askHealth();
+  }
+  function stopHealth() {
+    clearInterval(healthTimer);
+    healthTimer = null;
+    $('health').hidden = true;
   }
   function askHealth() {
     if (!hub || hub.state !== 'Connected' || document.visibilityState !== 'visible') return;

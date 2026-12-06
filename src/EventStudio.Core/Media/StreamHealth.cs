@@ -1,3 +1,5 @@
+using EventStudio.Core.Events;
+
 namespace EventStudio.Core.Media;
 
 /// <summary>What the PC knows about the live stream for the phone's health light (D-086).</summary>
@@ -34,12 +36,12 @@ public static class StreamHealth
 {
     public const string Green = "green", Amber = "amber", Red = "red";
 
-    /// <param name="state">The event's state: "live", "paused", or anything else (not live yet / ended).</param>
+    /// <param name="state">The event's state: live or paused count as on air; anything else is not live yet / ended.</param>
     /// <param name="phoneSending">The phone's video reaches the PC (connected, video track, data in the last seconds).</param>
     /// <param name="pc">The live stream on the PC; null when this event isn't live on it.</param>
-    public static HealthLight Compute(string state, bool phoneSending, PcStreamHealth? pc, GuestPlayback guests)
+    public static HealthLight Compute(EventState state, bool phoneSending, PcStreamHealth? pc, GuestPlayback guests)
     {
-        var live = state is "live" or "paused";
+        var live = EventStateMachine.IsOnAir(state);
         if (!live || pc is null)
             return phoneSending
                 ? new(Green, "Video reaches the PC — ready to go live")
@@ -50,7 +52,7 @@ public static class StreamHealth
             return new(Red, pc.Restarting ? "No video — the stream is restarting" : "Guests get no new video");
         if (guests.Watching >= 2 && guests.Buffering == guests.Watching)
             return new(Red, $"All {guests.Watching} guests are stuck buffering");
-        if (state == "paused") return new(Amber, "Paused — guests see “We'll be right back”");
+        if (state == EventState.Paused) return new(Amber, "Paused — guests see “We'll be right back”");
         if (pc.Restarting) return new(Amber, "The stream is restarting");
         if (pc.CloudUploading == false) return new(Amber, "Cloud upload behind — guests watch from the PC");
         if (guests.Buffering > 0 && guests.Buffering * 3 >= guests.Watching)
