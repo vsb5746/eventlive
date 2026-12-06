@@ -96,207 +96,251 @@
     }).then(function () { useHlsJs = !!(window.Hls && window.Hls.isSupported()); });
     return hlsLoad;
   }
-  var currentSrc = null;
-  // D-065: the video may come from the cloud copy. The PC decides who uses it (/info gives the PC's address while
-  // uploads fail, and pushes a state refresh when that changes, so guests move both ways). A player that can't reach the
-  // cloud at all (fatal error after hls.js's own retries) uses the PC and tries the cloud again after 5 minutes.
-  // A plain stall (weak mobile signal) never switches: the PC wouldn't be faster for that guest.
-  var cloudFailed = false, cloudRetry = null, cloudMissing = 0, playerGen = 0;
-  function mediaSrc(i) { return cloudFailed && i.fallbackMediaUrl ? i.fallbackMediaUrl : i.mediaUrl; }
-  function onCloud() { return !!(info && info.fallbackMediaUrl && currentSrc === info.mediaUrl && !cloudFailed); }
-  function useFallback() {
-    if (!onCloud()) return false;
-    cloudFailed = true;
-    currentSrc = null;
-    startPlayer(info);
-    clearTimeout(cloudRetry);
-    cloudRetry = setTimeout(function () {
-      cloudFailed = false;
-      if (info && (info.state === 'live' || info.state === 'paused' || info.state === 'replay')) startPlayer(info);
-    }, 5 * 60 * 1000);
-    return true;
+
+  // D-085: ONE state machine decides how the player recovers. The event handlers further down only report what they
+  // saw (an error, a stall, the page coming back); recover() alone chooses: retry, restart, or move to the PC.
+  //
+  //   idle ──start──▶ loading ──'playing'──▶ playing ──ran dry while live (hls.js)──▶ holding ──cushion/10 s──▶ loading
+  //                      ▲                      │ error · stuck 12 s · back to a frozen page
+  //                      │                      ▼
+  //                      └──── retry ──── recovering            cloud unreachable ──▶ fallback ──▶ loading (on the PC)
+  //
+  // Source: D-065 the video may come from the cloud copy. The PC decides who uses it (/info gives the PC's address
+  // while uploads fail, and pushes a state refresh when that changes). A player that can't reach the cloud at all
+  // uses the PC (fallback) and tries the cloud again after 5 minutes. "Not there yet" from the cloud (just after Go
+  // Live, or just after the PC moved guests to the cloud) gets 3 tries 2 s apart first (D-072, D-083). A plain stall
+  // (weak mobile signal) never switches source: the PC wouldn't be faster for that guest.
+  var CLOUD_TRIES = 3, CLOUD_RETRY_MS = 5 * 60 * 1000;
+  var P = {
+    state: 'idle', gen: 0, src: null, retrying: false,
+    started: false,          // has played since this player was (re)started
+    cloudFailed: false, cloudTries: 0, cloudRetry: null, mediaErrors: [],
+  };
+  window.esPlayer = P; // read by the test harness
+
+  function wanted() { return !!info && (info.state === 'live' || info.state === 'paused' || info.state === 'replay'); }
+  function onAir() { return !!info && (info.state === 'live' || info.state === 'paused'); }
+  function mediaSrc(i) { return P.cloudFailed && i.fallbackMediaUrl ? i.fallbackMediaUrl : i.mediaUrl; }
+  function onCloud() { return !!(info && info.fallbackMediaUrl && P.src === info.mediaUrl && !P.cloudFailed); }
+
+  function setState(s) {
+    if (P.state !== s) { P.state = s; reportState(); }
+    $('reconnecting').hidden = !(s === 'recovering' || s === 'fallback' || (s === 'loading' && P.retrying));
   }
 
-  function stopPlayer() {
-    holding = false; started = false; clearInterval(holdTimer); holdTimer = null; playerGen++;
+  // Timers belong to one player: once another player has replaced it they do nothing (D-074, review F-12).
+  function later(fn, ms) { var g = P.gen; setTimeout(function () { if (g === P.gen) fn(); }, ms); }
+
+  function teardown() {
+    endHold(false);
+    P.gen++; P.started = false; P.mediaErrors = [];
     if (hls) { hls.destroy(); hls = null; window.esHls = null; }
-    if (currentSrc) { video.removeAttribute('src'); video.load(); currentSrc = null; }
+    if (P.src) { video.removeAttribute('src'); video.load(); P.src = null; }
   }
+  function stopPlayer() { teardown(); P.retrying = false; setState('idle'); }
 
   function startPlayer(i) {
     if (wantHlsJs && !useHlsJs && !hlsTried) {
-      loadHls().then(function () {
-        hlsTried = true;
-        if (info && (info.state === 'live' || info.state === 'paused' || info.state === 'replay')) startPlayer(info);
-      });
+      loadHls().then(function () { hlsTried = true; if (wanted()) startPlayer(info); });
       return;
     }
     var src = mediaSrc(i);
-    if (!src || currentSrc === src) return; // live → replay keeps playing; the playlist gains ENDLIST
-    stopPlayer();
-    currentSrc = src;
-    var isReplay = i.state === 'replay';
-    if (useHlsJs) {
-      // Live: stay 6 s behind the edge; after a stall, play up to 10% faster to catch up, and jump forward if more
-      // than 12 s behind — the delay never drifts upwards during a long event (NFR-01, D-054). D-072: in seconds, not
-      // chunks, so one long chunk (a late phone keyframe raises the playlist's target duration for good) can't push
-      // every guest further behind. Keep 30 s already watched, not the whole event, in the phone's memory.
-      hls = new window.Hls({ liveSyncDuration: 6, liveMaxLatencyDuration: 12, maxLiveSyncPlaybackRate: 1.1,
-        backBufferLength: 30, enableWorker: true, startPosition: isReplay ? 0 : -1 });
-      window.esHls = hls;
-      hls.loadSource(src);
-      hls.attachMedia(video);
-      hls.on(window.Hls.Events.MANIFEST_PARSED, play);
-      hls.on(window.Hls.Events.FRAG_LOADED, function () { $('reconnecting').hidden = true; });
-      hls.on(window.Hls.Events.MANIFEST_PARSED, function () { cloudMissing = 0; });
-      // D-074 (review F-12): timers set by this player do nothing once another player has replaced it.
-      var mine = ++playerGen, mediaErrors = [];
-      function later(fn, ms) { setTimeout(function () { if (mine === playerGen) fn(); }, ms); }
-      function again() { if (info && (info.state === 'live' || info.state === 'paused' || info.state === 'replay')) startPlayer(info); }
-      hls.on(window.Hls.Events.ERROR, function (_e, data) {
-        if (!data.fatal || mine !== playerGen) return;
-        // D-072: "not there yet" from the cloud (just after Go Live, or just after the PC moved guests to the cloud)
-        // is retried on the cloud a few times; only a cloud that can't be reached at all sends this guest to the PC.
-        var notYet = data.details === window.Hls.ErrorDetails.MANIFEST_LOAD_ERROR && data.response && data.response.code === 404;
-        if (notYet && onCloud() && ++cloudMissing <= 3) {
-          $('reconnecting').hidden = false;
-          currentSrc = null;
-          later(again, 2000);
-          return;
-        }
-        if (useFallback()) return; // hls.js already retried the cloud several times
-        var D = window.Hls.ErrorDetails;
-        var noPlaylistYet = data.details === D.MANIFEST_LOAD_ERROR || data.details === D.MANIFEST_LOAD_TIMEOUT ||
-          data.details === D.MANIFEST_PARSING_ERROR;
-        if (noPlaylistYet) {
-          // Just after Go Live the first segment may not exist yet: start the player again (startLoad can't
-          // recover without a playlist).
-          $('reconnecting').hidden = false;
-          currentSrc = null;
-          later(again, 2000);
-        } else if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) {
-          $('reconnecting').hidden = false;
-          later(function () { if (hls) hls.startLoad(); }, 2000);
-        } else if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR) {
-          // Decoder trouble: recover, then also swap the audio codec, then start afresh — not recover forever.
-          var now = Date.now();
-          mediaErrors = mediaErrors.filter(function (t) { return now - t < 10000; });
-          mediaErrors.push(now);
-          if (mediaErrors.length === 1) hls.recoverMediaError();
-          else if (mediaErrors.length === 2) { hls.swapAudioCodec(); hls.recoverMediaError(); }
-          else { currentSrc = null; later(again, 1000); }
-        } else {
-          currentSrc = null;
-          later(again, 3000);
-        }
-      });
-    } else if (nativeHls) {
-      video.src = src;
-      play();
-    }
+    if (!src || P.src === src) return; // live → replay keeps playing; the playlist gains ENDLIST
+    teardown();
+    P.src = src;
+    progress.reset();
+    setState('loading');
+    if (useHlsJs) startHlsJs(src, i.state === 'replay');
+    else if (nativeHls) { video.src = src; play(); }
   }
 
-  // Safari's own HLS player (iPhone/iPad): retry when the playlist isn't there yet or the stream hiccups.
-  // D-083 (review 0.13.0 item 5): like hls.js, the cloud gets 3 tries 2 s apart before this guest moves to the PC — just
-  // after Go Live (or just after the PC moved guests to the cloud) the cloud playlist may not be there yet. Safari's
-  // error doesn't say "404", so any error counts as one try.
+  // The one place that decides how to recover. kind:
+  //   'missing'  the playlist isn't there (yet): hls.js got a 404, or Safari's player failed (it doesn't say why)
+  //   'error'    a fatal error hls.js couldn't recover from itself (it already retried)
+  //   'network'  hls.js lost the network mid-stream: load again, keep what is buffered
+  //   'stuck'    the picture stood still while live (12 s; 5 s after a pause or coming back to the page)
+  function recover(kind, delay) {
+    if (!wanted() || !P.src) return;
+    if (onCloud()) {
+      if (kind === 'missing' && ++P.cloudTries <= CLOUD_TRIES) { restartIn(2000); return; }
+      if (kind === 'missing' || kind === 'error') { fallback(); return; }
+    }
+    if (kind === 'network') {
+      setState('recovering');
+      later(function () { if (hls) hls.startLoad(); }, 2000);
+      return;
+    }
+    restartIn(delay || 0);
+  }
+
+  // Start this source afresh after ms. A state refresh meanwhile may start it sooner (its source is now "none").
+  function restartIn(ms) {
+    P.retrying = true;
+    setState('recovering');
+    P.src = null;
+    if (ms <= 0) { if (wanted()) startPlayer(info); return; }
+    later(function () { if (wanted()) startPlayer(info); }, ms);
+  }
+
+  function fallback() {
+    P.cloudFailed = true;
+    P.retrying = true;
+    setState('fallback');
+    P.src = null;
+    clearTimeout(P.cloudRetry);
+    P.cloudRetry = setTimeout(function () {
+      P.cloudFailed = false;
+      P.cloudTries = 0;
+      if (wanted()) startPlayer(info);
+    }, CLOUD_RETRY_MS);
+    startPlayer(info);
+  }
+
+  function startHlsJs(src, isReplay) {
+    // Live: stay 6 s behind the edge; after a stall, play up to 10% faster to catch up, and jump forward if more
+    // than 12 s behind — the delay never drifts upwards during a long event (NFR-01, D-054). D-072: in seconds, not
+    // chunks, so one long chunk can't push every guest further behind. Keep 30 s already watched, not the whole
+    // event, in the phone's memory.
+    hls = new window.Hls({ liveSyncDuration: 6, liveMaxLatencyDuration: 12, maxLiveSyncPlaybackRate: 1.1,
+      backBufferLength: 30, enableWorker: true, startPosition: isReplay ? 0 : -1 });
+    window.esHls = hls;
+    var mine = P.gen;
+    hls.loadSource(src);
+    hls.attachMedia(video);
+    hls.on(window.Hls.Events.MANIFEST_PARSED, function () { P.cloudTries = 0; play(); });
+    hls.on(window.Hls.Events.FRAG_LOADED, function () {
+      // Video arrives again after a network hiccup.
+      if (P.state === 'recovering' && mine === P.gen) setState(video.paused ? 'loading' : 'playing');
+      P.retrying = false;
+      setState(P.state);
+    });
+    hls.on(window.Hls.Events.ERROR, function (_e, data) {
+      if (!data.fatal || mine !== P.gen) return;
+      var D = window.Hls.ErrorDetails;
+      var notThere = data.details === D.MANIFEST_LOAD_ERROR && data.response && data.response.code === 404;
+      if (notThere) { recover('missing', 2000); return; }
+      if (onCloud()) { recover('error'); return; }
+      if (data.details === D.MANIFEST_LOAD_ERROR || data.details === D.MANIFEST_LOAD_TIMEOUT || data.details === D.MANIFEST_PARSING_ERROR) {
+        recover('missing', 2000); // just after Go Live the first chunk may not exist yet (startLoad can't recover without a playlist)
+      } else if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) {
+        recover('network');
+      } else if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR) {
+        // Decoder trouble: recover, then also swap the audio codec, then start afresh — not recover forever.
+        var now = Date.now();
+        P.mediaErrors = P.mediaErrors.filter(function (t) { return now - t < 10000; });
+        P.mediaErrors.push(now);
+        if (P.mediaErrors.length === 1) hls.recoverMediaError();
+        else if (P.mediaErrors.length === 2) { hls.swapAudioCodec(); hls.recoverMediaError(); }
+        else recover('error', 1000);
+      } else {
+        recover('error', 3000);
+      }
+    });
+  }
+
+  // Safari's own HLS player (iPhone/iPad): its error doesn't say "404", so every error counts as "missing".
   video.addEventListener('error', function () {
-    if (useHlsJs || !nativeHls || !currentSrc) return;
-    var cloudTry = onCloud() && ++cloudMissing <= 3;
-    if (!cloudTry && useFallback()) return;
-    $('reconnecting').hidden = false;
-    var src = currentSrc;
-    setTimeout(function () {
-      if (currentSrc !== src) return;
-      video.src = src;
-      play();
-    }, cloudTry ? 2000 : 3000);
+    if (useHlsJs || !nativeHls || !P.src) return;
+    recover('missing', 3000);
   });
   video.addEventListener('playing', function () {
-    if (useHlsJs) return;
-    $('reconnecting').hidden = true;
-    cloudMissing = 0;
+    P.started = true;
+    P.retrying = false;
+    if (!useHlsJs) P.cloudTries = 0;
+    setState('playing');
   });
 
-  // D-069: after a stall, wait for a few seconds of video before playing again. When the phone camera stops and starts
-  // again the stream continues where it stopped, so the player sits at the newest chunk with nothing in hand and froze
-  // at every chunk (cloud uploads arrive in bursts) until a refresh. Safari's own player already does this.
-  var CUSHION_S = 4, HOLD_MAX_MS = 10000, holding = false, holdTimer = null, started = false;
+  // D-069 holding: after a stall, wait for a few seconds of video before playing again. When the phone camera stops
+  // and starts again the stream continues where it stopped, so the player sits at the newest chunk with nothing in
+  // hand and froze at every chunk (cloud uploads arrive in bursts) until a refresh. Safari's own player already does
+  // this. D-071: never pause a hidden page's video: a paused page in the background is one the browser may put to sleep.
+  var CUSHION_S = 4, HOLD_MAX_MS = 10000, holdTimer = null;
   function bufferedAhead() {
     var b = video.buffered, t = video.currentTime;
     for (var k = 0; k < b.length; k++) if (b.start(k) <= t + 0.3 && b.end(k) > t) return b.end(k) - t;
     return 0;
   }
-  function onAir() { return !!info && (info.state === 'live' || info.state === 'paused'); }
-  function endHold() {
+  function endHold(resume) {
     clearInterval(holdTimer);
     holdTimer = null;
-    if (!holding) return;
-    holding = false;
-    play();
+    if (P.state !== 'holding') return;
+    setState('loading');
+    if (resume) play();
   }
-  video.addEventListener('playing', function () { started = true; });
   video.addEventListener('waiting', function () {
-    // D-071: never pause a hidden page's video: a paused page in the background is one the browser may put to sleep.
-    if (!useHlsJs || !hls || !started || holding || video.seeking || !onAir() || document.hidden) return;
-    holding = true;
+    if (!useHlsJs || !hls || !P.started || P.state !== 'playing' || video.seeking || !onAir() || document.hidden) return;
+    setState('holding');
     var since = Date.now();
     video.pause();
     holdTimer = setInterval(function () {
-      if (!hls) { holding = false; clearInterval(holdTimer); holdTimer = null; return; }
-      if (bufferedAhead() >= CUSHION_S || Date.now() - since > HOLD_MAX_MS) endHold();
+      if (!hls) { endHold(false); return; }
+      if (bufferedAhead() >= CUSHION_S || Date.now() - since > HOLD_MAX_MS) endHold(true);
     }, 250);
   });
-  video.addEventListener('play', function () { if (holding) { holding = false; clearInterval(holdTimer); holdTimer = null; } });
+  video.addEventListener('play', function () { if (P.state === 'holding') endHold(false); }); // the guest pressed play
 
-  // D-069/D-070: a player that stays stuck while the event is live (a refresh fixed it) is started again, which also
-  // puts it back a few seconds behind the newest chunk. "Stuck" = it has played since it was (re)started, and neither
-  // the playback position nor the downloaded video moved for 12 s. A player still loading its first seconds, or still
-  // receiving video on a slow link, is never restarted: 0.11.3 counted from page load, so a slow first start (Safari
-  // buffers several seconds of 4.5 Mbps video) was restarted every 12 s and never played, even after a refresh.
-  // D-071: when the event comes back from "We'll be right back", or the guest comes back to a page the browser had put
-  // in the background (no requests at all for 37 s in the 0.11.4 test), and the picture stood still for 5 s: start
-  // afresh at once, as a refresh would. These look at the picture only — 0.11.4 also counted video arriving, so a
-  // player that was downloading but not showing anything waited out the full 12 s.
-  var STUCK_MS = 12000, RESUMED_STUCK_MS = 5000, lastSeen = '', lastProgress = Date.now(), liveSince = 0;
-  var lastTime = -1, lastPlayed = Date.now(), userPaused = false;
-  function bufferedEnd() { var b = video.buffered; return b.length ? b.end(b.length - 1) : 0; }
-  function restartPlayer() {
-    lastProgress = lastPlayed = Date.now();
-    $('reconnecting').hidden = false;
-    currentSrc = null;
-    startPlayer(info);
-  }
-  setInterval(function () {
-    if (video.currentTime !== lastTime) { lastTime = video.currentTime; lastPlayed = Date.now(); }
-    var seen = video.currentTime.toFixed(2) + '/' + bufferedEnd().toFixed(2);
-    if (seen !== lastSeen || !started || (video.paused && !video.ended && !holding)) {
-      lastSeen = seen;
-      lastProgress = Date.now();
-      return;
-    }
-    if (holding || !currentSrc || !info || info.state !== 'live') return;
-    if (Date.now() - Math.max(lastProgress, liveSince) >= STUCK_MS) restartPlayer();
-  }, 1000);
-  function standingStill() {
-    if (video.currentTime !== lastTime) { lastTime = video.currentTime; lastPlayed = Date.now(); }
-    return !!currentSrc && started && !userPaused && Date.now() - lastPlayed >= RESUMED_STUCK_MS;
-  }
+  // D-069/D-070 stuck: a player that stays stuck while the event is live (a refresh fixed it) is started again, which
+  // also puts it back a few seconds behind the newest chunk. "Stuck" = it has played since it was (re)started, and
+  // neither the playback position nor the downloaded video moved for 12 s. A player still loading its first seconds,
+  // or still receiving video on a slow link, is never restarted (0.11.3 restarted a slow first start every 12 s).
+  // D-071: when the event comes back from "We'll be right back", or the guest comes back to a page the browser had
+  // put in the background, and the picture stood still for 5 s: start afresh at once, as a refresh would. These look
+  // at the picture only, so a player downloading but not showing anything doesn't wait out the full 12 s.
+  var STUCK_MS = 12000, RESUMED_STUCK_MS = 5000, userPaused = false;
+  var progress = {
+    seen: '', at: Date.now(), time: -1, playedAt: Date.now(), liveSince: 0,
+    reset: function () { this.at = this.playedAt = Date.now(); },
+    // Called every second; true when the player is stuck.
+    tick: function () {
+      if (video.currentTime !== this.time) { this.time = video.currentTime; this.playedAt = Date.now(); }
+      var b = video.buffered;
+      var seen = video.currentTime.toFixed(2) + '/' + (b.length ? b.end(b.length - 1) : 0).toFixed(2);
+      // Not judged: before it has played, while holding on purpose, while a restart is due (no source), or paused.
+      if (seen !== this.seen || !P.started || !P.src || P.state === 'holding' || (video.paused && !video.ended)) {
+        this.seen = seen;
+        this.at = Date.now();
+        return false;
+      }
+      return !!info && info.state === 'live' && Date.now() - Math.max(this.at, this.liveSince) >= STUCK_MS;
+    },
+    standingStill: function () {
+      if (video.currentTime !== this.time) { this.time = video.currentTime; this.playedAt = Date.now(); }
+      return !!P.src && P.started && !userPaused && Date.now() - this.playedAt >= RESUMED_STUCK_MS;
+    },
+  };
+  setInterval(function () { if (progress.tick()) recover('stuck'); }, 1000);
   function backFromPause() {
-    liveSince = Date.now();
-    if (standingStill()) restartPlayer();
+    progress.liveSince = Date.now();
+    if (progress.standingStill()) recover('stuck');
   }
   // A pause the guest chose (not ours, not the browser emptying the player) is left alone.
-  video.addEventListener('pause', function () { if (!holding && !document.hidden && video.readyState >= 2) userPaused = true; });
+  video.addEventListener('pause', function () { if (P.state !== 'holding' && !document.hidden && video.readyState >= 2) userPaused = true; });
   video.addEventListener('play', function () { userPaused = false; });
   function backToPage() {
+    reportState();
     if (document.hidden) return;
-    refresh().then(function () { if (info && info.state === 'live' && standingStill()) restartPlayer(); }).catch(function () { /* offline */ });
+    refresh().then(function () { if (info && info.state === 'live' && progress.standingStill()) recover('stuck'); }).catch(function () { /* offline */ });
   }
   document.addEventListener('visibilitychange', backToPage);
   document.addEventListener('resume', backToPage);
   window.addEventListener('online', backToPage);
   window.addEventListener('pageshow', function (e) { if (e.persisted) backToPage(); });
+
+  // D-086: the player's state goes to the PC for the phone's health light ("away" while the page is in the background).
+  // Only changes are sent, at most every 2 s.
+  var sentState = null, stateTimer = null, stateSentAt = 0;
+  function reportState() {
+    if (stateTimer) return;
+    var wait = Math.max(0, 2000 - (Date.now() - stateSentAt));
+    stateTimer = setTimeout(function () {
+      stateTimer = null;
+      var s = document.hidden ? 'away' : P.state === 'idle' ? null : P.state;
+      if (!s || s === sentState || !connection || connection.state !== 'Connected') return;
+      sentState = s;
+      stateSentAt = Date.now();
+      connection.invoke('PlayerState', s).catch(function () { sentState = null; });
+    }, wait);
+  }
 
   function play() {
     var p = video.play();
@@ -484,7 +528,7 @@
   }
 
   function join() {
-    return connection.invoke('Join', slug, storedName() || null).then(applyJoin);
+    return connection.invoke('Join', slug, storedName() || null).then(applyJoin).then(function () { sentState = null; reportState(); });
   }
 
   // Safety net if websockets are blocked: re-check state every 30 s.

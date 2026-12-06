@@ -280,6 +280,19 @@ public sealed class CameraTests : IAsyncLifetime
         }).Build();
 
     [Fact]
+    public async Task Health_light_is_for_the_paired_event()
+    {
+        // D-086: before the phone sends anything, the light is red; the answer is for this phone's event only.
+        var ct = TestContext.Current.CancellationToken;
+        var phone = await PairedPhoneAsync();
+        await using var hub = CameraHub(phone.Jar);
+        await hub.StartAsync(ct);
+        var light = await hub.InvokeAsync<EventStudio.Core.Media.HealthLight>("Health", ct);
+        light.Level.Should().Be("red");
+        light.Text.Should().Be("No video reaching the PC yet");
+    }
+
+    [Fact]
     public async Task Hub_controls_act_only_on_the_paired_event()
     {
         var ct = TestContext.Current.CancellationToken;

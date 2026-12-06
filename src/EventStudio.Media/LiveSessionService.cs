@@ -85,6 +85,13 @@ public sealed class LiveSessionService
     public Guid? LiveEventId { get; private set; }
     public bool IsStreaming => _runner.IsRunning;
     public bool IsHealing => _healing;
+
+    /// <summary>D-086: FFmpeg is running and got new video frames in the last <see cref="FlowingWithin"/>.</summary>
+    public bool VideoFlowing => _runner.IsRunning && _lastFrame > 0 && DateTimeOffset.UtcNow - _lastFrameAt <= FlowingWithin;
+    private static readonly TimeSpan FlowingWithin = TimeSpan.FromSeconds(5);
+
+    /// <summary>D-086: FFmpeg is running but hasn't produced its first frame yet (within the startup time).</summary>
+    public bool VideoStarting => _runner.IsRunning && _lastFrame == 0 && DateTimeOffset.UtcNow - _startedAt < StartupTimeout;
     public bool MasterRecordingStopped => _masterStopped;
 
     /// <summary>No new frames for this long while running → treat as stalled (FR-SRC-09).</summary>

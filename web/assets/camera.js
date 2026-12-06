@@ -550,7 +550,7 @@
   function hideUi() {
     if (!document.body.classList.contains('immersive')) return;
     var a = document.activeElement;
-    var busy = $('chat-panel').open || (a && (a.tagName === 'INPUT' || a.tagName === 'SELECT' || a.tagName === 'TEXTAREA'));
+    var busy = $('chat-panel').open || !$('preflight').hidden || (a && (a.tagName === 'INPUT' || a.tagName === 'SELECT' || a.tagName === 'TEXTAREA'));
     if (busy) { idleTimer = setTimeout(hideUi, IDLE_MS); return; }
     document.body.classList.add('ui-hidden');
   }
@@ -624,6 +624,7 @@
   function updateButtons() {
     updateImmersive();
     var onAir = state === 'live' || state === 'paused';
+    if (onAir || state === 'ended') stopPreflight();
     $('camera-toggle').textContent = wantCamera ? 'Stop camera' : 'Start camera';
     $('camera-toggle').className = 'btn big ' + (wantCamera ? 'ghost' : 'primary');
     $('camera-toggle').hidden = state === 'ended';
@@ -648,10 +649,7 @@
     if (wantCamera) stopCamera('Stop camera pressed'); else { clearWarn(); startCamera(); } });
   $('go-live').addEventListener('click', function () {
     if (!wantCamera) { warn('Start the camera first.'); return; }
-    // PRIV-04: the same consent confirmation the PC's pre-flight checklist asks for, every time.
-    if (!window.confirm('Go live now?\n\nI confirm the hosts know this event is being streamed and recorded, ' +
-        'and guests have been told (consent).')) return;
-    call('GoLive');
+    startPreflight(); // D-087, then the consent confirmation (PRIV-04)
   });
   $('pause').addEventListener('click', function () { call('SetPaused', state !== 'paused'); });
   $('end').addEventListener('click', function () {
@@ -674,6 +672,168 @@
     });
   });
   $('quality').addEventListener('change', function () { if (wantCamera) changeCamera(); });
+
+  // ---------------------------------------------------------------- health light (D-086)
+  // The PC works out one light for this event: video reaching it, the live stream and cloud uploads, and how guests'
+  // players are doing. Asked every 3 s while the page is visible; changes go to the PC's log while on air.
+  var healthLevel = '', healthTimer = null;
+  function pollHealth() {
+    clearInterval(healthTimer);
+    healthTimer = setInterval(askHealth, 3000);
+    askHealth();
+  }
+  function askHealth() {
+    if (!hub || hub.state !== 'Connected' || document.visibilityState !== 'visible') return;
+    hub.invoke('Health').then(showHealth).catch(function () { $('health').hidden = true; }); // an older PC: no light
+  }
+  function showHealth(h) {
+    var el = $('health');
+    if (!h || !/^(green|amber|red)$/.test(h.level)) { el.hidden = true; return; }
+    el.hidden = false;
+    el.classList.remove('green', 'amber', 'red');
+    el.classList.add(h.level);
+    $('health-text').textContent = h.text;
+    el.setAttribute('aria-label', 'Stream health ' + h.level + ': ' + h.text);
+    if (h.level !== healthLevel) {
+      if (state === 'live' || state === 'paused') report('info: health light ' + h.level + ': ' + h.text);
+      healthLevel = h.level;
+    }
+  }
+  $('health').addEventListener('click', function () { $('health').classList.toggle('open'); });
+
+  // ---------------------------------------------------------------- pre-flight check (D-087)
+  // Up to 20 s before going live: upload speed (on the open video connection, so the real path to the PC), battery,
+  // whether the screen stays on, and the network. It never blocks: "Go live now" works at any time. The result goes
+  // to the PC's log.
+  var PREFLIGHT_MS = 20000, MIN_UPLOAD_MS = 5000, preflight = null;
+  var MARKS = { ok: '✓', warn: '!', bad: '✗', info: '–', wait: '…' };
+  function mbps(bps) { return (bps / 1e6).toFixed(bps < 1e7 ? 1 : 0) + ' Mbps'; }
+  function pfMark(run, id, level, text) {
+    run.results[id] = { level: level, text: text };
+    var li = $(id);
+    li.className = level;
+    li.querySelector('.mark').textContent = MARKS[level];
+    li.querySelector('.val').textContent = text;
+  }
+  function startPreflight() {
+    stopPreflight();
+    var run = preflight = { at: Date.now(), results: {}, samples: [], timer: null, finished: false };
+    ['pf-upload', 'pf-battery', 'pf-screen', 'pf-network'].forEach(function (id) { pfMark(run, id, 'wait', 'checking…'); });
+    run.results = {};
+    $('preflight-go').textContent = 'Go live now';
+    $('preflight').hidden = false;
+    pfBattery(run);
+    setTimeout(function () { if (run === preflight) pfScreen(run); }, 1500); // the tap on Go live asked for it
+    run.timer = setInterval(function () { pfTick(run); }, 1000);
+    pfTick(run);
+  }
+  function stopPreflight() {
+    if (preflight) clearInterval(preflight.timer);
+    preflight = null;
+    $('preflight').hidden = true;
+  }
+  function pfBattery(run) {
+    if (!navigator.getBattery) { pfMark(run, 'pf-battery', 'info', 'This phone doesn\'t share it — plug in a charger to be safe.'); return; }
+    navigator.getBattery().then(function (b) {
+      if (run !== preflight) return;
+      var pct = Math.round(b.level * 100);
+      var level = b.charging || pct >= 50 ? 'ok' : pct >= 20 ? 'warn' : 'bad';
+      pfMark(run, 'pf-battery', level, pct + '%' + (b.charging ? ', charging' : level === 'ok' ? '' : ' — plug in a charger'));
+    }).catch(function () { pfMark(run, 'pf-battery', 'info', 'Unknown'); });
+  }
+  function pfScreen(run) {
+    if (wakeLock) pfMark(run, 'pf-screen', 'ok', 'Yes — the phone won\'t lock while streaming');
+    else pfMark(run, 'pf-screen', 'warn', 'Not guaranteed — set Auto-Lock to Never (Settings → Display & Brightness)');
+  }
+  function pfTick(run) {
+    if (run !== preflight || run.finished) return;
+    var left = Math.max(0, Math.ceil((PREFLIGHT_MS - (Date.now() - run.at)) / 1000));
+    $('preflight-progress').textContent = 'Checking… ' + left + ' s';
+    var peer = pc;
+    if (!peer || peer.connectionState !== 'connected') {
+      pfMark(run, 'pf-upload', 'bad', 'Not connected to EventStudio yet');
+      pfMark(run, 'pf-network', 'bad', 'Not connected to EventStudio yet');
+      if (left <= 0) pfFinish(run);
+      return;
+    }
+    peer.getStats().then(function (stats) {
+      if (run !== preflight || run.finished) return;
+      var pair = null, locals = {}, bytes = 0, limited = false, transportPair = null;
+      stats.forEach(function (s) {
+        if (s.type === 'transport' && s.selectedCandidatePairId) transportPair = s.selectedCandidatePairId;
+        if (s.type === 'candidate-pair' && (s.selected || s.nominated) && s.state === 'succeeded') pair = s;
+        if (s.type === 'local-candidate') locals[s.id] = s;
+        if (s.type === 'outbound-rtp') {
+          bytes += s.bytesSent || 0;
+          if (s.kind === 'video' && s.qualityLimitationReason === 'bandwidth') limited = true;
+        }
+      });
+      if (transportPair && stats.get) pair = stats.get(transportPair) || pair;
+      run.samples.push({ t: Date.now(), bytes: bytes, avail: pair && pair.availableOutgoingBitrate, limited: limited });
+      pfNetwork(run, pair && locals[pair.localCandidateId]);
+      var done = pfUpload(run);
+      if (left <= 0 || (done && Object.keys(run.results).length >= 4 && pfAllSettled(run))) pfFinish(run);
+    }).catch(function () { /* closed: the next tick says so */ });
+  }
+  function pfAllSettled(run) {
+    return ['pf-upload', 'pf-battery', 'pf-screen', 'pf-network'].every(function (id) { return run.results[id] && run.results[id].level !== 'wait'; });
+  }
+  // Upload: what the connection to the PC can carry (the browser's own estimate) against what this quality needs;
+  // "quality lowered for bandwidth" from the encoder counts against it. True when the answer is settled.
+  function pfUpload(run) {
+    var s = run.samples, first = s[0], last = s[s.length - 1];
+    if (!first || last.t - first.t < 2000) { pfMark(run, 'pf-upload', 'wait', 'measuring…'); return false; }
+    var need = currentQuality().bps;
+    var sent = (last.bytes - first.bytes) * 8 / ((last.t - first.t) / 1000);
+    var avails = s.map(function (x) { return x.avail; }).filter(function (x) { return x > 0; }).sort(function (a, b) { return a - b; });
+    var avail = avails.length ? avails[Math.floor(avails.length / 2)] : null;
+    var limitedShare = s.filter(function (x) { return x.limited; }).length / s.length;
+    var level = limitedShare >= 0.5 || (avail && avail < 0.6 * need) ? 'bad'
+      : limitedShare > 0 || (avail && avail < need) ? 'warn' : 'ok';
+    var text = (avail ? mbps(avail) + ' available' : mbps(sent) + ' sending') + ', needs ' + mbps(need) +
+      (limitedShare > 0 ? ' — the phone lowered the quality for a slow connection' : '') +
+      (level === 'bad' ? '. Move closer to the Wi-Fi or choose 720p.' : '');
+    pfMark(run, 'pf-upload', level, text);
+    return last.t - first.t >= MIN_UPLOAD_MS && level === 'ok';
+  }
+  function pfNetwork(run, local) {
+    var c = navigator.connection || {};
+    var type = c.type || (local && local.networkType) || '';
+    var name = /wifi|wlan/.test(type) ? 'Wi-Fi' : /cellular/.test(type) ? 'Mobile data' : /ethernet/.test(type) ? 'Cable' : 'Type unknown (this phone doesn\'t say)';
+    var tcp = local && local.protocol === 'tcp';
+    var slow = /^(slow-2g|2g|3g)$/.test(c.effectiveType || '');
+    var level = tcp || slow ? 'warn' : 'ok';
+    var text = name + (tcp ? ' · video over the HTTPS port (the venue blocks the video port) — may lag on a weak signal'
+      : ' · direct video connection') + (slow ? ' · slow signal (' + c.effectiveType + ')' : '') +
+      (name === 'Mobile data' ? ' · about ' + (currentQuality().bps * 3600 / 8 / 1e9).toFixed(1) + ' GB per hour' : '');
+    pfMark(run, 'pf-network', level, text);
+  }
+  function pfSummary(run) {
+    return ['pf-upload', 'pf-battery', 'pf-screen', 'pf-network'].map(function (id) {
+      var r = run.results[id];
+      return id.slice(3) + ' ' + (r ? r.level + ' (' + r.text + ')' : 'not checked');
+    }).join('; ');
+  }
+  function pfFinish(run) {
+    if (run.finished) return;
+    run.finished = true;
+    clearInterval(run.timer);
+    var levels = Object.keys(run.results).map(function (k) { return run.results[k].level; });
+    $('preflight-progress').textContent = levels.indexOf('bad') >= 0 ? 'Problems found — fix them, or go live anyway.'
+      : levels.indexOf('warn') >= 0 ? 'Ready, with warnings.' : 'All good — ready to go live.';
+    $('preflight-go').textContent = 'Go live';
+    report('info: pre-flight check (' + Math.round((Date.now() - run.at) / 1000) + ' s): ' + pfSummary(run));
+  }
+  $('preflight-cancel').addEventListener('click', stopPreflight);
+  $('preflight-go').addEventListener('click', function () {
+    var run = preflight;
+    if (run && !run.finished) report('info: pre-flight check skipped after ' + Math.round((Date.now() - run.at) / 1000) + ' s: ' + pfSummary(run));
+    stopPreflight();
+    // PRIV-04: the same consent confirmation the PC's pre-flight checklist asks for, every time.
+    if (!window.confirm('Go live now?\n\nI confirm the hosts know this event is being streamed and recorded, ' +
+        'and guests have been told (consent).')) return;
+    call('GoLive');
+  });
 
   // ---------------------------------------------------------------- hub: state, viewers, chat, PC status
   function connectHub() {
@@ -713,6 +873,7 @@
       setPinned(s.pinned);
       showFeed(s.feed);
       applyLimits(s.limits || null);
+      pollHealth();
     }).catch(function () { /* the next reconnect tries again */ });
   }
 

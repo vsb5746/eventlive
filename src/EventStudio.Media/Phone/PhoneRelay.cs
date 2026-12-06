@@ -347,21 +347,8 @@ public sealed class PhoneRelay : IPhoneRelay, IAsyncDisposable
         if (tell) StatusChanged?.Invoke();
     }
 
-    /// <summary>How recent the phone's last data must be for it to count as sending (review 0.13.0 item 2, D-081).</summary>
-    internal static readonly TimeSpan SendingWithin = TimeSpan.FromSeconds(3);
-
-    /// <summary>
-    /// D-081: the phone can feed the pipeline — connected, with a video track, and data arrived in the last
-    /// <see cref="SendingWithin"/>. "Connected" alone isn't enough: an iPhone can keep the session open while sending
-    /// nothing, and FFmpeg started then waits 20 s for a first frame. (The counter covers sound too, so this can't prove
-    /// pictures; the stall watchdog still catches sound-only.)
-    /// </summary>
-    public static bool SendingVideo(PhoneFeedStatus s, DateTimeOffset now) =>
-        s.Connected && HasVideoTrack(s.MimeType) && s.LastDataAt is { } t && now - t <= SendingWithin;
-
-    internal static bool HasVideoTrack(string? tracks) =>
-        tracks is not null && tracks.Split('+', StringSplitOptions.TrimEntries)
-            .Any(x => x is "H264" or "H265" or "VP8" or "VP9" or "AV1");
+    /// <summary>D-081: see <see cref="PhoneFeedStatus.IsSendingVideo"/>.</summary>
+    public static bool SendingVideo(PhoneFeedStatus s, DateTimeOffset now) => s.IsSendingVideo(now);
 
     /// <summary>How often the received-data counter alone is passed on (Studio text, phone page) (D-076, F-15c).</summary>
     internal static readonly TimeSpan CounterInterval = TimeSpan.FromSeconds(5);

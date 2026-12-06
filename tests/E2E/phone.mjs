@@ -53,13 +53,23 @@ try {
   // Real use: the camera runs for a while before the operator goes live, so the PC's encoder starts mid-recording.
   await sleep(10_000);
 
-  // 3. Go live from the phone (consent dialog accepted).
+  // 3. Go live from the phone: the pre-flight check (D-087, at most 20 s) runs to the end, then "Go live" and the
+  // consent dialog (accepted).
   await tap(phone, '#go-live');
+  await phone.waitForSelector('#preflight:not([hidden])', { timeout: 5_000 });
+  await phone.waitForFunction(() => document.querySelector('#preflight-go').textContent === 'Go live', null, { timeout: 25_000 });
+  result.preflight = await phone.$$eval('.preflight-list li', lis => lis.map(li => li.className + ': ' + li.querySelector('.val').textContent));
+  await phone.screenshot({ path: join(outDir, 'phone-preflight.png') });
+  await tap(phone, '#preflight-go');
   await waitPill('Live', 45_000);
   flag('phone-live.flag');
   await phone.waitForFunction(() => document.querySelector('#pc-status').textContent.includes('receiving'), null, { timeout: 20_000 })
     .then(() => { result.pcReceiving = true; }, () => { result.pcReceiving = false; });
   step('live');
+  // D-086: the health light shows on the phone once the PC answers.
+  await phone.waitForSelector('#health:not([hidden])', { timeout: 15_000 })
+    .then(async () => { result.health = (await phone.getAttribute('#health', 'class')) + ': ' + (await phone.textContent('#health-text')); },
+      () => { result.health = null; });
   await sleep(2_000);
   await phone.screenshot({ path: join(outDir, 'phone-live.png') });
 
@@ -126,7 +136,7 @@ try {
   await phone.screenshot({ path: join(outDir, 'phone-ended.png') });
   await guest.screenshot({ path: join(outDir, 'guest-replay.png') });
   step('ended');
-  result.ok = Boolean(result.pcSeesCamera && result.pcReceiving && result.cameraOffAfterEnd);
+  result.ok = Boolean(result.pcSeesCamera && result.pcReceiving && result.cameraOffAfterEnd && result.health && result.preflight?.length === 4);
 } catch (e) {
   result.error = String(e && e.message || e).split('\n')[0];
 } finally {

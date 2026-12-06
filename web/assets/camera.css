@@ -156,7 +156,7 @@ body.immersive #view-camera.screen { max-width: none; padding: 0; }
 body.immersive .stage { position: fixed; inset: 0; z-index: 0; aspect-ratio: auto; border: 0; border-radius: 0; box-shadow: none; }
 /* Own compositing layers above the video (iPhone draws a playing video on its own layer). */
 body.immersive .topbar, body.immersive .controls, body.immersive .stage-tools, body.immersive .status,
-body.immersive .chat, body.immersive .badge, body.immersive .hint {
+body.immersive .chat, body.immersive .badge, body.immersive .health, body.immersive .hint {
   -webkit-transform: translateZ(0); transform: translateZ(0); transition: opacity .3s ease;
 }
 body.immersive .title, body.immersive .stats .chip { background: rgba(11, 12, 26, .65); }
@@ -169,9 +169,9 @@ body.immersive .topbar {
   left: max(10px, env(safe-area-inset-left)); right: max(10px, env(safe-area-inset-right));
 }
 body.immersive .badge { top: calc(max(8px, env(safe-area-inset-top)) + 42px); left: max(12px, env(safe-area-inset-left)); }
-body.immersive .hint { top: calc(max(8px, env(safe-area-inset-top)) + 80px); }
+body.immersive .hint { top: calc(max(8px, env(safe-area-inset-top)) + 116px); }
 body.immersive .warning {
-  position: fixed; z-index: 3; margin: 0; left: 50%; top: calc(max(8px, env(safe-area-inset-top)) + 84px);
+  position: fixed; z-index: 3; margin: 0; left: 50%; top: calc(max(8px, env(safe-area-inset-top)) + 118px);
   -webkit-transform: translate(-50%, 0) translateZ(0); transform: translate(-50%, 0) translateZ(0);
   width: min(86vw, 440px); padding: 8px 12px; border-radius: 12px; text-align: center; background: rgba(11, 12, 26, .88);
 }
@@ -213,3 +213,37 @@ body.immersive.ui-hidden .status, body.immersive.ui-hidden .chat, body.immersive
   body.immersive .chat[open] { width: min(340px, 45vw); }
 }
 a.chip { text-decoration: none; color: var(--fg); flex-shrink: 0; }
+
+/* ---- health light (D-086): stays visible with the controls hidden, under the Sending/LIVE dot ---- */
+.health {
+  position: absolute; left: 12px; top: 46px; display: inline-flex; align-items: center; gap: 7px; padding: 4px 11px;
+  border-radius: 999px; border: 1px solid var(--stroke); background: rgba(11, 12, 26, .8); color: var(--fg);
+  font-size: .78rem; font-weight: 600; max-width: min(72vw, 360px); cursor: pointer; text-align: left;
+}
+.health #health-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.health.open #health-text { white-space: normal; }
+.health .dot { flex-shrink: 0; width: 11px; height: 11px; border-radius: 50%; background: var(--muted); }
+.health.green .dot { background: var(--teal); }
+.health.amber .dot { background: var(--amber); }
+.health.amber { border-color: var(--amber); }
+.health.red .dot { background: var(--red); animation: pulse 1.2s ease-in-out infinite; }
+.health.red { border-color: var(--red); }
+body.immersive .health { position: fixed; z-index: 2; top: calc(max(8px, env(safe-area-inset-top)) + 78px); left: max(12px, env(safe-area-inset-left)); }
+
+/* ---- pre-flight check (D-087) ---- */
+.preflight { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; padding: 16px; background: rgba(5, 6, 15, .72); }
+.preflight-card {
+  width: min(420px, 100%); background: var(--surface); border: 1px solid var(--stroke); border-radius: var(--radius);
+  padding: 18px 18px 16px; box-shadow: 0 20px 60px -20px rgba(0, 0, 0, .9);
+}
+.preflight-card h2 { margin: 0 0 4px; font-size: 1.15rem; }
+.preflight-progress { margin: 0 0 10px; color: var(--muted); font-size: .85rem; }
+.preflight-list { list-style: none; margin: 0 0 14px; padding: 0; display: grid; gap: 8px; }
+.preflight-list li { display: grid; grid-template-columns: 22px 1fr; column-gap: 8px; align-items: start; font-size: .9rem; }
+.preflight-list .mark { grid-row: span 2; font-weight: 700; text-align: center; color: var(--muted); }
+.preflight-list .val { grid-column: 2; color: var(--text2); font-size: .82rem; }
+.preflight-list li.ok .mark { color: var(--teal); }
+.preflight-list li.warn .mark { color: var(--amber); }
+.preflight-list li.bad .mark { color: var(--red); }
+.preflight-actions { display: flex; gap: 8px; justify-content: flex-end; }
+.preflight-actions .btn { flex: 1; }

@@ -1,7 +1,15 @@
 # Changelog
 
-## 0.13.1 — 2026-12-06 — Faster recovery after the iPhone pauses its camera
+## 0.14.0 — 2026-12-06 — A health light and a pre-flight check on the phone; faster recovery after camera pauses
 
+- **Health light on the phone camera page:** one green, amber or red light tells the person filming whether guests
+  are seeing video — worked out by the PC from the video arriving, the cloud uploads and how guests' players are
+  doing. Tap it for the reason (e.g. "2 of 6 guests buffering").
+- **Pre-flight check before Go live** on the phone (up to 20 seconds): upload speed, battery, whether the screen stays
+  on, and the network. You can go live at any time; problems are explained.
+- **Guest player:** its recovery steps (waiting for a cushion, restarting a stuck player, coming back to the page,
+  errors, moving between the cloud and the PC) are now one state machine. Guests see no difference; it makes the
+  player easier to keep reliable.
 - **iPhone camera pause:** when the iPhone pauses its camera for a moment (Control Center, a notification), the phone
   now restarts only its camera and keeps the connection, so the stream on the PC carries on instead of restarting. If
   the video doesn't come back within 4 seconds, it reconnects as before.
