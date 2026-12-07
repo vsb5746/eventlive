@@ -11,6 +11,49 @@ Working rules for anyone (person or coding agent) picking up this project, inclu
 
 ---
 
+## 0. Core principles (apply to every change)
+
+The first four are the well-known rules for coding agents (from Andrej Karpathy's notes on where AI coding goes
+wrong). The last two are the owner's own.
+
+1. **Think before coding.**
+   - Don't assume. If the request can mean two things, say so and ask, or pick one and say which.
+   - Say what you're unsure of, and the trade-offs, before writing code rather than after.
+   - If there's a simpler way than what was asked, say so.
+2. **Simplicity first.**
+   - Write the least code that solves the problem asked, nothing for "later".
+   - No new options, layers or abstractions unless they're needed now.
+   - If a reviewer would call it over-built, cut it down.
+3. **Surgical changes: touch only what needs to change.**
+   - Every changed line should trace back to the request.
+   - Don't reformat, rename, "improve" or delete things in areas the request doesn't touch.
+   - Clean up only what your own change left behind (unused code, imports).
+   - Unrelated problems you notice: mention them, or put them in `docs/PLAN.md`. Don't fix them silently.
+4. **Goal-driven execution: test and validate.**
+   - Before starting, define what "done" means as checks you can run, for example "the camera menu opens on an
+     844×390 screen, and Go live closes it".
+   - Work until those checks pass, then run the wider suite.
+   - Report what was verified and how. Report what wasn't, too (for example "not tried on a real iPhone").
+5. **Tests cover every change** (owner's rule).
+   - New behaviour gets new tests. Changed behaviour gets its existing tests updated in the same change.
+   - Tests should go red if the behaviour breaks or slips back later: they flag regressions in future changes.
+   - Keep them quick. Mocks and fakes are fine (the fake camera, fake Azure/PC/KV); no long real-time runs unless
+     needed.
+   - Where tests live: .NET tests in `tests/*`; Worker tests in `tools/cloudflare/*.test.mjs`; the Windows end to
+     end test in `tests/E2E/phone.mjs`.
+6. **Think about the whole project: no contradictions** (owner's rule).
+   - Before suggesting or building something, check how it touches the other parts:
+     - PC app, phone camera page, guest page;
+     - cloud delivery, control page;
+     - CI, installer, docs.
+   - Check it against `docs/DECISIONS.md` and the spec too. A change must not quietly undo an earlier decision. If it
+     has to, record a new decision that supersedes the old one, with the reason.
+   - Proposals should name what else they affect and how that is kept working, for example "the Windows E2E taps
+     must change too".
+   - Keep docs, tests and code saying the same thing (CHANGELOG, OPERATOR-GUIDE, DECISIONS, PLAN).
+
+---
+
 ## 1. The product and its addresses
 
 **Pure Heart Event Live Management Studio** is the owner's brand. Use it wherever the company is named. The app's

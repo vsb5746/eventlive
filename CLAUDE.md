@@ -2,6 +2,13 @@
 
 - **Start here:** `docs/INSTRUCTIONS.md` (how we work, addresses, Cloudflare/secrets/log rules) and `docs/PLAN.md`
   (current state, what's waiting, next steps). Update `docs/PLAN.md` at the end of each piece of work.
+- **Core principles** (details in `docs/INSTRUCTIONS.md` §0):
+  1. Think before coding: state assumptions and trade-offs; ask when it's unclear.
+  2. Simplicity first: the least code that solves the request.
+  3. Surgical changes: touch only what the request needs; don't change unrelated areas.
+  4. Goal-driven: define checks for "done", then test and validate until they pass.
+  5. Every change has tests: add new ones, update affected ones, so regressions are flagged later.
+  6. Think about the whole project: no contradictions with other parts, the spec or `docs/DECISIONS.md`.
 - The spec is `docs/EventStudio-Requirements-and-Design.md`. Follow §0: build milestones in order (§15), reference
   requirement IDs (FR-/NFR-/SEC-) in commits and in comments for non-obvious logic.
 - Record every ambiguity/deviation in `docs/DECISIONS.md` (next free D-number). Update `docs/CHANGELOG.md` and bump
