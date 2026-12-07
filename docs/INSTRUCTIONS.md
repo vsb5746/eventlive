@@ -1,0 +1,146 @@
+# How we work on EventStudio
+
+Working rules for anyone (person or coding agent) picking up this project, including a fresh chat. They come from
+`CLAUDE.md`, the spec, and what the owner has asked for along the way. Read in this order:
+
+1. `CLAUDE.md`: the short rules (loaded automatically by Claude Code).
+2. **This file**: how the work is done day to day.
+3. `docs/PLAN.md`: where the project stands and what is next.
+4. `docs/DECISIONS.md`: why things are the way they are ("At a glance" at the top, then every decision D-001…).
+5. `docs/EventStudio-Requirements-and-Design.md`: the spec (requirement IDs FR-/NFR-/SEC-).
+
+---
+
+## 1. The product and its addresses
+
+**Pure Heart Event Live Management Studio** is the owner's brand. Use it wherever the company is named. The app's
+working name is **EventStudio** (D-001).
+
+| What | Address | Runs on |
+|---|---|---|
+| Guests watch, phone camera page | `https://live.mayilabel.com` (`/e/…`, `/camera`) | EventStudio on the Azure Windows VM |
+| Guests' video copies (cloud) | `https://live-media.mayilabel.com` | R2 bucket `eventstudio-live` (D-065) |
+| Upload from the PC to the cloud | `https://eventstudio-upload.vsb546.workers.dev` | Worker `eventstudio-upload` |
+| Control page (phones) | `https://control.mayilabel.com` | Worker `eventstudio-control` + KV (D-090/D-092) |
+| Control page (EventStudio Settings) | `https://eventstudio-control.vsb546.workers.dev` | same Worker (D-091: Bot Fight Mode) |
+| Log copies | R2 bucket `eventstudio-logs`, private | Worker `eventstudio-logs` (D-079) |
+
+The PC's clock is Australian Eastern (+11:00 in summer); log times are in that zone.
+
+## 2. Git, pull requests and releases
+
+- Work on a branch named `claude/<topic>` cut from the latest `main`. **Never merge** unless the owner asks.
+- If the branch's pull request was already merged, start a new branch from `main`. Force-push is not allowed.
+- Commit and push before stopping. Check the push landed with `git ls-remote origin <branch>`.
+- Commit messages name the requirement or decision IDs (FR-/NFR-/SEC-/D-). Comments do too, for non-obvious logic.
+- No AI model names or IDs in commits, PRs or code.
+- Open PRs with the REST API (`gh api repos/vsb5746/eventlive/pulls -f title=… -f head=… -f base=main -F body=@file`).
+  Use a full link, `[vsb5746/eventlive#N](https://github.com/vsb5746/eventlive/pull/N)`, never a bare `#N`.
+- **Every release build:**
+  - bump `<Version>` in `Directory.Build.props`;
+  - add a `docs/CHANGELOG.md` entry, written for the owner (plain words, what changes for them);
+  - record each ambiguity or deviation in `docs/DECISIONS.md` under the next free D-number;
+  - update `docs/OPERATOR-GUIDE.md` or `docs/SETUP-GUIDE.md` when what the owner does changes.
+- CI (D-044/D-053/D-058):
+  - `ci.yml` runs on every push: build and tests on Linux and Windows, with the shipped FFmpeg.
+  - `windows-e2e.yml` and `installer.yml` run on PRs to `main`.
+  - Docs-only changes run nothing.
+  - `release.yml` on `main` publishes the installer as GitHub Release `v<Version>`. There are no Actions artifacts
+    (D-052).
+
+## 3. Code rules (from `CLAUDE.md`, kept here with the reasons)
+
+- `dotnet build EventStudio.sln` / `dotnet test --solution EventStudio.sln`. `TreatWarningsAsErrors` is on.
+- Package versions only in `Directory.Packages.props` (SEC-10).
+- FFmpeg arguments only in `src/EventStudio.Media/Pipeline/PipelineBuilder.cs`. Validate any new flag by running it
+  with the **shipped** FFmpeg, not the distro's.
+- MediaMTX (phone WebRTC relay, D-050): the version is pinned in `tools/mediamtx/get-mediamtx.*`, and it is
+  configured only in `src/EventStudio.Media/Phone/MediaMtxConfig.cs`. Run `PhonePipelineTests` before changing it.
+- Guest and camera web files live in `/web`:
+  - no external CDNs, fonts or scripts (NFR-08);
+  - strict CSP, so no inline scripts or styles.
+- Admin features never go on the PC's web server (SEC-01). The only exception is the control-key routes
+  `/control/*` that the control Worker calls (D-092).
+- Nothing from §3.2 (out of scope) unless the owner asks.
+
+## 4. Testing: enough to be sure, without long runs
+
+The owner's rule: *"Fix and validate, do not break it. Tests built reasonably, not consuming a lot of time."*
+
+- Run the tests for the area you changed, then the full suite before pushing. To run one project:
+  `dotnet test --project tests/EventStudio.Web.Tests`.
+- Control Worker: `node --test tools/cloudflare/control-worker.test.mjs` (fakes for Azure, the PC and KV).
+- Web page changes (guest, camera, control page):
+  - drive the page with Playwright on phone screens, both **844×390** (sideways) and **390×844** (upright);
+  - use the fake camera (`--use-fake-device-for-media-stream`) and a small mock server;
+  - check for script errors;
+  - look at the screenshots yourself, then send the owner the useful ones.
+- The Windows E2E (`tests/E2E/phone.mjs`) taps like a person: it shows the bar, opens the Controls menu, then taps
+  the button. Keep it in step with the camera page.
+
+## 5. Cloudflare: create new, never change what exists
+
+- The owner's rule: *"Do not touch what currently exists. Only create new."* Read-only checks are fine.
+  - Zone `mayilabel.com`: leave Bot Fight Mode alone (D-091).
+  - Changing **our own** Workers' code is allowed when the owner wants it: `eventstudio-control`,
+    `eventstudio-upload`, `eventstudio-logs`.
+- Deploying the control Worker from a chat, with the Cloudflare connector:
+  1. Its sandbox can't fetch GitHub, so split `tools/cloudflare/control-worker.js` into about 5 chunks. Put each
+     chunk in KV `eventstudio-control` as `deploy-chunk-N`, and check each chunk's SHA-256.
+  2. Join the chunks and check the SHA-256 of the whole file.
+  3. Upload with metadata `{ main_module: 'worker.js', compatibility_date: '2026-12-01', bindings: [CONTROL KV],
+     keep_bindings: ['secret_text', 'plain_text'] }`. `keep_bindings` keeps the owner's Azure variables and keys.
+  4. Delete the chunk keys, then confirm the bindings are still there.
+- Details of every resource: `tools/cloudflare/README.md`.
+
+## 6. Secrets
+
+- Never ask for a secret in chat, never print one, and never commit one.
+- The owner types keys straight into Cloudflare (Worker → Settings → Variables and Secrets, type **Secret**) or
+  into EventStudio Settings.
+- The local file holding the upload key is not to be read.
+- Do not put the owner's email or other private details in requests to outside services.
+
+## 7. Reading the owner's logs (D-079)
+
+When the owner reports a problem, read the logs from R2 instead of asking for the file. Read only, nothing changes.
+
+- Location: bucket `eventstudio-logs`, files named `<pc>/app-YYYYMMDD.log.gz` (the PC is `eventlive`).
+- With the Cloudflare connector: list, then get, the objects; gunzip with `DecompressionStream('gzip')`.
+- Filter for `[WRN]`/`[ERR]`, version starts, state changes, `Guest playback`, `health light`, `Cloud delivery`,
+  then read the lines around each hit.
+- Uploads lag behind the PC, so the newest test may not be there yet. Say so if it's missing.
+
+Lines that look bad but are normal:
+
+| Line | Meaning |
+|---|---|
+| `Failed reading RTSP data: Error number -10053` right after `video connection closed by the phone: Stop camera pressed` | Someone pressed Stop camera; the PC waits for the phone and restarts by itself |
+| `Phone page reported: info: browser-internal script error (details hidden by Safari…)` | Safari's own scripts, not ours (D-059) |
+| `[hls @ …] packet … has duration 0. The segment duration may not be precise.` | Burst at stream start, harmless |
+| `100 buffers queued … something may be wrong` right after a restart | Start-up burst, clears in a second |
+| `FFmpeg exited without being asked to (code 0)` after the phone stopped | The input ended; self-healing takes over (D-035) |
+
+Worth acting on:
+- `Phone page reported: stall: no new video frames`
+- `Could not write header`
+- `Server returned 404 Not Found` while live
+- repeated `Self-healing attempt` with no `Stream healed`
+- `Guest playback … stalled` above about 10% in several minutes in a row
+
+## 8. Talking with the owner
+
+- Plain language and short steps. When something needs doing in Azure, Cloudflare or Windows, give numbered clicks.
+- Say what was tested and what wasn't. Never claim a real-phone result from a fake-camera run.
+- Send screenshots of UI changes.
+- When the owner reports an issue but asks only for an explanation, explain. Don't change code until asked.
+
+## 9. Starting a new chat
+
+Paste this first, then the request:
+
+```
+Continue on EventStudio. Read docs/INSTRUCTIONS.md and docs/PLAN.md first.
+```
+
+`docs/PLAN.md` holds the current state, so keep it up to date at the end of each piece of work.

@@ -1,5 +1,7 @@
 # EventStudio — instructions for coding agents
 
+- **Start here:** `docs/INSTRUCTIONS.md` (how we work, addresses, Cloudflare/secrets/log rules) and `docs/PLAN.md`
+  (current state, what's waiting, next steps). Update `docs/PLAN.md` at the end of each piece of work.
 - The spec is `docs/EventStudio-Requirements-and-Design.md`. Follow §0: build milestones in order (§15), reference
   requirement IDs (FR-/NFR-/SEC-) in commits and in comments for non-obvious logic.
 - Record every ambiguity/deviation in `docs/DECISIONS.md` (next free D-number). Update `docs/CHANGELOG.md` and bump
