@@ -9,7 +9,7 @@ The control page (**Pure Heart Event Live Management Studio**) is a phone page o
 
 | Piece | Value |
 |---|---|
-| Address | `https://control.mayilabel.com` |
+| Address | `https://livesetup.pureheartevents.com.au` |
 | Worker | `eventstudio-control` (this repo's `tools/cloudflare/control-worker.js`) |
 | KV namespace | `eventstudio-control`: the PIN's hash and the wrong-PIN counters, nothing else |
 | Sign-in | a 6–8 digit PIN, set from EventStudio. 5 wrong tries from one address mean a 15-minute wait; 30 wrong tries in total mean a 1-hour wait. Signed in for 12 hours. A new PIN signs every phone out |
@@ -31,10 +31,10 @@ Write the values from A down somewhere private, such as a password manager. Neve
    - **Resource group** name
    - **VM name** (exactly as shown)
 
-### A2. Give the VM a static public IP (needed so live.mayilabel.com keeps pointing at it)
+### A2. Give the VM a static public IP (needed so live.pureheartevents.com.au keeps pointing at it)
 1. VM → **Networking** → **Network settings** → click the **Public IP address** → **Configuration**.
 2. Set **Assignment** to **Static** → **Save**. This costs about US$4 a month.
-3. If the IP changed, update the `live.mayilabel.com` DNS record in Cloudflare to the new address. Skip this if it was
+3. If the IP changed, update the `live.pureheartevents.com.au` DNS record in Cloudflare to the new address. Skip this if it was
    already static.
 
 ### A3. Create the app registration (the identity the control page uses)
@@ -133,16 +133,16 @@ with Remote Desktop.
      - `AZURE_SUBSCRIPTION_ID`
      - `AZURE_RESOURCE_GROUP`
      - `AZURE_VM_NAME`
-     - `STUDIO_URL` = `https://live.mayilabel.com`
+     - `STUDIO_URL` = `https://live.pureheartevents.com.au`
    - **Variables and Secrets** → Add, type **Secret**:
      - `AZURE_CLIENT_SECRET`: the client secret Value from A3.
      - `CONTROL_KEY`: from EventStudio, step D2.
 4. **Address:**
    - Go to Worker → **Settings** → **Domains & Routes** → Add → **Custom domain**.
-   - Enter `control.mayilabel.com`.
+   - Enter `livesetup.pureheartevents.com.au`.
    - Cloudflare creates the DNS record and certificate. This is a new name; nothing that already exists changes.
 5. Optional, for a second lock: go to Zero Trust → **Access** → Applications → add a self-hosted app for
-   `control.mayilabel.com`, with a policy that allows only your email (email one-time code).
+   `livesetup.pureheartevents.com.au`, with a policy that allows only your email (email one-time code).
    - The PIN still applies inside it.
    - EventStudio's **Set PIN** and **Test** then need the Access app to bypass `/api/pin` and `/api/check`. Leave
      this out unless you want it.
@@ -152,14 +152,15 @@ with Remote Desktop.
 ## D. EventStudio (on the PC)
 
 1. Open Settings → **Control page**.
-   - Address: `https://eventstudio-control.vsb546.workers.dev` (the Worker's own address). Not
-     `control.mayilabel.com`: Cloudflare's Bot Fight Mode on the domain blocks EventStudio's calls with "403" (D-091).
-     Phones still use `control.mayilabel.com`.
+   - Address: `https://eventstudio-control.eventspureheart.workers.dev` (the Worker's own address). Not
+     `livesetup.pureheartevents.com.au`: Bot Fight Mode on a domain blocks EventStudio's calls with "403" (D-091), and
+     the workers.dev address keeps working whatever the domain's settings (D-094).
+     Phones still use `livesetup.pureheartevents.com.au`.
    - Click **Save settings**.
 2. Click **Copy control key**. Paste it as the Worker's `CONTROL_KEY` secret (C3).
 3. Click **Test**. It should say "✅ The control page has the same key as this PC".
 4. Type a 6–8 digit PIN → **Set PIN**.
-5. On your phone, open `https://control.mayilabel.com`.
+5. On your phone, open `https://livesetup.pureheartevents.com.au`.
    - Sign in with the PIN.
    - Share → **Add to Home Screen**, so it opens like an app.
 
@@ -176,7 +177,7 @@ Every phone is signed out. If the PC is off, turn it on from the Azure portal fi
 |---|---|
 | Off | The VM is deallocated, so no compute cost |
 | Turning on… | Azure is starting the VM (1–2 minutes) |
-| Studio starting… | Windows is up; waiting for EventStudio to answer at live.mayilabel.com |
+| Studio starting… | Windows is up; waiting for EventStudio to answer at live.pureheartevents.com.au |
 | Ready | EventStudio is open and running. The **Events** tab works |
 | Turning off… | Azure is releasing the VM |
 

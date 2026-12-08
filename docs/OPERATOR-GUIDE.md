@@ -89,7 +89,7 @@ Optional: on the phone, "Add to Home Screen" gives the camera page an app icon.
 
 ## Run everything from your phone (control page)
 
-Open `https://control.mayilabel.com` on your phone (add it to the Home Screen) and sign in with the control PIN
+Open `https://livesetup.pureheartevents.com.au` on your phone (add it to the Home Screen) and sign in with the control PIN
 (set in EventStudio → Settings → Control page). Two tabs at the bottom:
 
 **Studio**
@@ -107,7 +107,7 @@ Open `https://control.mayilabel.com` on your phone (add it to the Home Screen) a
 4. **⇄ Another device** shows a one-time camera link and QR code (10 minutes) for a second phone or tablet.
 
 Editing or deleting events, moderation settings and recordings stay on the PC. Guests still watch on
-live.mayilabel.com, and the camera page is there too: the video goes straight from the phone to the PC.
+live.pureheartevents.com.au, and the camera page is there too: the video goes straight from the phone to the PC.
 
 ## Let guests watch from anywhere (one-time setup)
 
@@ -135,8 +135,8 @@ download from there — any number of guests, about 3 Mbps upload at 720p, about
 
 1. **Settings → Cloud delivery (Cloudflare R2)**: tick **Guests download the video from the cloud**.
 2. Fill in the two addresses and the upload key (already set up for Pure Heart Events):
-   - Upload address: `https://eventstudio-upload.vsb546.workers.dev`
-   - Media address: `https://live-media.mayilabel.com`
+   - Upload address: `https://eventstudio-upload.eventspureheart.workers.dev`
+   - Media address: `https://live-media.pureheartevents.com.au`
    - Upload key: from the file you were given (keep it private — anyone with it can upload to the bucket).
 3. Press **Test connection** (should say ✅), then **Save settings**. It applies from the next **Go Live**.
 
