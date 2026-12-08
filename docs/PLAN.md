@@ -3,7 +3,7 @@
 Update this file at the end of every piece of work, so the next chat knows where things stand. Newest state first.
 Rules: `docs/INSTRUCTIONS.md`. Reasons: `docs/DECISIONS.md`.
 
-_Last updated: 2026-12-07, after 0.17.0 was merged._
+_Last updated: 2026-12-08: 0.17.0 merged; logs move to the new Cloudflare account planned._
 
 ## Where things stand
 
@@ -20,6 +20,19 @@ _Last updated: 2026-12-07, after 0.17.0 was merged._
 
 ## Waiting on the owner
 
+- [ ] **Move the log copies to the new Cloudflare account** (owner request, 8 Dec).
+  - The domain and Workers stay in the old account, and so does the video bucket `eventstudio-live`.
+    `live-media.mayilabel.com` and the upload Worker's bucket link only work within the same account, so it moves
+    only if the domain does.
+  - The owner first turns on R2 in the new account and picks its `workers.dev` name.
+  - Then the new account gets:
+    - bucket `eventstudio-logs` (private, 30 days);
+    - Worker `eventstudio-logs` (`tools/cloudflare/logs-worker.js`).
+  - The owner adds `LOG_KEY` (= the upload key) as a Secret, sets Studio → Settings → Cloud delivery → Log copies
+    address to the new address, then Test → Save.
+  - After that: update `tools/cloudflare/README.md`, `docs/INSTRUCTIONS.md` §1/§7 and record D-094.
+  - Old log copies expire by themselves within 30 days.
+  - **Until then the connector sees only the new account, so the PC's logs can't be read.**
 - [ ] Install 0.17.0 on the Azure PC from the GitHub Release.
 - [ ] On Cloudflare, Worker `eventstudio-control` → Settings → Variables and Secrets: change `AZURE_CLIENT_SECRET`
       and `CONTROL_KEY` from **Text** to **Secret** (delete each, then add it again with type Secret and the same
