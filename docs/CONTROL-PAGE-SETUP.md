@@ -152,7 +152,9 @@ with Remote Desktop.
 ## D. EventStudio (on the PC)
 
 1. Open Settings → **Control page**.
-   - Address: `https://control.mayilabel.com`
+   - Address: `https://eventstudio-control.vsb546.workers.dev` (the Worker's own address). Not
+     `control.mayilabel.com`: Cloudflare's Bot Fight Mode on the domain blocks EventStudio's calls with "403" (D-091).
+     Phones still use `control.mayilabel.com`.
    - Click **Save settings**.
 2. Click **Copy control key**. Paste it as the Worker's `CONTROL_KEY` secret (C3).
 3. Click **Test**. It should say "✅ The control page has the same key as this PC".
