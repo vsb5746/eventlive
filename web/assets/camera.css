@@ -151,8 +151,9 @@ button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-v
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 
 /* ---- immersive camera view (D-059, D-093) ----
-   With the camera on, on a phone-sized screen (camera.js sets body.immersive): the picture fills the screen, upright
-   or sideways, and is never cropped (what you see is what guests get). Over it only a slim top bar (event, viewers,
+   With the camera on, on a phone-sized screen (camera.js sets body.immersive): the picture fills the screen edge to
+   edge, upright or sideways, like the phone's own Camera app (D-095: the preview is cropped to the screen's shape;
+   guests get the whole frame). Over it only a slim top bar (event, viewers,
    battery, "Controls") and the Sending/LIVE dot and health light. Every control is in the "Controls" drop-down.
    Bar and menu fade after a few seconds without a touch (body.ui-hidden); a tap brings the bar back. The first tap
    only shows it, so nothing is pressed by accident. */
@@ -161,6 +162,7 @@ video { pointer-events: none; }
 body.immersive { padding: 0; overflow: hidden; }
 body.immersive #view-camera.screen { max-width: none; padding: 0; }
 body.immersive .stage { position: fixed; inset: 0; z-index: 0; aspect-ratio: auto; border: 0; border-radius: 0; box-shadow: none; }
+body.immersive video { object-fit: cover; }
 /* Own compositing layers above the video (iPhone draws a playing video on its own layer). */
 body.immersive .topbar, body.immersive .menu, body.immersive .chat, body.immersive .badge, body.immersive .health,
 body.immersive .hint { -webkit-transform: translateZ(0); transform: translateZ(0); transition: opacity .25s ease; }
@@ -205,6 +207,7 @@ body.immersive .menu .btn.ghost { background: rgba(255, 255, 255, .08); }
 body.immersive .tools { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0; }
 body.immersive .tool { width: 100%; padding: 0 10px; }
 body.immersive .chat-open { display: inline-flex; grid-column: 1 / -1; }
+body.immersive #fullscreen { grid-column: 1 / -1; }
 
 /* Chat: opened from the menu, floats over the picture; its title closes it. */
 body.immersive .chat:not([open]) { display: none; }

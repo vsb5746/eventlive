@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.17.1 — 2026-12-09 — Camera page full screen
+
+- **Picture edge to edge:** with the camera on, the phone's picture fills the screen like its own Camera app, with no
+  black bars. Guests still get the whole frame.
+- **Full screen on Android and iPad:** **Start camera** hides the browser's bars, and the Controls menu has
+  **Full screen / Exit full screen**. iPhone Safari doesn't allow this for web pages, so there the button doesn't show.
+- **Cloudflare on pureheartevents.com.au:** guests watch on live.pureheartevents.com.au and the control page is
+  livesetup.pureheartevents.com.au (moved on 8 Dec, no app change).
+
 ## 0.17.0 — 2026-12-07 — Run everything from the control page
 
 - **Control page does it all:** a Studio tab (Azure PC, EventStudio "open and running", what's on air, Turn on/off)

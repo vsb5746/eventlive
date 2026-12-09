@@ -3,7 +3,7 @@
 Update this file at the end of every piece of work, so the next chat knows where things stand. Newest state first.
 Rules: `docs/INSTRUCTIONS.md`. Reasons: `docs/DECISIONS.md`.
 
-_Last updated: 2026-12-08: Cloudflare moved to the new account and domain `pureheartevents.com.au` (D-094); owner steps pending._
+_Last updated: 2026-12-09: camera page full screen and edge to edge (0.17.1, D-095) on a PR; Cloudflare move done and tested._
 
 ## Where things stand
 
@@ -12,7 +12,7 @@ _Last updated: 2026-12-08: Cloudflare moved to the new account and domain `pureh
 | Area | State |
 |---|---|
 | Studio app (Windows, Azure VM) | M0–M3 of the spec done: events, guest links/PINs, Go live, recording, replay, HTTPS, chat, moderation, self-healing, installer |
-| Phone camera | Web page over WebRTC through the bundled MediaMTX (D-050), with pass-through (D-061), a health light (D-086), a pre-flight check (D-087) and one Controls menu (D-093) |
+| Phone camera | Web page over WebRTC through the bundled MediaMTX (D-050), with pass-through (D-061), a health light (D-086), a pre-flight check (D-087), one Controls menu (D-093), and the picture edge to edge with full screen where the browser allows it (D-095) |
 | Guests | Watch from the Cloudflare cloud copy (D-065), falling back to the PC; real playback is measured and logged (D-088) |
 | Control page | `livesetup.pureheartevents.com.au`, deployed with 0.17.0's page. Studio tab: Azure PC on/off, EventStudio running, on air. Events tab: create, guest links, PINs, this phone as camera, camera link for another device (D-090/D-092) |
 | Host page on the PC | Removed in 0.17.0 (D-092) |
@@ -21,21 +21,10 @@ _Last updated: 2026-12-08: Cloudflare moved to the new account and domain `pureh
 
 ## Waiting on the owner
 
-- [ ] **Finish the move to the new Cloudflare account and domain** (D-094). Done by Claude on 8 Dec: buckets,
-      Workers, KV, `live-media` and `livesetup` domains, cache rule. The owner:
-  - DNS: add `A live` → the Azure VM's public IP, **DNS only** (grey cloud). Not done yet.
-  - Worker secrets (type Secret): `UPLOAD_KEY` on `eventstudio-upload` and `LOG_KEY` on `eventstudio-logs` (both = the
-    upload key from Studio Settings); on `eventstudio-control` the 5 Azure text variables plus `AZURE_CLIENT_SECRET`
-    and `CONTROL_KEY` as Secret.
-  - Studio → Settings:
-    - Internet access domain `live.pureheartevents.com.au` → Get certificate → phone test.
-    - Cloud delivery: upload `https://eventstudio-upload.eventspureheart.workers.dev`, media
-      `https://live-media.pureheartevents.com.au`, log copies `https://eventstudio-logs.eventspureheart.workers.dev` → Test.
-    - Control page: `https://eventstudio-control.eventspureheart.workers.dev` → Copy control key → Test → Set PIN.
-  - Guest links made before the move point at `live.mayilabel.com`: send the new links for upcoming events.
-  - After a good test event: delete the old account's buckets, Workers, KV and DNS records (the owner, by hand).
-- [ ] Install 0.17.0 on the Azure PC from the GitHub Release.
-- [ ] On a real iPhone, try the new camera Controls menu, upright and sideways.
+- [ ] **Old Cloudflare account:** the move (D-094) was tested on 9 Dec and works. The owner deletes the old account's
+      buckets, Workers, KV and DNS records when ready, and sends new guest links for events made before the move.
+- [ ] On a real iPhone, try the camera Controls menu and the edge-to-edge picture, upright and sideways. On an Android
+      phone, check that Start camera goes full screen and Controls → Exit full screen works.
 - [ ] Run a test at **720p** (Studio quality preset) to compare guest buffering with 1080p (see below).
 - [ ] Calendar reminder: the Azure client secret expires 24 months after it was made (CONTROL-PAGE-SETUP A3).
 
@@ -47,6 +36,12 @@ _Last updated: 2026-12-08: Cloudflare moved to the new account and domain `pureh
   - The logs can't yet say which step was slow (phone to PC, PC to cloud, or cloud to guest).
   - Stopping and starting the camera clears it, because it reconnects everything.
   - The owner asked for an explanation only: no code change yet.
+- **Test of 9 Dec (log review; the owner said leave both for now):**
+  - Go live right after turning the phone sideways: about 50 s without video until the PC asked the phone to restart
+    its camera (self-healing worked, but slowly). Likely the camera connection started upright and the new pipeline
+    got a sideways picture. Possible fix: ask the phone for a fresh camera connection within a few seconds.
+  - After Stop/Start camera, MediaMTX dropped about 1,500 frames for 3 s ("reader is too slow") and the guest buffered
+    about 8 s.
 - The Settings screen doesn't say the control page address must be the `workers.dev` one (D-091). Only the docs say
   it.
 

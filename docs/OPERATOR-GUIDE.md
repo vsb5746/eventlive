@@ -43,8 +43,11 @@ folders and run `EventStudio.exe` — also no administrator needed, same firewal
    press **Go live** when ready (it then asks you to confirm consent).
 6. **Send the phone's own video to guests** (on by default) passes the phone's picture straight to guests: best
    quality, very little load on the PC. The Studio's stream quality then sets what the phone sends.
-7. With the camera on, the phone shows the picture full screen; the buttons fade after a few seconds — tap the screen
-   to bring them back.
+7. With the camera on, the phone shows the picture edge to edge, like its own Camera app (the edges of the phone's
+   picture are trimmed to the screen's shape; guests see the whole frame). The buttons fade after a few seconds: tap the
+   screen to bring them back. On Android phones and iPads, **Start camera** also hides the browser's bars;
+   **Controls → Exit full screen** brings them back. On an iPhone, Safari always keeps its own bar (Apple doesn't let
+   web pages hide it).
 8. During the event the phone can also do **Be right back**, **End event**, see how many are watching, and delete/pin
    chat messages or post as the host.
 9. The **health light** on the phone tells you whether guests are seeing video: **green** = video flowing and guests
