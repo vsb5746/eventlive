@@ -73,6 +73,8 @@
           <option value="1080">1080p Full HD</option>
         </select>
         <label class="tool music"><input id="music" type="checkbox"> Music</label>
+        <!-- D-095: hidden where the browser can't go full screen (iPhone Safari). -->
+        <button id="fullscreen" type="button" class="tool" hidden><span aria-hidden="true">⛶</span> <span id="fullscreen-text">Full screen</span></button>
         <button id="chat-open" type="button" class="tool chat-open"><span aria-hidden="true">💬</span> Chat <span id="chat-open-count" class="count">0</span></button>
       </div>
     </div>

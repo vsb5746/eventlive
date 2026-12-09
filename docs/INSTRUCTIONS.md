@@ -61,12 +61,15 @@ working name is **EventStudio** (D-001).
 
 | What | Address | Runs on |
 |---|---|---|
-| Guests watch, phone camera page | `https://live.mayilabel.com` (`/e/…`, `/camera`) | EventStudio on the Azure Windows VM |
-| Guests' video copies (cloud) | `https://live-media.mayilabel.com` | R2 bucket `eventstudio-live` (D-065) |
-| Upload from the PC to the cloud | `https://eventstudio-upload.vsb546.workers.dev` | Worker `eventstudio-upload` |
-| Control page (phones) | `https://control.mayilabel.com` | Worker `eventstudio-control` + KV (D-090/D-092) |
-| Control page (EventStudio Settings) | `https://eventstudio-control.vsb546.workers.dev` | same Worker (D-091: Bot Fight Mode) |
-| Log copies | R2 bucket `eventstudio-logs`, private | Worker `eventstudio-logs` (D-079) |
+| Guests watch, phone camera page | `https://live.pureheartevents.com.au` (`/e/…`, `/camera`) | EventStudio on the Azure Windows VM |
+| Guests' video copies (cloud) | `https://live-media.pureheartevents.com.au` | R2 bucket `eventstudio-live` (D-065) |
+| Upload from the PC to the cloud | `https://eventstudio-upload.eventspureheart.workers.dev` | Worker `eventstudio-upload` |
+| Control page (phones) | `https://livesetup.pureheartevents.com.au` | Worker `eventstudio-control` + KV (D-090/D-092) |
+| Control page (EventStudio Settings) | `https://eventstudio-control.eventspureheart.workers.dev` | same Worker (D-091: Bot Fight Mode) |
+| Log copies | `https://eventstudio-logs.eventspureheart.workers.dev` → R2 bucket `eventstudio-logs`, private | Worker `eventstudio-logs` (D-079) |
+
+All of it is in the Cloudflare account "Eventspureheart's Account" (id `00008179058c73fc47aaccf2bbe1b124`), zone
+`pureheartevents.com.au`, since 8 Dec 2026 (D-094). The zone's root and `www` records are the owner's website: leave them.
 
 The PC's clock is Australian Eastern (+11:00 in summer); log times are in that zone.
 
@@ -124,12 +127,13 @@ The owner's rule: *"Fix and validate, do not break it. Tests built reasonably, n
 ## 5. Cloudflare: create new, never change what exists
 
 - The owner's rule: *"Do not touch what currently exists. Only create new."* Read-only checks are fine.
-  - Zone `mayilabel.com`: leave Bot Fight Mode alone (D-091).
+  - Zone `pureheartevents.com.au`: leave the website's records (root, `www`, `_domainconnect`, `_dmarc`) and the
+    zone's security settings alone. Only add new names.
   - Changing **our own** Workers' code is allowed when the owner wants it: `eventstudio-control`,
     `eventstudio-upload`, `eventstudio-logs`.
 - Deploying the control Worker from a chat, with the Cloudflare connector:
   1. Its sandbox can't fetch GitHub, so split `tools/cloudflare/control-worker.js` into about 5 chunks. Put each
-     chunk in KV `eventstudio-control` as `deploy-chunk-N`, and check each chunk's SHA-256.
+     chunk in KV `eventstudio-control` (id `cd7e05aa38f946ed9ea40192f1c27315`) as `deploy-chunk-N`, and check each chunk's SHA-256.
   2. Join the chunks and check the SHA-256 of the whole file.
   3. Upload with metadata `{ main_module: 'worker.js', compatibility_date: '2026-12-01', bindings: [CONTROL KV],
      keep_bindings: ['secret_text', 'plain_text'] }`. `keep_bindings` keeps the owner's Azure variables and keys.

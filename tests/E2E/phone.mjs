@@ -58,6 +58,15 @@ try {
   await phone.waitForFunction(() => /ready to go live|receiving your video/.test(document.querySelector('#pc-status').textContent), null, { timeout: 20_000 })
     .then(() => { result.pcSeesCamera = true; }, () => { result.pcSeesCamera = false; });
   step('camera started');
+  // D-095: "Start camera" on a phone-sized screen goes full screen where the browser can (Chromium can; iPhone Safari
+  // can't), the Controls menu offers Exit full screen, and the picture fills the screen edge to edge.
+  result.fullscreen = await phone.evaluate(() => ({
+    available: !!document.fullscreenEnabled, on: !!document.fullscreenElement,
+    button: document.getElementById('fullscreen').hidden ? null : document.getElementById('fullscreen-text').textContent,
+    fit: getComputedStyle(document.getElementById('preview')).objectFit,
+  }));
+  result.fullscreenOk = result.fullscreen.fit === 'cover' &&
+    (!result.fullscreen.available || (result.fullscreen.on && result.fullscreen.button === 'Exit full screen'));
   // Real use: the camera runs for a while before the operator goes live, so the PC's encoder starts mid-recording.
   await sleep(10_000);
 
@@ -144,7 +153,7 @@ try {
   await phone.screenshot({ path: join(outDir, 'phone-ended.png') });
   await guest.screenshot({ path: join(outDir, 'guest-replay.png') });
   step('ended');
-  result.ok = Boolean(result.pcSeesCamera && result.pcReceiving && result.cameraOffAfterEnd && result.health && result.preflight?.length === 4);
+  result.ok = Boolean(result.fullscreenOk && result.pcSeesCamera && result.pcReceiving && result.cameraOffAfterEnd && result.health && result.preflight?.length === 4);
 } catch (e) {
   result.error = String(e && e.message || e).split('\n')[0];
 } finally {

@@ -598,6 +598,39 @@
   $('chat-panel').addEventListener('toggle', function () { if ($('chat-panel').open && menuOpen()) setMenu(false); });
   if (phoneSized.addEventListener) phoneSized.addEventListener('change', updateImmersive);
 
+  // ---------------------------------------------------------------- full screen (D-095)
+  // Android Chrome, iPads and computers can hide the browser's bars. It needs a tap, so it starts with "Start camera"
+  // on a phone-sized screen, and the Controls menu has Full screen / Exit full screen. iPhone Safari only lets videos
+  // go full screen, not pages: there the button stays hidden and the immersive view (D-059) is as far as it goes.
+  var root = document.documentElement;
+  var fsRequest = root.requestFullscreen || root.webkitRequestFullscreen;
+  var fsAvailable = !!fsRequest && !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
+  function fsElement() { return document.fullscreenElement || document.webkitFullscreenElement || null; }
+  function enterFullscreen() {
+    if (!fsAvailable || fsElement()) return;
+    try {
+      var r = fsRequest.call(root, { navigationUI: 'hide' });
+      if (r && r.catch) r.catch(function () { /* refused (no tap, or the browser said no): the page works as before */ });
+    } catch (e) { /* old browsers without the promise form */ }
+  }
+  function exitFullscreen() {
+    var exit = document.exitFullscreen || document.webkitExitFullscreen;
+    if (!fsElement() || !exit) return;
+    var r = exit.call(document);
+    if (r && r.catch) r.catch(function () { /* already out */ });
+  }
+  function updateFullscreenButton() {
+    $('fullscreen').hidden = !fsAvailable;
+    $('fullscreen-text').textContent = fsElement() ? 'Exit full screen' : 'Full screen';
+  }
+  $('fullscreen').addEventListener('click', function () {
+    if (fsElement()) exitFullscreen(); else enterFullscreen();
+    setMenu(false);
+  });
+  document.addEventListener('fullscreenchange', updateFullscreenButton);
+  document.addEventListener('webkitfullscreenchange', updateFullscreenButton);
+  updateFullscreenButton();
+
   // iPhone Safari can stop drawing the live preview after the page re-lays out (turning the phone): the camera and the
   // stream carry on, only the preview freezes. Hand it its stream again after each turn (no effect on what is sent).
   var kickTimer = null, lastWide = window.innerWidth > window.innerHeight;
@@ -689,7 +722,9 @@
     // D-075: stopping the camera on air drops the connection, and everything restarts when it comes back; "Be right
     // back" keeps it open and is back in about a second.
     if (wantCamera && state === 'live' && !window.confirm('Stop the camera? Guests will see "We\'ll be right back" until you start it again.\n\nTip: "Be right back" pauses without stopping the camera, and comes back faster.')) return;
-    if (wantCamera) stopCamera('Stop camera pressed'); else { clearWarn(); startCamera(); } });
+    if (wantCamera) stopCamera('Stop camera pressed');
+    else { clearWarn(); if (phoneSized.matches) enterFullscreen(); startCamera(); }
+  });
   $('go-live').addEventListener('click', function () {
     if (!wantCamera) { warn('Start the camera first.'); return; }
     startPreflight(); // D-087, then the consent confirmation (PRIV-04)
