@@ -378,6 +378,11 @@ public sealed class CameraTests : IAsyncLifetime
 
     private sealed class CookieHandler(CookieContainer jar) : DelegatingHandler
     {
+        // The server dates its cookies with the fake clock, but CookieContainer drops them by the real one: keep them
+        // as session cookies here. The server still checks the expiry inside the ticket against the fake clock.
+        private static string WithoutExpiry(string setCookie) =>
+            System.Text.RegularExpressions.Regex.Replace(setCookie, @";\s*expires=[^;]*", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             var header = jar.GetCookieHeader(request.RequestUri!);
@@ -385,7 +390,7 @@ public sealed class CameraTests : IAsyncLifetime
             var response = await base.SendAsync(request, ct);
             if (response.Headers.TryGetValues("Set-Cookie", out var values))
             {
-                foreach (var v in values) jar.SetCookies(request.RequestUri!, v);
+                foreach (var v in values) jar.SetCookies(request.RequestUri!, WithoutExpiry(v));
             }
             return response;
         }
