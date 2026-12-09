@@ -1,0 +1,67 @@
+{
+  "selftest": {
+    "eventId": "679308b9-86ae-40a7-8e21-5633661918fa",
+    "localPairUrl": "http://localhost:8080/camera/pair/A9kK4OLPJEQv98yMLXXhpg",
+    "localGuestUrl": "http://localhost:8080/e/phone-self-test-2026-12-09-00-23-YJt7lGkt5f81nB1gf82uXg",
+    "error": null
+  },
+  "phone": {
+    "pairUrl": "http://localhost:8080/camera/pair/A9kK4OLPJEQv98yMLXXhpg",
+    "guestUrl": "http://localhost:8080/e/phone-self-test-2026-12-09-00-23-YJt7lGkt5f81nB1gf82uXg",
+    "channel": "msedge",
+    "ok": true,
+    "steps": [
+      "paired",
+      "camera started",
+      "live",
+      "guest playing",
+      "host chat",
+      "pause and resume",
+      "recovered",
+      "ended"
+    ],
+    "landedOn": "/camera",
+    "sending": "Sending 1280×720 @ 20 fps to EventStudio.",
+    "pcSeesCamera": true,
+    "fullscreen": {
+      "available": true,
+      "on": true,
+      "button": "Exit full screen",
+      "fit": "cover"
+    },
+    "fullscreenOk": true,
+    "preflight": [
+      "ok: 6.0 Mbps available, needs 2.5 Mbps",
+      "ok: 100%, charging",
+      "warn: Not guaranteed — set Auto-Lock to Never (Settings → Display & Brightness)",
+      "ok: Cable · direct video connection"
+    ],
+    "pcReceiving": true,
+    "health": "health green: Live — video is flowing",
+    "guestFirstFrameMs": 671,
+    "guestLatencyMs": 4222,
+    "guestVideo": "1280x720",
+    "hostChatToGuest": true,
+    "pauseFromPhone": true,
+    "autoPausedWhenPhoneStopped": true,
+    "recoveredAfterPhoneReturned": true,
+    "guestReplay": true,
+    "cameraOffAfterEnd": true,
+    "logs": [
+      "[phone error] Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "[phone error] Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "[phone error] Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+    ]
+  },
+  "masters": [
+    {
+      "name": "master_20261209_002328.mp4",
+      "bytes": 840304
+    },
+    {
+      "name": "master_20261209_002344.mp4",
+      "bytes": 459263
+    }
+  ],
+  "failures": []
+}

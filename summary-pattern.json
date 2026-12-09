@@ -1,0 +1,31 @@
+{
+  "source": "pattern",
+  "liveAfterMs": 6650,
+  "selftest": {
+    "eventId": "8e47553a-915e-4a77-ad31-dbcb08a5d2df",
+    "slug": "self-test-2026-12-09-00-22",
+    "guestUrl": "http://10.1.0.102:8080/e/self-test-2026-12-09-00-22-qmmlfKpIHXY4f5VCdqb7_g",
+    "localGuestUrl": "http://localhost:8080/e/self-test-2026-12-09-00-22-qmmlfKpIHXY4f5VCdqb7_g",
+    "live": true,
+    "error": null
+  },
+  "accessChecks": {
+    "slug without token": 404,
+    "wrong token": 404,
+    "media without cookie": 404,
+    "root": 404,
+    "private link": 302
+  },
+  "cpuWhileLive": {
+    "machinePercent": 20.8,
+    "cores": 4,
+    "EventStudio": 7.9,
+    "ffmpeg": 12.4
+  },
+  "reportCsv": "Field,Value\r\n\"Event\",\"Self-test 2026-12-09 00:22\"\r\n\"Scheduled start\",\"Wednesday 9 December 2026, 12:22 am (Coordinated Universal Time)\"\r\n\"Went live (UTC)\",\"2026-12-09 00:22:02Z\"\r\n\"Ended (UTC)\",\"2026-12-09 00:22:51Z\"\r\n\"Live duration (h:mm:ss)\",\"0:00:49\"\r\n\"Stream sessions\",\"1\"\r\n\"Peak viewers\",\"1\"\r\n\"Total viewers\",\"1\"\r\n\"Total watch time (h:mm:ss)\",\"0:00:29\"\r\n\"Chat messages\",\"2\"\r\n\"Incidents\",\"0\"\r\n",
+  "masterBytes": 35827938,
+  "masterDurationSec": "49.680000",
+  "masterFaststart": true,
+  "appStillRunning": true,
+  "failures": []
+}
