@@ -77,14 +77,17 @@ public sealed class PhoneRelay : IPhoneRelay, IAsyncDisposable
     /// an interruption) while the connection and the sound carry on (D-056): then only a camera restart helps. But when
     /// the phone is still sending video, FFmpeg is the one stuck (D-067): the pipeline restart alone fixes it in about
     /// 2 seconds, while a camera restart takes the phone about 20. A second stall within a minute restarts the camera.
+    /// D-096: a start that got no picture at all while the phone was already sending (<paramref name="warmStartFailed"/>)
+    /// goes straight to a camera restart: in three logged cases (the phone turned at Go live) the pipeline restart never
+    /// helped and the camera restart always did.
     /// </summary>
-    public void OnPipelineStalled()
+    public void OnPipelineStalled(bool warmStartFailed = false)
     {
         if (!Status.Connected) return;
         var now = DateTimeOffset.UtcNow;
         double? kbps;
         lock (_lock) kbps = Kbps(_samples, now, RateWindow);
-        if (!RestartCamera(kbps, _lastPipelineOnlyRestart, now))
+        if (!RestartCamera(kbps, _lastPipelineOnlyRestart, now, warmStartFailed))
         {
             _lastPipelineOnlyRestart = now;
             _logger.LogWarning("The phone is still sending video ({Kbps:0} kbps): restarting only the pipeline, not the phone's camera", kbps);
@@ -104,8 +107,15 @@ public sealed class PhoneRelay : IPhoneRelay, IAsyncDisposable
     private readonly Queue<(DateTimeOffset At, long Bytes)> _samples = new(); // under _lock
 
     /// <summary>Whether a stall needs the phone's camera restarted (pure, unit-tested).</summary>
-    internal static bool RestartCamera(double? kbps, DateTimeOffset? lastPipelineOnlyRestart, DateTimeOffset now) =>
-        kbps is not { } k || k < VideoKbps || (lastPipelineOnlyRestart is { } last && now - last < PipelineOnlyCooldown);
+    internal static bool RestartCamera(double? kbps, DateTimeOffset? lastPipelineOnlyRestart, DateTimeOffset now, bool warmStartFailed = false) =>
+        warmStartFailed || kbps is not { } k || k < VideoKbps || (lastPipelineOnlyRestart is { } last && now - last < PipelineOnlyCooldown);
+
+    /// <summary>D-096: connected this long and sending video = a pipeline starting now should see frames within seconds.</summary>
+    internal static readonly TimeSpan WarmAfter = TimeSpan.FromSeconds(15);
+
+    /// <summary>D-096: whether the phone is already sending video, long enough that it isn't still starting (pure).</summary>
+    public static bool Warm(PhoneFeedStatus s, DateTimeOffset now) =>
+        s.IsSendingVideo(now) && s.ConnectedAt is { } since && now - since >= WarmAfter;
 
     /// <summary>What the phone sent over the last <paramref name="window"/>, from the once-a-second byte counts.</summary>
     internal static double? Kbps(IEnumerable<(DateTimeOffset At, long Bytes)> samples, DateTimeOffset now, TimeSpan window)

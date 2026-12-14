@@ -153,7 +153,16 @@ try {
   await phone.screenshot({ path: join(outDir, 'phone-ended.png') });
   await guest.screenshot({ path: join(outDir, 'guest-replay.png') });
   step('ended');
-  result.ok = Boolean(result.fullscreenOk && result.pcSeesCamera && result.pcReceiving && result.cameraOffAfterEnd && result.health && result.preflight?.length === 4);
+  // D-096: held sideways (an iPhone with Safari's bar is ~330 px tall), the pre-flight's buttons must stay on screen.
+  await phone.setViewportSize({ width: 844, height: 330 });
+  result.preflightSideways = await phone.evaluate(() => {
+    document.getElementById('preflight').hidden = false;
+    const inView = id => { const r = document.getElementById(id).getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; };
+    const ok = inView('preflight-go') && inView('preflight-cancel');
+    document.getElementById('preflight').hidden = true;
+    return ok;
+  });
+  result.ok = Boolean(result.preflightSideways && result.fullscreenOk && result.pcSeesCamera && result.pcReceiving && result.cameraOffAfterEnd && result.health && result.preflight?.length === 4);
 } catch (e) {
   result.error = String(e && e.message || e).split('\n')[0];
 } finally {

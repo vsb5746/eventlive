@@ -274,13 +274,16 @@ body.immersive .health { position: fixed; z-index: 2; top: calc(max(8px, env(saf
 
 /* ---- pre-flight check (D-087) ---- */
 .preflight { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; padding: 16px; background: rgba(5, 6, 15, .72); }
+/* D-096: never taller than the screen; the buttons stay in reach and only the list scrolls (sideways iPhones are about
+   330 px tall with Safari's bar, and "Go live now" used to end up below the screen). */
 .preflight-card {
   width: min(420px, 100%); background: var(--surface); border: 1px solid var(--stroke); border-radius: var(--radius);
   padding: 18px 18px 16px; box-shadow: 0 20px 60px -20px rgba(0, 0, 0, .9);
+  display: flex; flex-direction: column; max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px);
 }
 .preflight-card h2 { margin: 0 0 4px; font-size: 1.15rem; }
 .preflight-progress { margin: 0 0 10px; color: var(--muted); font-size: .85rem; }
-.preflight-list { list-style: none; margin: 0 0 14px; padding: 0; display: grid; gap: 8px; }
+.preflight-list { list-style: none; margin: 0 0 14px; padding: 0; display: grid; gap: 8px; min-height: 0; overflow-y: auto; }
 .preflight-list li { display: grid; grid-template-columns: 22px 1fr; column-gap: 8px; align-items: start; font-size: .9rem; }
 .preflight-list .mark { grid-row: span 2; font-weight: 700; text-align: center; color: var(--muted); }
 .preflight-list .val { grid-column: 2; color: var(--text2); font-size: .82rem; }
@@ -289,6 +292,14 @@ body.immersive .health { position: fixed; z-index: 2; top: calc(max(8px, env(saf
 .preflight-list li.bad .mark { color: var(--red); }
 .preflight-actions { display: flex; gap: 8px; justify-content: flex-end; }
 .preflight-actions .btn { flex: 1; }
+/* Sideways on a phone: the four checks in two columns, so the whole card fits without scrolling. */
+@media (orientation: landscape) and (max-height: 520px) {
+  .preflight { padding: max(8px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); }
+  .preflight-card { width: min(620px, 100%); padding: 12px 16px; max-height: calc(100vh - 16px); max-height: calc(100dvh - 16px); }
+  .preflight-progress { margin-bottom: 8px; }
+  .preflight-list { grid-template-columns: 1fr 1fr; gap: 6px 16px; margin-bottom: 10px; }
+  .preflight-actions .btn { min-height: 44px; }
+}
 
 /* ---- D-093 layout details ---- */
 .tool { white-space: nowrap; }

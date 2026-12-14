@@ -214,7 +214,13 @@ public partial class App : Application
             // D-081: "ready" means video is arriving, not just a connection.
             live.SourceReady = kind => kind != EventStudio.Core.Media.SourceKind.Phone
                 || EventStudio.Media.Phone.PhoneRelay.SendingVideo(relay.Status, DateTimeOffset.UtcNow);
-            live.SourceStalled += (_, kind) => { if (kind == EventStudio.Core.Media.SourceKind.Phone) relay.OnPipelineStalled(); };
+            // D-096: a start with the phone already sending gets 8 s to its first picture, then a camera restart.
+            live.SourceWarm = kind => kind == EventStudio.Core.Media.SourceKind.Phone
+                && EventStudio.Media.Phone.PhoneRelay.Warm(relay.Status, DateTimeOffset.UtcNow);
+            live.SourceStalled += (_, kind, warmStartFailed) =>
+            {
+                if (kind == EventStudio.Core.Media.SourceKind.Phone) relay.OnPipelineStalled(warmStartFailed);
+            };
             var phoneSession = relay.Status.ConnectedAt;
             relay.StatusChanged += () =>
             {

@@ -47,6 +47,7 @@ public sealed class LiveSessionService
     private bool _healing;
     private bool _killedByWatchdog;
     private bool _waitingForSource;
+    private bool _warmStart;
 
     /// <summary>
     /// Whether the source can deliver video now (the phone camera: a phone is connected). While it can't, self-healing
@@ -58,8 +59,17 @@ public sealed class LiveSessionService
     /// The stall watchdog fired (no new video frames); the pipeline restarts anyway. For the phone camera the app also
     /// asks the phone to restart its camera when only sound is arriving — an iPhone can stop its camera while the
     /// connection and the sound carry on, which no FFmpeg restart fixes (D-056, D-067).
+    /// D-096: the last argument is true when a start with the source already sending (<see cref="SourceWarm"/>) never got
+    /// a first frame.
     /// </summary>
-    public event Action<Guid, SourceKind>? SourceStalled;
+    public event Action<Guid, SourceKind, bool>? SourceStalled;
+
+    /// <summary>
+    /// D-096: whether the source is already sending video when a pipeline starts (the phone camera running before Go
+    /// live or a restart). Then the first frames come within seconds, so a start without any gets only
+    /// <see cref="WarmStartupTimeout"/> instead of <see cref="StartupTimeout"/>.
+    /// </summary>
+    public Func<SourceKind, bool>? SourceWarm { get; set; }
 
     /// <summary>How often a waiting session checks whether the source is back.</summary>
     public TimeSpan SourceWaitInterval { get; set; } = TimeSpan.FromSeconds(2);
@@ -104,6 +114,12 @@ public sealed class LiveSessionService
     /// are still caught after <see cref="StallTimeout"/>.
     /// </summary>
     public TimeSpan StartupTimeout { get; set; } = TimeSpan.FromSeconds(20);
+
+    /// <summary>
+    /// D-096: the first-frame allowance when the source was already sending (<see cref="SourceWarm"/>). In the logs such
+    /// starts wrote their first video within about 3 s; the stuck ones never did, and guests waited 40–50 s.
+    /// </summary>
+    public TimeSpan WarmStartupTimeout { get; set; } = TimeSpan.FromSeconds(8);
 
     /// <summary>Running this long after a restart = healed (back to Live if auto-paused).</summary>
     public TimeSpan StableAfter { get; set; } = TimeSpan.FromSeconds(10);
@@ -200,6 +216,7 @@ public sealed class LiveSessionService
         _lastFrame = 0;
         _lastFrameAt = _startedAt;
         _killedByWatchdog = false;
+        _warmStart = SourceWarm?.Invoke(profile.Source.Kind) == true;
         return cmd;
     }
 
@@ -217,13 +234,14 @@ public sealed class LiveSessionService
         if (LiveEventId is not { } eventId || !_runner.IsRunning) return;
         var now = DateTimeOffset.UtcNow;
 
-        if (now - _lastFrameAt > (_lastFrame == 0 ? StartupTimeout : StallTimeout))
+        var neverStarted = _lastFrame == 0;
+        if (now - _lastFrameAt > (neverStarted ? (_warmStart ? WarmStartupTimeout : StartupTimeout) : StallTimeout))
         {
             _logger.LogWarning("No new video frames for {Seconds:0}s — restarting the pipeline", (now - _lastFrameAt).TotalSeconds);
             _lastFrameAt = now; // don't kill twice
             _killedByWatchdog = true;
             await AddIncidentAsync(IncidentType.DeviceLost, "No video frames (camera disconnected or frozen)");
-            if (_profile is { } stalled) SourceStalled?.Invoke(eventId, stalled.Source.Kind);
+            if (_profile is { } stalled) SourceStalled?.Invoke(eventId, stalled.Source.Kind, neverStarted && _warmStart);
             _runner.Kill(); // → OnExited(unexpected) → back-off restart
             return;
         }
