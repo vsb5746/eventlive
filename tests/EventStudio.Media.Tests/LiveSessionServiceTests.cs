@@ -216,11 +216,16 @@ public class LiveSessionServiceTests
             Notifier = new RecordingNotifier(), StallTimeout = TimeSpan.FromSeconds(3), StartupTimeout = TimeSpan.FromSeconds(3),
         };
         var stalled = new List<SourceKind>();
-        live.SourceStalled += (_, kind) => { lock (stalled) stalled.Add(kind); };
+        var warmFlags = new List<bool>();
+        live.SourceStalled += (_, kind, warm) => { lock (stalled) { stalled.Add(kind); warmFlags.Add(warm); } };
         var silent = Profile with { Source = new SourceSpec { Kind = SourceKind.Network, Url = "srt://127.0.0.1:39001?mode=listener" } };
         await live.GoLiveAsync(ev.Id, silent, ct);
         await WaitForAsync(() => { lock (stalled) return stalled.Count > 0; }, ct, seconds: 20);
-        lock (stalled) stalled[0].Should().Be(SourceKind.Network);
+        lock (stalled)
+        {
+            stalled[0].Should().Be(SourceKind.Network);
+            warmFlags[0].Should().BeFalse("no SourceWarm: a cold start keeps the D-067 handling");
+        }
         await (await live.EndAsync(ct)).WaitAsync(TimeSpan.FromSeconds(60), ct);
     }
 
@@ -240,12 +245,44 @@ public class LiveSessionServiceTests
             Notifier = new RecordingNotifier(), StallTimeout = TimeSpan.FromSeconds(2), StartupTimeout = TimeSpan.FromSeconds(8),
         };
         var stalls = 0;
-        live.SourceStalled += (_, _) => Interlocked.Increment(ref stalls);
+        live.SourceStalled += (_, _, _) => Interlocked.Increment(ref stalls);
         var silent = Profile with { Source = new SourceSpec { Kind = SourceKind.Network, Url = "srt://127.0.0.1:39002?mode=listener" } };
         await live.GoLiveAsync(ev.Id, silent, ct);
         await Task.Delay(5000, ct);
         Volatile.Read(ref stalls).Should().Be(0, "no frames yet, but still within the startup allowance");
         await WaitForAsync(() => Volatile.Read(ref stalls) > 0, ct, seconds: 20);
+        await (await live.EndAsync(ct)).WaitAsync(TimeSpan.FromSeconds(60), ct);
+    }
+
+    [Fact]
+    public async Task A_start_with_the_source_already_sending_gets_little_time_to_its_first_picture()
+    {
+        // D-096: the phone already sending when Go live starts FFmpeg → frames within seconds. In the logs the stuck
+        // starts never got any and guests waited 40–50 s; now such a start counts as stalled after WarmStartupTimeout,
+        // and the stall says so (the phone's camera is restarted at once).
+        Assert.SkipWhen(Locator.FindFfmpeg() is null, "FFmpeg not installed");
+        var ct = TestContext.Current.CancellationToken;
+        var paths = new AppPaths(Directory.CreateTempSubdirectory("es-warm").FullName);
+        var store = new FakeStore();
+        var ev = store.Add(new LiveEvent { Title = "Warm", State = EventState.Scheduled });
+        await using var runner = new LivePipelineRunner(Locator, paths, NullLoggerFactory.Instance);
+        var live = new LiveSessionService(store, runner, Locator, paths, NullLogger<LiveSessionService>.Instance)
+        {
+            Notifier = new RecordingNotifier(), StallTimeout = TimeSpan.FromSeconds(2), StartupTimeout = TimeSpan.FromSeconds(30),
+            WarmStartupTimeout = TimeSpan.FromSeconds(3), SourceWarm = _ => true,
+        };
+        var stalls = new List<bool>();
+        var started = DateTimeOffset.UtcNow;
+        TimeSpan? after = null;
+        live.SourceStalled += (_, _, warmStartFailed) => { lock (stalls) { stalls.Add(warmStartFailed); after ??= DateTimeOffset.UtcNow - started; } };
+        var silent = Profile with { Source = new SourceSpec { Kind = SourceKind.Network, Url = "srt://127.0.0.1:39003?mode=listener" } };
+        await live.GoLiveAsync(ev.Id, silent, ct);
+        await WaitForAsync(() => { lock (stalls) return stalls.Count > 0; }, ct, seconds: 20);
+        lock (stalls)
+        {
+            stalls[0].Should().BeTrue("a warm start that never got a picture");
+            after!.Value.Should().BeLessThan(TimeSpan.FromSeconds(15), "the warm allowance, not the 30 s startup one");
+        }
         await (await live.EndAsync(ct)).WaitAsync(TimeSpan.FromSeconds(60), ct);
     }
 

@@ -38,6 +38,27 @@ public sealed class PhoneStallTests
         PhoneRelay.RestartCamera(3600, T0.AddMinutes(-5), T0).Should().BeFalse("an old stall doesn't count");
     }
 
+    [Fact]
+    public void A_warm_start_without_a_picture_restarts_the_camera_at_once()
+    {
+        // D-096: three logged Go lives (the phone turned at that moment) got no picture; the pipeline restart never
+        // helped, the camera restart always did.
+        PhoneRelay.RestartCamera(3600, null, T0, warmStartFailed: true).Should().BeTrue();
+        PhoneRelay.RestartCamera(3600, null, T0, warmStartFailed: false).Should().BeFalse("mid-stream stalls keep D-067");
+    }
+
+    [Fact]
+    public void Warm_means_sending_video_for_a_while()
+    {
+        var now = T0.AddSeconds(60);
+        var sending = new EventStudio.Core.Phone.PhoneFeedStatus(true, "H264 + Opus", T0, now.AddSeconds(-1), 30_000_000, true);
+        PhoneRelay.Warm(sending, now).Should().BeTrue();
+        PhoneRelay.Warm(sending with { ConnectedAt = now.AddSeconds(-5) }, now).Should().BeFalse("just connected: D-067's slow first frames");
+        PhoneRelay.Warm(sending with { MimeType = "Opus" }, now).Should().BeFalse("sound only");
+        PhoneRelay.Warm(sending with { LastDataAt = now.AddSeconds(-10) }, now).Should().BeFalse("nothing arriving");
+        PhoneRelay.Warm(sending with { Connected = false }, now).Should().BeFalse();
+    }
+
     [Theory]
     [InlineData(32.0)]   // only sound: the iPhone stopped its camera (D-056)
     [InlineData(0.0)]

@@ -41,6 +41,9 @@ folders and run `EventStudio.exe` — also no administrator needed, same firewal
 5. Press **Go live** — on the phone or on the PC. On the phone a **pre-flight check** runs first (up to 20 seconds):
    upload speed, battery, whether the screen stays on, and the network. It explains any problem but never stops you:
    press **Go live** when ready (it then asks you to confirm consent).
+   Tip: hold the phone the way you'll film (upright or sideways) before you press **Go live**, and don't turn it in
+   the first few seconds. If the PC gets no picture anyway, it restarts the phone's camera by itself within about
+   15 seconds.
 6. **Send the phone's own video to guests** (on by default) passes the phone's picture straight to guests: best
    quality, very little load on the PC. The Studio's stream quality then sets what the phone sends.
 7. With the camera on, the phone shows the picture edge to edge, like its own Camera app (the edges of the phone's

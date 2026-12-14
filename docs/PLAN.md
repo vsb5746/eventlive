@@ -3,7 +3,7 @@
 Update this file at the end of every piece of work, so the next chat knows where things stand. Newest state first.
 Rules: `docs/INSTRUCTIONS.md`. Reasons: `docs/DECISIONS.md`.
 
-_Last updated: 2026-12-09: camera page full screen and edge to edge (0.17.1, D-095) on a PR; Cloudflare move done and tested._
+_Last updated: 2026-12-14: Go live sideways + quick camera restart when a start gets no picture (0.17.2, D-096) on a PR._
 
 ## Where things stand
 
@@ -23,6 +23,8 @@ _Last updated: 2026-12-09: camera page full screen and edge to edge (0.17.1, D-0
 
 - [ ] **Old Cloudflare account:** the move (D-094) was tested on 9 Dec and works. The owner deletes the old account's
       buckets, Workers, KV and DNS records when ready, and sends new guest links for events made before the move.
+- [ ] Test 0.17.2 on the iPhone held sideways: the pre-flight's Go live now reachable, and the log shows no 40–50 s
+      gap after Go live (if a start gets no picture, a camera restart after about 8 s).
 - [ ] On a real iPhone, try the camera Controls menu and the edge-to-edge picture, upright and sideways. On an Android
       phone, check that Start camera goes full screen and Controls → Exit full screen works.
 - [ ] Run a test at **720p** (Studio quality preset) to compare guest buffering with 1080p (see below).
@@ -36,12 +38,9 @@ _Last updated: 2026-12-09: camera page full screen and edge to edge (0.17.1, D-0
   - The logs can't yet say which step was slow (phone to PC, PC to cloud, or cloud to guest).
   - Stopping and starting the camera clears it, because it reconnects everything.
   - The owner asked for an explanation only: no code change yet.
-- **Test of 9 Dec (log review; the owner said leave both for now):**
-  - Go live right after turning the phone sideways: about 50 s without video until the PC asked the phone to restart
-    its camera (self-healing worked, but slowly). Likely the camera connection started upright and the new pipeline
-    got a sideways picture. Possible fix: ask the phone for a fresh camera connection within a few seconds.
-  - After Stop/Start camera, MediaMTX dropped about 1,500 frames for 3 s ("reader is too slow") and the guest buffered
-    about 8 s.
+- **After Stop/Start camera** (9 Dec log), MediaMTX dropped about 1,500 frames for 3 s ("reader is too slow") and the
+  guest buffered about 8 s. Not seen again in the 9–10 Dec tests.
+- **No logs after 10 Dec 23:00** reached Cloudflare (checked 14 Dec). Ask the owner whether the PC was used since.
 - The Settings screen doesn't say the control page address must be the `workers.dev` one (D-091). Only the docs say
   it.
 

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.17.2 — 2026-12-14 — Go live sideways, and a faster recovery when Go live gets no picture
+
+- **Go live sideways:** with the phone held sideways, the pre-flight check's **Go live now** and **Cancel** were below
+  the screen and couldn't be reached. The check now always fits the screen (sideways it shows in two columns), so
+  there's no need to turn the phone upright to go live.
+- **No more 40–50 s of nothing after Go live:** when Go live starts while the phone is already sending but the PC gets
+  no picture (seen 3 times in the 9–10 Dec tests, each when the phone turned at that moment), the PC now asks the phone
+  for a fresh camera connection after 8 s instead of trying for about 40 s. Guests wait about 15 s at most.
+
 ## 0.17.1 — 2026-12-09 — Camera page full screen
 
 - **Picture edge to edge:** with the camera on, the phone's picture fills the screen like its own Camera app, with no
