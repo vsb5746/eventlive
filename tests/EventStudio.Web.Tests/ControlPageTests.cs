@@ -216,6 +216,8 @@ public sealed class ControlPageTests : IAsyncLifetime
         public event Action? StatusChanged { add { } remove { } }
         public event Action? CameraRestartRequested { add { } remove { } }
         public event Action? LimitsChanged { add { } remove { } }
+        public void SetLimits(EventStudio.Core.Phone.PhoneLimits? limits) { }
+        public string ReadUrl => "srt://127.0.0.1:1";
         public Task<EventStudio.Core.Phone.WhipResult> PublishAsync(string offerSdp, string? userAgent, CancellationToken ct = default) =>
             throw new NotSupportedException();
         public Task EndPublishAsync(string sessionId, CancellationToken ct = default) => Task.CompletedTask;

@@ -145,9 +145,11 @@ public partial class App : Application
         builder.Services.AddSingleton(new EventStudio.Media.Phone.MediaMtxLocator());
         builder.Services.AddSingleton<EventStudio.Media.Phone.PhoneRelay>();
         builder.Services.AddSingleton<EventStudio.Core.Phone.IPhoneRelay>(sp => sp.GetRequiredService<EventStudio.Media.Phone.PhoneRelay>());
-        builder.Services.AddSingleton<EventStudio.Core.Phone.IPhoneCameraController, PhoneCameraController>();
         builder.Services.AddSingleton<LivePipelineRunner>();
         builder.Services.AddSingleton<LiveSessionService>();
+        // D-111: Go live, pause and End for both the Studio and the paired phone.
+        builder.Services.AddSingleton<LiveControl>();
+        builder.Services.AddSingleton<EventStudio.Core.Phone.IPhoneCameraController>(sp => sp.GetRequiredService<LiveControl>());
         // D-065: cloud delivery (R2). Settings are read on every use, so Settings → Save applies at the next Go Live.
         builder.Services.AddSingleton(sp =>
         {

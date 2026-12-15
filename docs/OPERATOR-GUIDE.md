@@ -44,6 +44,9 @@ folders and run `EventStudio.exe` — also no administrator needed, same firewal
    Tip: hold the phone the way you'll film (upright or sideways) before you press **Go live**, and don't turn it in
    the first few seconds. If the PC gets no picture anyway, it restarts the phone's camera by itself within about
    15 seconds.
+   Go live on the phone uses the Studio's current choices (quality and the two options below), even if the Studio
+   shows another camera; the Studio then switches to the phone. If the PC is busy starting or ending, the phone says
+   "EventStudio is busy — try again in a moment".
 6. **Send the phone's own video to guests** (on by default) passes the phone's picture straight to guests: best
    quality, very little load on the PC. The Studio's stream quality then sets what the phone sends.
    **Also make smaller copies for guests with slow internet** (on by default, underneath it): the PC also makes 720p
