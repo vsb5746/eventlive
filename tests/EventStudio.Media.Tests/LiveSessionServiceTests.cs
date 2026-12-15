@@ -472,8 +472,15 @@ public class LiveSessionServiceTests
         /// <summary>Makes reading the recordings fail (D-110 tests).</summary>
         public Exception? FailRecordings { get; set; }
 
+        /// <summary>Holds every read of an event until it completes (D-111: a request while another is running).</summary>
+        public Task? Hold { get; set; }
+
         public LiveEvent Add(LiveEvent e) { Events[e.Id] = e; return e; }
-        public Task<LiveEvent?> GetAsync(Guid id, CancellationToken ct = default) => Task.FromResult(Events.GetValueOrDefault(id));
+        public async Task<LiveEvent?> GetAsync(Guid id, CancellationToken ct = default)
+        {
+            if (Hold is { } hold) await hold;
+            return Events.GetValueOrDefault(id);
+        }
         public Task<LiveEvent?> GetOnAirAsync(CancellationToken ct = default) =>
             Task.FromResult(Events.Values.FirstOrDefault(e => EventStateMachine.IsOnAir(e.State)));
         public Task<LiveEvent> SetStateAsync(Guid id, EventState state, string actor, CancellationToken ct = default)

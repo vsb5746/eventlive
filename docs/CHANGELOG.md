@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.18.8 — 2026-12-15 — One place for Go live, pause and End (review batch 2)
+
+- **Phone buttons no longer go through the Studio screen:** the phone's Go live, Be right back and End, and the
+  Studio's own buttons, now use one shared service. The phone uses the Studio's current choices (quality,
+  pass-through, copies), which the Studio now keeps as you change them. If the PC is in the middle of starting or
+  ending, the other side is told "EventStudio is busy — try again in a moment".
+- **Steadier self-healing:** the automatic "We'll be right back", the restart count and "stream healed" now change
+  under one lock, which rules out rare timing problems such as guests being left on "We'll be right back".
+- **Simpler code, more tests:** the Studio screen's code is split into four smaller files, and its status lines
+  (cloud, phone, stats, restarts) now have tests.
+
 ## 0.18.7 — 2026-12-15 — Phone sound stays in step with the picture; clearer restart reasons
 
 - **Sound and picture stay in step:** the PC now reads the phone camera from the bundled relay over SRT instead of

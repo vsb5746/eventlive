@@ -68,11 +68,16 @@ public interface IPhoneRelay
     /// <summary>Limits the phone must keep to (pass-through, D-061); null: the phone's own quality choice applies.</summary>
     PhoneLimits? Limits { get; }
     event Action? LimitsChanged;
+    void SetLimits(PhoneLimits? limits);
+
+    /// <summary>Where FFmpeg reads the phone's video on this PC (D-110).</summary>
+    string ReadUrl { get; }
 }
 
 /// <summary>
 /// Live controls the paired phone may use for ITS event only (FR-PHONE-04, SEC-01: no admin functions).
-/// Implemented by the desktop app so the Studio stays in step. Returns null on success, else a message for the phone.
+/// Implemented by the media layer's LiveControl, which the Studio uses too (D-111). Returns null on success, else a
+/// message for the phone.
 /// </summary>
 public interface IPhoneCameraController
 {

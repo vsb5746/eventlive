@@ -43,12 +43,13 @@ public sealed class LiveSessionService
     private DateTimeOffset _startedAt;
     private long _lastFrame;
     private DateTimeOffset _lastFrameAt;
-    private bool _autoPaused;
+    // _autoPaused, _healing and _waitingForSource change only under _gate (D-111); some reads are without it.
+    private volatile bool _autoPaused;
     private bool _masterStopped;
-    private bool _healing;
+    private volatile bool _healing;
     private bool _killedByWatchdog;
     private string? _stallReason; // D-110: why the watchdog stopped FFmpeg (its own last line is often unrelated)
-    private bool _waitingForSource;
+    private volatile bool _waitingForSource;
     private bool _warmStart;
 
     /// <summary>
@@ -235,6 +236,15 @@ public sealed class LiveSessionService
 
     private async Task WatchdogTickAsync()
     {
+        // D-111 (review item 5): the session's state changes only under the gate. A tick while Go live, End or a restart
+        // holds it is skipped; the next comes 2 s later.
+        if (!await _gate.WaitAsync(0)) return;
+        try { await WatchdogCheckAsync(); }
+        finally { _gate.Release(); }
+    }
+
+    private async Task WatchdogCheckAsync()
+    {
         if (LiveEventId is not { } eventId || !_runner.IsRunning) return;
         var now = _time.GetUtcNow();
 
@@ -254,7 +264,7 @@ public sealed class LiveSessionService
         if (_healing && now - _startedAt > StableAfter && _lastFrameAt > _startedAt)
         {
             _healing = false;
-            _attempt = 0;
+            Interlocked.Exchange(ref _attempt, 0);
             _logger.LogInformation("Stream healed for {EventId}", eventId);
             if (_autoPaused)
             {
@@ -278,20 +288,31 @@ public sealed class LiveSessionService
         PipelineFailed?.Invoke(eventId, detail);
 
         var failedRun = ranFor < QuickFailure || _lastFrame == 0 || _killedByWatchdog;
-        _healing = true;
-        var attempt = ++_attempt;
-        var delay = Backoff[Math.Min(attempt - 1, Backoff.Length - 1)];
-        var token = _healCts.Token;
-        var skip = CancellationTokenSource.CreateLinkedTokenSource(token);
-        Interlocked.Exchange(ref _backoffSkip, skip)?.Dispose();
-        Healing?.Invoke(eventId, attempt, delay, detail);
         InBackground(async () =>
         {
-            // Repeated failed runs (no video at all, stalled, or died at once): the camera is probably gone —
-            // show guests "We'll be right back" (D-035).
-            if (failedRun && attempt >= 2 && !_autoPaused)
+            TimeSpan delay;
+            CancellationToken token;
+            CancellationTokenSource skip;
+            // D-111 (review item 5): the healing state changes under the gate, as everywhere else.
+            await _gate.WaitAsync(CancellationToken.None);
+            try
             {
-                if (await SetStateIfAsync(eventId, EventState.Live, EventState.Paused)) _autoPaused = true;
+                if (LiveEventId != eventId) return; // ended meanwhile
+                _healing = true;
+                var attempt = Interlocked.Increment(ref _attempt);
+                delay = Backoff[Math.Min(attempt - 1, Backoff.Length - 1)];
+                token = _healCts.Token;
+                skip = CancellationTokenSource.CreateLinkedTokenSource(token);
+                Interlocked.Exchange(ref _backoffSkip, skip)?.Dispose();
+                Healing?.Invoke(eventId, attempt, delay, detail);
+                // Repeated failed runs (no video at all, stalled, or died at once): the camera is probably gone —
+                // show guests "We'll be right back" (D-035).
+                if (failedRun && attempt >= 2 && !_autoPaused && await SetStateIfAsync(eventId, EventState.Live, EventState.Paused))
+                    _autoPaused = true;
+            }
+            finally
+            {
+                _gate.Release();
             }
             try { await Task.Delay(delay, skip.Token); }
             catch (OperationCanceledException) when (!token.IsCancellationRequested) { } // D-082: skipped, restart now
@@ -351,9 +372,17 @@ public sealed class LiveSessionService
     /// </summary>
     public async Task SetPausedAsync(bool paused, CancellationToken ct = default)
     {
-        var eventId = LiveEventId ?? throw new InvalidOperationException("Nothing is live.");
-        _autoPaused = false; // the operator now owns the pause state
-        await SetStateIfAsync(eventId, paused ? EventState.Live : EventState.Paused, paused ? EventState.Paused : EventState.Live, ct);
+        await _gate.WaitAsync(ct);
+        try
+        {
+            var eventId = LiveEventId ?? throw new InvalidOperationException("Nothing is live.");
+            _autoPaused = false; // the operator now owns the pause state
+            await SetStateIfAsync(eventId, paused ? EventState.Live : EventState.Paused, paused ? EventState.Paused : EventState.Live, ct);
+        }
+        finally
+        {
+            _gate.Release();
+        }
     }
 
     /// <summary>NFR-05: below 2 GB free, stop the master recording but keep the live stream (short restart).</summary>
@@ -385,7 +414,7 @@ public sealed class LiveSessionService
     public void SourceReconnected()
     {
         if (LiveEventId is null) return;
-        _attempt = 0;
+        Interlocked.Exchange(ref _attempt, 0);
         try { Volatile.Read(ref _backoffSkip)?.Cancel(); }
         catch (ObjectDisposedException) { }
         SourceMayBeReady();
