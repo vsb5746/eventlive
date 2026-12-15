@@ -154,8 +154,8 @@ with Remote Desktop.
      - **Idle:** nothing of the above, or EventStudio is not open.
    - Optional variable `AUTO_OFF_MINUTES` (type **Text**): how long idle before turning off, default `60`. `0` turns
      auto-off off.
-   - It works with EventStudio 0.18.4 or later (older ones don't send the next event's start time, so only events
-     that are live keep the PC on).
+   - It needs EventStudio 0.18.4 or later on the PC. An older one doesn't send the next event's start time, so while
+     it is open auto-off leaves the PC on; it then turns the PC off only once EventStudio has been closed for an hour.
 
 ---
 

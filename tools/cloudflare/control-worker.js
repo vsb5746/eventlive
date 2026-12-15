@@ -60,7 +60,9 @@ async function autoOff(env, now = Date.now()) {
     return 'not running';
   }
   const studio = await studioStatus(env, null); // no page address: the PC keeps the one the page last sent
-  const busy = studio && (studio.onAir || startsSoon(studio.nextStartsAt, now));
+  // An EventStudio older than 0.18.4 doesn't say when the next event starts: while it answers, never turn off (someone
+  // may be setting up for an event that isn't live yet).
+  const busy = studio && (studio.onAir || !('nextStartsAt' in studio) || startsSoon(studio.nextStartsAt, now));
   if (busy) {
     await env.CONTROL.delete('idle-since');
     return 'busy';

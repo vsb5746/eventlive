@@ -177,6 +177,9 @@ test('auto-off (D-103): turns the PC off only after an hour idle, never while li
   assert.equal(offs(), 1);
   assert.equal(kv.has('idle-since'), false);
 
+  studio = { studio: 'ready', onAir: null, upcoming: 0 }; // EventStudio before 0.18.4: no nextStartsAt
+  assert.equal(await autoOff(e, t0), 'busy', 'an older EventStudio cannot say an event is about to start');
+
   studio = null; // EventStudio closed: counts as idle
   assert.equal(await autoOff(e, t0), 'idle');
   assert.equal(await autoOff(e, t0 + 60 * min), 'turned off');
