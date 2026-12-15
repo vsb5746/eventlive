@@ -85,8 +85,12 @@
   var video = $('video');
   var isApple = /Apple/.test(navigator.vendor || '');
   var nativeHls = video.canPlayType('application/vnd.apple.mpegurl') !== '';
-  // D-072: hls.js (389 KB) is fetched only by browsers that use it — not by iPhones/iPads, which play HLS themselves.
-  var wantHlsJs = !(isApple && nativeHls), useHlsJs = false, hlsTried = false, hlsLoad = null;
+  // D-099: the quality the guest picked in the menu (0 = Auto), kept on this device.
+  var QUALITY_KEY = 'es_quality';
+  var picked = (function () { try { return parseInt(localStorage.getItem(QUALITY_KEY), 10) || 0; } catch (e) { return 0; } })();
+  // D-072: hls.js (389 KB) is fetched only by browsers that use it — not by iPhones/iPads, which play HLS themselves,
+  // unless the guest picked a quality (D-099: Safari's own player can't be told one).
+  var wantHlsJs = !(isApple && nativeHls) || picked > 0, useHlsJs = false, hlsTried = false, hlsLoad = null;
   function loadHls() {
     if (!hlsLoad) hlsLoad = new Promise(function (resolve) {
       if (window.Hls) { resolve(); return; }
@@ -139,12 +143,16 @@
     if (hls) { hls.destroy(); hls = null; window.esHls = null; }
     if (P.src) { video.removeAttribute('src'); video.load(); P.src = null; }
   }
-  function stopPlayer() { teardown(); P.retrying = false; setState('idle'); stallEnd(); }
+  function stopPlayer() { teardown(); P.retrying = false; setState('idle'); stallEnd(); setQualities([]); }
 
   function startPlayer(i) {
     measureStart();
     if (wantHlsJs && !useHlsJs && !hlsTried) {
-      loadHls().then(function () { hlsTried = true; if (wanted()) startPlayer(info); });
+      loadHls().then(function () {
+        hlsTried = true;
+        if (!useHlsJs && picked) pickQuality(0); // an older iPhone/iPad: its own player only, so Auto
+        if (wanted()) startPlayer(info);
+      });
       return;
     }
     var src = mediaSrc(i);
@@ -154,7 +162,7 @@
     progress.reset();
     setState('loading');
     if (useHlsJs) startHlsJs(src, i.state === 'replay');
-    else if (nativeHls) { video.src = src; play(); }
+    else if (nativeHls) { video.src = src; play(); listQualities(src); }
   }
 
   // The one place that decides how to recover. kind:
@@ -212,14 +220,23 @@
     // chunks, so one long chunk can't push every guest further behind. Keep 30 s already watched, not the whole
     // event, in the phone's memory.
     // D-097: with several qualities, hls.js picks the best one this connection carries, and never one bigger than the
-    // player on screen (a phone held upright doesn't download 1080p).
+    // player on screen (a phone held upright doesn't download 1080p). D-099: unless the guest picked one (applyQuality).
     hls = new window.Hls({ liveSyncDuration: 6 + extraDelay, liveMaxLatencyDuration: 12 + extraDelay, maxLiveSyncPlaybackRate: 1.1,
-      backBufferLength: 30, enableWorker: true, startPosition: isReplay ? 0 : -1, capLevelToPlayerSize: true });
+      backBufferLength: 30, enableWorker: true, startPosition: isReplay ? 0 : -1, capLevelToPlayerSize: !picked,
+      // D-099: trust a connection that got better sooner (hls.js: 9 s), so a guest gets the better quality back in about
+      // half the time; going down still reacts within a chunk or two (the fast estimate, unchanged).
+      abrEwmaSlowLive: 5 });
     window.esHls = hls;
     var mine = P.gen;
     hls.loadSource(src);
     hls.attachMedia(video);
-    hls.on(window.Hls.Events.MANIFEST_PARSED, function () { P.cloudTries = 0; play(); });
+    hls.on(window.Hls.Events.MANIFEST_PARSED, function () {
+      P.cloudTries = 0;
+      if (mine !== P.gen) return;
+      setQualities(hls.levels.map(function (l) { return shortSide(l.width, l.height); }));
+      applyQuality();
+      play();
+    });
     hls.on(window.Hls.Events.FRAG_LOADED, function () {
       // Video arrives again after a network hiccup. D-097: if the network went while the player was holding (paused by
       // us to gather a cushion), nothing would ever press play again — the guest saw a frozen picture until a refresh
@@ -421,6 +438,7 @@
       source: M.source, player: useHlsJs ? 'hlsjs' : 'native', fallbacks: M.fallbacks, fallbackWhy: M.fallbackWhy,
       // D-097: the quality the player shows (short side of the picture: 1080, 720, 480), Safari's own player too.
       quality: Math.min(video.videoWidth, video.videoHeight) || null,
+      picked: picked, // D-099: 0 = Auto
     }).catch(function () { /* the next one carries the totals */ });
   }
   setInterval(function () { if (onAir()) sendStats(); }, 30000);
@@ -439,6 +457,119 @@
     else if (video.seekable.length) video.currentTime = video.seekable.end(video.seekable.length - 1) - 6;
     video.play();
   });
+
+  // ---- D-099 quality menu ----
+  // Auto (the default) or a quality the guest picks. A picked quality is the most the player loads, not a fixed one: on a
+  // connection that can't carry it the player still drops lower by itself, and climbs back up to it when the connection
+  // is good again (hls.js's own switching, capped with autoLevelCapping; no reload when picking). Safari's own player
+  // (iPhone/iPad) can't be capped, so picking a quality there moves this page to hls.js (iOS 17.1+, Managed Media
+  // Source) with one quick reload; older ones keep Auto and see no menu. Shown only when there's more than one quality.
+  var qualities = [], pickedAt = 0;   // short sides (1080, 720, 480), best first
+  function shortSide(w, h) { return Math.min(w || 0, h || 0) || Math.max(w || 0, h || 0); }
+  function setQualities(list) {
+    qualities = list.filter(function (q, k) { return q > 0 && list.indexOf(q) === k; }).sort(function (a, b) { return b - a; });
+    renderQuality();
+  }
+  // Safari's own player doesn't list the qualities: read them from the master playlist (RESOLUTION=WxH).
+  function listQualities(src) {
+    var g = P.gen;
+    fetch(src, { cache: 'no-store' }).then(function (r) { return r.ok ? r.text() : ''; }).then(function (text) {
+      if (g !== P.gen) return;
+      var found = [], re = /RESOLUTION=(\d+)x(\d+)/g, m;
+      while ((m = re.exec(text))) found.push(shortSide(+m[1], +m[2]));
+      setQualities(found);
+    }).catch(function () { /* no menu */ });
+  }
+  function canPick() {
+    if (useHlsJs) return true;
+    return isApple && nativeHls && !hlsTried && !!(window.ManagedMediaSource || window.MediaSource);
+  }
+  // The best quality the stream has that is no higher than the guest's pick (a 1080p pick on a 720p stream: 720p).
+  function target() {
+    for (var k = 0; k < qualities.length; k++) if (qualities[k] <= picked) return qualities[k];
+    return qualities[qualities.length - 1] || 0;
+  }
+  function applyQuality() {
+    if (!hls || !hls.levels || hls.levels.length < 2) return;
+    if (!picked) { hls.autoLevelCapping = -1; hls.capLevelToPlayerSize = true; return; }
+    var want = target(), best = -1, bestSide = 0;
+    hls.levels.forEach(function (l, k) {
+      var side = shortSide(l.width, l.height);
+      if (side <= want && side > bestSide) { best = k; bestSide = side; }
+    });
+    if (best < 0) return;
+    hls.capLevelToPlayerSize = false;  // the guest's pick, not the player's size
+    hls.autoLevelCapping = best;
+    if (hls.currentLevel >= 0 && hls.currentLevel < best) hls.nextAutoLevel = best; // try the higher one now
+  }
+  function pickQuality(q) {
+    picked = q;
+    pickedAt = Date.now();
+    try { localStorage.setItem(QUALITY_KEY, String(q)); } catch (e) { /* private mode */ }
+    if (q && !useHlsJs && !hlsTried && nativeHls && wanted()) {
+      wantHlsJs = true;           // Safari's own player: start again with hls.js (startPlayer loads it)
+      teardown();
+      startPlayer(info);
+    }
+    applyQuality();
+    renderQuality();
+  }
+  function renderQuality() {
+    var show = qualities.length > 1 && canPick() && !!P.src;
+    $('quality').hidden = !show;
+    if (!show) { closeQualityMenu(); $('quality-note').hidden = true; return; }
+    var now = shortSide(video.videoWidth, video.videoHeight), want = target();
+    var lower = !!picked && now > 0 && now < want;
+    $('quality-label').textContent = picked
+      ? want + 'p' + (lower ? ' · now ' + now + 'p' : '')
+      : 'Auto' + (now ? ' · ' + now + 'p' : '');
+    // A moment after picking a higher one the old one is still playing: only say "can't carry" once it has had time.
+    var note = $('quality-note');
+    note.hidden = !(lower && Date.now() - pickedAt > 12000);
+    note.textContent = note.hidden ? '' : 'Your internet can\'t carry ' + want + 'p right now, so you see ' + now +
+      'p. It goes back to ' + want + 'p by itself when your connection improves.';
+    var menu = $('quality-menu');
+    if (menu.hidden) return;
+    while (menu.firstChild) menu.removeChild(menu.firstChild);
+    [0].concat(qualities).forEach(function (q) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.setAttribute('role', 'menuitemradio');
+      b.setAttribute('aria-checked', String(picked ? q === want : q === 0));
+      b.dataset.q = String(q);
+      b.textContent = q ? q + 'p' : 'Auto';
+      menu.appendChild(b);
+    });
+    var hint = document.createElement('span');
+    hint.className = 'hint';
+    hint.textContent = 'Drops lower by itself on a slow connection';
+    menu.appendChild(hint);
+  }
+  function closeQualityMenu() {
+    $('quality-menu').hidden = true;
+    $('quality-btn').setAttribute('aria-expanded', 'false');
+  }
+  $('quality-btn').addEventListener('click', function (ev) {
+    ev.stopPropagation();
+    var open = $('quality-menu').hidden;
+    $('quality-menu').hidden = !open;
+    $('quality-btn').setAttribute('aria-expanded', String(open));
+    renderQuality();
+    if (open) { var on = $('quality-menu').querySelector('[aria-checked="true"]'); if (on) on.focus(); }
+  });
+  $('quality-menu').addEventListener('click', function (ev) {
+    ev.stopPropagation();
+    var b = ev.target.closest('button[data-q]');
+    if (!b) return;
+    closeQualityMenu();
+    pickQuality(parseInt(b.dataset.q, 10) || 0);
+    $('quality-btn').focus();
+  });
+  document.addEventListener('click', closeQualityMenu);
+  document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape' && !$('quality-menu').hidden) { closeQualityMenu(); $('quality-btn').focus(); } });
+  video.addEventListener('resize', renderQuality);  // the picture's size changes when the player switches quality
+  setInterval(renderQuality, 2000);
+  window.esQuality = { pick: pickQuality, list: function () { return qualities.slice(); }, picked: function () { return picked; } }; // test harness
 
   // ---- PIN (FR-WEB-04) ----
   $('pin-form').addEventListener('submit', function (ev) {

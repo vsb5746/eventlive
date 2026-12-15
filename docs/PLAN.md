@@ -3,11 +3,11 @@
 Update this file at the end of every piece of work, so the next chat knows where things stand. Newest state first.
 Rules: `docs/INSTRUCTIONS.md`. Reasons: `docs/DECISIONS.md`.
 
-_Last updated: 2026-12-15: several guest qualities, phone weak-signal handling, frozen-guest fix (0.18.0, D-097/D-098) on a PR._
+_Last updated: 2026-12-15: guest quality menu + cloud upload log (0.18.1, D-099) added to the 0.18.0 PR (D-097/D-098), tested by the owner on 15 Dec._
 
 ## Where things stand
 
-**Version 0.17.2 is merged to `main`** (`release.yml` publishes it as GitHub Release `v0.17.2`). **0.18.0 is on a PR.**
+**Version 0.17.2 is merged to `main`** (`release.yml` publishes it as GitHub Release `v0.17.2`). **0.18.x is on a PR** (0.18.0 ran fine in the owner's 15 Dec test).
 
 | Area | State |
 |---|---|
@@ -23,9 +23,9 @@ _Last updated: 2026-12-15: several guest qualities, phone weak-signal handling, 
 
 - [ ] **Old Cloudflare account:** the move (D-094) was tested on 9 Dec and works. The owner deletes the old account's
       buckets, Workers, KV and DNS records when ready, and sends new guest links for events made before the move.
-- [ ] Test 0.18.0 at an event: the log's guest line says which quality guests watched ("last seen at …"), and the
-      phone's "connection last minute" lines show its upload. Watch the PC's CPU with the smaller copies on (about half
-      a core); if it struggles, untick **Also make smaller copies** in the Studio.
+- [ ] Test 0.18.1: on a guest page pick 1080p / 480p / Auto in the ⚙️ menu (also on an iPhone: the page switches
+      player once), and check the log's "Cloud upload last minute" lines. 0.18.0 itself passed the owner's 15 Dec test
+      (copies made, FFmpeg in real time on the Azure PC, phone 0% loss).
 - [ ] Test 0.17.2 on the iPhone held sideways: the pre-flight's Go live now reachable, and the log shows no 40–50 s
       gap after Go live (if a start gets no picture, a camera restart after about 8 s).
 - [ ] On a real iPhone, try the camera Controls menu and the edge-to-edge picture, upright and sideways. On an Android
@@ -51,9 +51,9 @@ _Last updated: 2026-12-15: several guest qualities, phone weak-signal handling, 
 
 ## Next steps (proposed, not started; owner to choose)
 
-1. **Find where guest buffering comes from**, if guests still buffer with 0.18.0. The phone's upload is now logged
-   once a minute (D-098) and the guests' quality (D-097). Still missing: how far each chunk's cloud upload lags behind
-   real time, and the guest's network type.
+1. **Find where guest buffering comes from** with the next test's logs: once a minute the phone's upload (D-098), the
+   cloud upload's delay and load ("Cloud upload last minute", D-099), and the guests' quality and stalls. In the 15 Dec
+   test a guest stalled 30% of one minute while the phone and FFmpeg were fine.
 2. A hint in Settings → Control page: "use the `…workers.dev` address" (D-091).
 3. Turn the `-10053` warning after "Stop camera pressed" into an information line, so the logs show only real
    problems.
@@ -79,3 +79,4 @@ See `docs/CHANGELOG.md`. Recent:
 | 0.17.0 | Everything from the control page; host page removed; camera Controls menu |
 | 0.17.x | Camera page full screen; Go live sideways; quick camera restart when Go live gets no picture |
 | 0.18.0 | Several guest qualities; phone weak-signal handling; frozen-guest fix |
+| 0.18.1 | Guest quality menu; cloud upload log |

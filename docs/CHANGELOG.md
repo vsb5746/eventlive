@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.18.1 — 2026-12-15 — Guests pick their quality, and the log says how far behind the cloud is
+
+- **Quality menu on the guest page:** next to the reactions, **⚙️ Auto · 720p** opens a list: Auto (the default) or a
+  quality (1080p, 720p, 480p). A picked quality is the most the guest gets: when their internet can't carry it, the
+  player drops lower by itself and the page says so ("Your internet can't carry 1080p right now…"), then goes back up
+  to it when the connection is good again (in a browser test: down within 10–16 s of the connection slowing, back up
+  34–42 s after it recovered). The choice is kept on that phone or computer. On iPhone and iPad, picking a quality
+  switches the page to the player other browsers use (iOS 17.1 or newer; older ones keep Auto and see no menu). The
+  menu only shows when there is more than one quality.
+- Coming back to the better quality after the connection recovers is about twice as fast for every guest, Auto too.
+- **Log:** once a minute while live, "Cloud upload last minute": how soon new chunks were in the cloud after the PC
+  made them (median and worst), the slowest upload, Mbps sent, and how much of the minute was spent uploading. With
+  the phone's line and the guests' line, a stall can now be traced to the phone, the PC's uploads, or the guest's own
+  internet. The guest line also says which quality guests picked by hand.
+
 ## 0.18.0 — 2026-12-15 — Smoother viewing on slow internet, and a phone that copes with a weak signal
 
 - **Guests choose their quality by themselves:** with the phone's own video going to guests, the PC now also makes

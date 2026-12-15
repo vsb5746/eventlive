@@ -141,6 +141,22 @@ public class GuestPlaybackMeasureTests
     }
 
     [Fact]
+    public void The_quality_guests_pick_by_hand_is_counted()
+    {
+        // D-099: the page's quality menu. Auto (0) is the default and isn't listed.
+        var t = new GuestPlaybackTracker(_clock);
+        t.Measure(Ev, B("00000000000000c1") with { Quality = 480, Picked = 1080 }).Should().BeTrue();
+        t.Measure(Ev, B("00000000000000c2") with { Quality = 720, Picked = 0 }).Should().BeTrue();
+        t.Measure(Ev, B("00000000000000c3") with { Quality = 480, Picked = 480 });
+        t.Measure(Ev, B("00000000000000c4") with { Picked = -1 }).Should().BeFalse();
+
+        var q = t.Quality(Ev);
+        q.Picked.Should().BeEquivalentTo(new Dictionary<int, int> { [1080] = 1, [480] = 1 });
+        GuestPlaybackTracker.Describe(null, q).Should().EndWith(
+            " · last seen at 720p 1, 480p 2 · picked by the guest (instead of Auto): 1080p 1, 480p 1");
+    }
+
+    [Fact]
     public void Log_line_reads_like_the_Studio()
     {
         var q = new PlaybackQuality(40, 2100, 5800, 7, 9, 2391, 35, 5, 21, 19);
