@@ -92,6 +92,9 @@ try {
   if (!result.hostMessageSeen || !result.chatRoundTrip) { result.ok = false; result.error = result.error || 'chat check failed'; }
   if (result.latencyMs !== null && result.latencyMs > 15_000) { result.ok = false; result.error = 'delay above 15 s (NFR-01)'; }
   if (result.firstFrameMs > 10_000) { result.ok = false; result.error = 'first frame took more than 10 s'; }
+  // D-099: the quality menu shows exactly when the stream has more than one quality.
+  result.quality = await page.evaluate(() => ({ list: window.esQuality.list(), menuShown: !document.getElementById('quality').hidden }));
+  if (result.quality.menuShown !== result.quality.list.length > 1) { result.ok = false; result.error = 'quality menu shown wrongly'; }
 
   if (expectReplay && result.ok) {
     const navBefore = navigations;

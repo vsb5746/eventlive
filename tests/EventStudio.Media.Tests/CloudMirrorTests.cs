@@ -419,6 +419,41 @@ public sealed class CloudMirrorTests : IDisposable
         CloudMirror.Segments(pl).Should().Equal(("seg_00007.ts", 7), ("seg_000010.ts", 10));
     }
 
+    [Fact]
+    public void Upload_stats_say_how_far_behind_the_cloud_is_and_start_over()
+    {
+        var stats = new UploadStats();
+        stats.Take(TimeSpan.FromMinutes(1)).Should().BeNull("nothing was uploaded");
+        stats.Upload(1_000_000, 0.5);
+        stats.Upload(2_750_000, 3.5);
+        stats.Upload(1_000, 0.1);
+        stats.Behind(0.8);
+        stats.Behind(4.2);
+        stats.Behind(1.1);
+        stats.Behind(-1); // clocks a hair apart: never "before" the PC made it
+
+        stats.Take(TimeSpan.FromSeconds(30)).Should().Be(
+            "4 new chunks were in the cloud 1.1 s after the PC made them (worst 4.2 s); 3 uploads, slowest 3.5 s; " +
+            "sent 1.0 Mbps, busy uploading 14% of the time");
+        stats.Take(TimeSpan.FromSeconds(30)).Should().BeNull("it starts over");
+    }
+
+    [Fact]
+    public async Task Logs_how_far_behind_the_cloud_is()
+    {
+        var log = new ListLogger();
+        using var mirror = new CloudMirror(new HttpClient(_uploads), _paths, new MemorySecrets(), () => _config, TimeProvider.System, log)
+        {
+            PollInterval = TimeSpan.FromMilliseconds(20),
+            StatsEvery = TimeSpan.Zero,
+        };
+        WriteSegments(0, 1);
+        mirror.Start(_event);
+        await Until(() => log.Lines.Any(l => l.StartsWith("Cloud upload last minute: 2 new chunks", StringComparison.Ordinal)));
+        log.Lines.Should().Contain(l => l.Contains("3 uploads", StringComparison.Ordinal), "2 chunks and the playlist");
+        await mirror.StopAsync();
+    }
+
     [Theory]
     [InlineData(true, "https://up.example", "https://media.example", "k", true)]
     [InlineData(false, "https://up.example", "https://media.example", "k", false)]
@@ -469,6 +504,20 @@ public sealed class CloudMirrorTests : IDisposable
                 Types.Add(request.Content.Headers.ContentType?.MediaType);
             }
             return new HttpResponseMessage(HttpStatusCode.NoContent);
+        }
+    }
+
+    private sealed class ListLogger : Microsoft.Extensions.Logging.ILogger<CloudMirror>
+    {
+        private readonly Lock _lock = new();
+        private readonly List<string> _lines = [];
+        public string[] Lines { get { lock (_lock) return [.. _lines]; } }
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+        public void Log<TState>(Microsoft.Extensions.Logging.LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId, TState state,
+            Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            lock (_lock) _lines.Add(formatter(state, exception));
         }
     }
 
