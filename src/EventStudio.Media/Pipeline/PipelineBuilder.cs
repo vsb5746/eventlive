@@ -150,14 +150,29 @@ public static class PipelineBuilder
         var args = new List<string> { "-hide_banner", "-loglevel", "warning", "-stats_period", "1", "-progress", "pipe:2" };
         var (videoIn, audioIn) = AddInputs(args, profile);
 
+        // D-097: lower copies for guests with slow internet, each in a fixed 16:9 frame (the phone may turn; an encoder
+        // can't change its picture size mid-stream), from ONE decode of the phone's video.
+        var renditions = profile.Source.GuestRenditions ? GuestRenditions.Below(profile.Preset) : [];
         var graph = new List<string>();
+        var decoded = renditions.Select((_, k) => $"vr{k}").ToList();
+        if (profile.EmitPreview) decoded.Add("vprev0");
+        if (decoded.Count > 1) graph.Add($"[{videoIn}]split={decoded.Count}{string.Concat(decoded.Select(b => $"[{b}]"))}");
+        string From(string branch) => decoded.Count > 1 ? branch : videoIn; // one user: straight from the input
+        for (var k = 0; k < renditions.Count; k++)
+        {
+            var r = renditions[k];
+            graph.Add($"[{From($"vr{k}")}]scale={I(r.Width)}:{I(r.Height)}:force_original_aspect_ratio=decrease," +
+                      $"pad={I(r.Width)}:{I(r.Height)}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p[vr{k}out]");
+        }
         if (profile.EmitPreview)
         {
-            graph.Add($"[{videoIn}]fps={I(profile.PreviewFps)},scale={I(profile.PreviewWidth)}:-2,format=yuvj420p[vprev]");
+            graph.Add($"[{From("vprev0")}]fps={I(profile.PreviewFps)},scale={I(profile.PreviewWidth)}:-2,format=yuvj420p[vprev]");
         }
         var achain = new List<string> { "aresample=async=1", "aformat=sample_rates=48000:channel_layouts=stereo" };
         if (profile.AudioDelayMs > 0) achain.Add($"adelay=delays={I(profile.AudioDelayMs)}:all=1");
-        achain.Add("asplit=2[alive][ameter]");
+        var audioOut = new List<string> { "alive", "ameter" };
+        audioOut.AddRange(renditions.Select((_, k) => $"ar{k}"));
+        achain.Add($"asplit={audioOut.Count}{string.Concat(audioOut.Select(b => $"[{b}]"))}");
         graph.Add($"[{audioIn}]{string.Join(',', achain)}");
         graph.Add("[ameter]asetnsamples=n=4800,astats=metadata=1:reset=1:measure_perchannel=Peak_level:measure_overall=none," +
                   "ametadata=mode=print:file='pipe\\:2',anullsink");
@@ -168,6 +183,16 @@ public static class PipelineBuilder
         args.AddRange(["-map", videoIn, "-c:v", "copy", "-map", "[alive]"]);
         args.AddRange(["-c:a", "aac", "-b:a", $"{I(preset.AudioKbps)}k", "-ar", "48000", "-ac", "2"]);
         AddHls(args, profile, outputs);
+
+        // ---- outputs 1b: the lower copies for guests (D-097), each in its own folder -----
+        for (var k = 0; k < renditions.Count; k++)
+        {
+            var r = renditions[k];
+            args.AddRange(["-map", $"[vr{k}out]"]);
+            args.AddRange(RenditionEncoderArgs(profile.Encoder, r.VideoKbps));
+            args.AddRange(["-map", $"[ar{k}]", "-c:a", "aac", "-b:a", $"{I(r.AudioKbps)}k", "-ar", "48000", "-ac", "2"]);
+            AddHls(args, profile, outputs, Path.Combine(outputs.HlsDir!, r.Name));
+        }
 
         // ---- output 2: master (copy, as with re-encoding) ------------------------------
         string? masterPath = null;
@@ -182,7 +207,7 @@ public static class PipelineBuilder
         // ---- output 3: preview frames on stdout ----------------------------------------
         if (profile.EmitPreview) args.AddRange(["-map", "[vprev]", "-c:v", "mjpeg", "-q:v", "6", "-f", "mjpeg", "pipe:1"]);
 
-        return new FfmpegCommand(args, Path.Combine(outputs.HlsDir!, PlaylistName), masterPath, profile.EmitPreview);
+        return new FfmpegCommand(args, Path.Combine(outputs.HlsDir!, PlaylistName), masterPath, profile.EmitPreview, renditions);
     }
 
     /// <summary>
@@ -297,6 +322,27 @@ public static class PipelineBuilder
     /// <summary>Encoder-specific video arguments (FR-LIVE-04). Public so tests can check them against a real FFmpeg.</summary>
     public static IReadOnlyList<string> VideoEncoderArgs(EncoderKind encoder, int kbps, int fps, bool live)
     {
+        var args = EncoderArgs(encoder, kbps, live);
+        // Keyframe every 2 s regardless of encoder so HLS segments cut cleanly.
+        args.AddRange(["-g", I(fps * 2), "-force_key_frames", "expr:gte(t,n_forced*2)"]);
+        args.AddRange(["-fps_mode", "cfr", "-r", I(fps)]);
+        return args;
+    }
+
+    /// <summary>
+    /// A lower copy of the phone's video for guests (D-097). Keyframes exactly where the phone's are ("source"), and no
+    /// others: every quality's chunks then start at the same moments, so a player can switch between them at any chunk.
+    /// The phone's timing is kept (no fixed frame rate), as in the copied top quality.
+    /// </summary>
+    public static IReadOnlyList<string> RenditionEncoderArgs(EncoderKind encoder, int kbps)
+    {
+        var args = EncoderArgs(encoder, kbps, live: true);
+        args.AddRange(["-g", "600", "-force_key_frames", "source"]);
+        return args;
+    }
+
+    private static List<string> EncoderArgs(EncoderKind encoder, int kbps, bool live)
+    {
         var args = new List<string> { "-c:v", encoder.FfmpegName() };
         switch (encoder)
         {
@@ -317,14 +363,12 @@ public static class PipelineBuilder
         }
         args.AddRange(["-profile:v", "high", "-pix_fmt", "yuv420p"]);
         args.AddRange(["-b:v", $"{I(kbps)}k", "-maxrate", $"{I(kbps)}k", "-bufsize", $"{I(kbps * 2)}k"]);
-        // Keyframe every 2 s regardless of encoder so HLS segments cut cleanly.
-        args.AddRange(["-g", I(fps * 2), "-force_key_frames", "expr:gte(t,n_forced*2)"]);
-        args.AddRange(["-fps_mode", "cfr", "-r", I(fps)]);
         return args;
     }
 
-    private static void AddHls(List<string> args, StreamProfile profile, LiveOutputs outputs)
+    private static void AddHls(List<string> args, StreamProfile profile, LiveOutputs outputs, string? dir = null)
     {
+        dir ??= outputs.HlsDir!;
         // omit_endlist: only an explicit End marks the playlist finished (HlsPlaylist.EnsureEndedAsync), so stopping
         // FFmpeg for any other reason (app closed, crash, restart) never turns a live event into a "replay" for guests.
         var flags = "independent_segments+program_date_time+omit_endlist";
@@ -332,7 +376,6 @@ public static class PipelineBuilder
 
         args.AddRange(["-f", "hls", "-hls_time", I(profile.SegmentSeconds), "-hls_list_size", "0",
             "-hls_playlist_type", "event", "-hls_flags", flags]);
-        args.AddRange(["-hls_segment_filename", Path.Combine(outputs.HlsDir!, SegmentPattern),
-            Path.Combine(outputs.HlsDir!, PlaylistName)]);
+        args.AddRange(["-hls_segment_filename", Path.Combine(dir, SegmentPattern), Path.Combine(dir, PlaylistName)]);
     }
 }

@@ -83,6 +83,12 @@ public sealed record SourceSpec
     /// </summary>
     public bool PassThrough { get; init; }
 
+    /// <summary>
+    /// With <see cref="PassThrough"/> (D-097): the PC also makes the lower presets' sizes from the phone's picture, so
+    /// guests with slow internet get a smaller copy instead of buffering (about half a core for 720p + 480p).
+    /// </summary>
+    public bool GuestRenditions { get; init; }
+
     public static SourceSpec TestPattern() => new() { Kind = SourceKind.TestPattern };
 }
 

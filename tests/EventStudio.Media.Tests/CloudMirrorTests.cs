@@ -248,6 +248,95 @@ public sealed class CloudMirrorTests : IDisposable
         await Until(() => mirror.PlaylistUrl(_event) is null);
     }
 
+    private void WriteCopy(string name, params int[] numbers)
+    {
+        var dir = Directory.CreateDirectory(Path.Combine(Dir, name)).FullName;
+        var pl = new StringBuilder("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n");
+        foreach (var n in numbers)
+        {
+            var seg = $"seg_{n:00000}.ts";
+            if (!File.Exists(Path.Combine(dir, seg))) File.WriteAllBytes(Path.Combine(dir, seg), new byte[50 + n]);
+            pl.Append("#EXTINF:2.000000,\n").Append(seg).Append('\n');
+        }
+        File.WriteAllText(Path.Combine(dir, PipelineBuilder.PlaylistName + ".tmp"), pl.ToString());
+        File.Move(Path.Combine(dir, PipelineBuilder.PlaylistName + ".tmp"), Path.Combine(dir, PipelineBuilder.PlaylistName), overwrite: true);
+    }
+
+    private void WriteMaster() => File.WriteAllText(Path.Combine(Dir, GuestRenditions.MasterName),
+        GuestRenditions.Master(QualityPresets.Strong, GuestRenditions.Below(QualityPreset.Strong), PipelineBuilder.PlaylistName, r => r.PlaylistPath));
+
+    [Fact]
+    public async Task Lower_copies_get_their_own_folders_and_guests_the_master_once_every_quality_is_there()
+    {
+        // D-097: each quality in its own unguessable folder (the Worker accepts only "<32 hex>/index.m3u8|seg_N.ts"); the
+        // master playlist goes up only after every quality it lists, and only then are guests given it.
+        using var mirror = NewMirror();
+        var usable = 0;
+        mirror.UsableChanged += _ => Interlocked.Increment(ref usable);
+        WriteSegments(0);
+        WriteMaster();
+        mirror.Start(_event);
+        await Until(() => mirror.IsReady(_event));
+        var top = _uploads.Paths[0].Split('/')[1];
+        mirror.PlaylistUrl(_event).Should().Be($"https://media.example.test/{top}/index.m3u8", "the copies aren't there yet");
+
+        WriteCopy("720p", 0);
+        await Task.Delay(150, TestContext.Current.CancellationToken);
+        mirror.PlaylistUrl(_event).Should().EndWith($"/{top}/index.m3u8", "480p is still missing");
+        WriteCopy("480p", 0);
+        await Until(() => mirror.PlaylistUrl(_event)?.Contains(top, StringComparison.Ordinal) == false);
+
+        var (paths, bodies) = _uploads.Snapshot();
+        var folders = paths.Select(p => p.Split('/')[1]).Distinct().ToList();
+        folders.Should().HaveCount(4, "the phone's own, 720p, 480p and the master");
+        var masterFolder = mirror.PlaylistUrl(_event)!.Split('/')[3];
+        var masterAt = Array.FindIndex(paths, p => p == $"/{masterFolder}/index.m3u8");
+        masterAt.Should().Be(paths.Length - 1, "uploaded last");
+        var master = bodies[masterAt];
+        GuestRenditions.Uris(master).Should().HaveCount(3).And.AllSatisfy(u => u.Should().MatchRegex("^\\.\\./[0-9a-f]{32}/index\\.m3u8$"))
+            .And.Contain($"../{top}/index.m3u8");
+        master.Should().Contain("RESOLUTION=1280x720").And.Contain("RESOLUTION=854x480");
+        Volatile.Read(ref usable).Should().BeGreaterThanOrEqualTo(2, "watching guests are told to re-check once the master is there");
+
+        // A new chunk of a copy goes to that copy's folder, then its playlist; the master isn't uploaded again.
+        var count = paths.Length;
+        WriteCopy("480p", 0, 1);
+        await Until(() => _uploads.Paths.Count >= count + 2);
+        await Task.Delay(100, TestContext.Current.CancellationToken);
+        paths = [.. _uploads.Snapshot().Paths.Skip(count)];
+        paths.Should().HaveCount(2);
+        paths[0].Should().EndWith("/seg_00001.ts");
+        paths[1].Split('/')[1].Should().Be(paths[0].Split('/')[1]).And.NotBe(top).And.NotBe(masterFolder);
+        File.ReadAllText(Path.Combine(Dir, "480p", ".cloud-uploaded")).Should().Be("1", "each copy remembers its own progress");
+
+        // Copies turned off (no master on the PC): new guests get the phone's own playlist again.
+        File.Delete(Path.Combine(Dir, GuestRenditions.MasterName));
+        WriteSegments(0, 1);
+        await Until(() => mirror.PlaylistUrl(_event)?.Contains(top, StringComparison.Ordinal) == true);
+        await mirror.StopAsync();
+    }
+
+    [Fact]
+    public async Task The_replay_with_copies_is_finished_only_when_every_quality_has_ended()
+    {
+        using var mirror = NewMirror();
+        mirror.FinishTimeout = TimeSpan.FromSeconds(10);
+        WriteSegments(0);
+        WriteMaster();
+        WriteCopy("720p", 0);
+        WriteCopy("480p", 0);
+        mirror.Start(_event);
+        await Until(() => mirror.PlaylistUrl(_event)?.Contains(_uploads.Paths[0].Split('/')[1], StringComparison.Ordinal) == false);
+        var masterUrl = mirror.PlaylistUrl(_event);
+
+        foreach (var pl in new[] { "", "720p", "480p" })
+            File.AppendAllText(Path.Combine(Dir, pl, PipelineBuilder.PlaylistName), HlsPlaylist.EndTag + "\n");
+        await mirror.FinishAsync(_event);
+        var bodies = _uploads.Snapshot().Bodies.Where(b => b.Contains(HlsPlaylist.EndTag, StringComparison.Ordinal)).ToList();
+        bodies.Should().HaveCount(3, "every quality's finished playlist");
+        mirror.PlaylistUrl(_event).Should().Be(masterUrl, "the replay keeps every quality");
+    }
+
     [Fact]
     public async Task Deleting_an_event_deletes_its_cloud_folder()
     {
@@ -259,7 +348,9 @@ public sealed class CloudMirrorTests : IDisposable
         await mirror.StopAsync();
 
         (await mirror.DeleteEventAsync(_event, TestContext.Current.CancellationToken)).Should().BeTrue();
-        _uploads.Deletes.Should().Equal("/" + folder);
+        _uploads.Deletes.Should().HaveCount(1 + GuestRenditions.AllNames.Count + 1, "the lower copies and the master playlist too (D-097)");
+        _uploads.Deletes[0].Should().Be("/" + folder);
+        _uploads.Deletes.Should().OnlyHaveUniqueItems().And.AllSatisfy(d => d.Should().MatchRegex("^/[0-9a-f]{32}$"));
 
         _uploads.Fail = HttpStatusCode.ServiceUnavailable;
         (await mirror.DeleteEventAsync(_event, TestContext.Current.CancellationToken)).Should().BeFalse();
@@ -353,6 +444,11 @@ public sealed class CloudMirrorTests : IDisposable
         public List<string?> Auth { get; } = [];
         public List<string?> Types { get; } = [];
         public HttpStatusCode? Fail { get; set; }
+
+        public (string[] Paths, string[] Bodies) Snapshot()
+        {
+            lock (_lock) return ([.. Paths], [.. Bodies]);
+        }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {

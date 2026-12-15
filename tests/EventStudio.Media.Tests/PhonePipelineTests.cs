@@ -214,6 +214,47 @@ public sealed class PhonePipelineTests : IAsyncLifetime
         File.Exists(cmd.MasterPath).Should().BeTrue();
     }
 
+    [Fact]
+    public async Task Lower_copies_for_guests_start_their_chunks_with_the_phones_across_a_rotation()
+    {
+        // D-097: a 720p phone → a 480p copy in a fixed 16:9 frame, chunks cut at the same moments as the phone's own (a
+        // player can switch quality at any chunk), and both finished at End.
+        var ct = TestContext.Current.CancellationToken;
+        var relay = await StartRelayAsync(ct);
+        var sample = Path.Combine(AppContext.BaseDirectory, "Assets", "phone-rotation.webm");
+        using var phone = StartFfmpeg(["-re", "-stream_loop", "2", "-i", sample, "-c", "copy", "-f", "rtsp", "-rtsp_transport", "tcp", relay.LocalPublishUrl]);
+        await WaitForAsync(() => relay.Status.Connected, ct, because: () => "not publishing: " + phone.StandardError.ReadToEnd());
+
+        await using var runner = new LivePipelineRunner(Locator, _paths, NullLoggerFactory.Instance);
+        var exited = false;
+        runner.Exited += (_, _) => exited = true;
+        var profile = Profile with { Preset = QualityPreset.Normal, Source = Profile.Source with { PassThrough = true, GuestRenditions = true } };
+        var cmd = runner.Start("copies", profile, freshPlaylist: true, continuePlaylist: false);
+        var live = Path.GetDirectoryName(cmd.HlsPlaylistPath)!;
+        GuestRenditions.Uris(await File.ReadAllTextAsync(Path.Combine(live, GuestRenditions.MasterName), ct))
+            .Should().Equal("index.m3u8", "480p/index.m3u8");
+        await phone.WaitForExitAsync(ct);
+        await WaitForAsync(() => exited, ct);
+        await runner.StopAsync(); // as End does: every quality's playlist finished
+        var top = await File.ReadAllTextAsync(cmd.HlsPlaylistPath!, ct);
+        var low = await File.ReadAllTextAsync(Path.Combine(live, "480p", "index.m3u8"), ct);
+        top.Should().Contain(HlsPlaylist.EndTag, $"FFmpeg: {string.Join(" | ", runner.RecentLog)}");
+        low.Should().Contain(HlsPlaylist.EndTag);
+
+        static double[] Durations(string pl) => [.. pl.Split('\n').Where(l => l.StartsWith("#EXTINF:", StringComparison.Ordinal))
+            .Select(l => double.Parse(l[8..].TrimEnd(','), System.Globalization.CultureInfo.InvariantCulture))];
+        var (a, b) = (Durations(top), Durations(low));
+        a.Length.Should().BeGreaterThan(3);
+        b.Length.Should().BeInRange(a.Length - 1, a.Length + 1, "one chunk per phone chunk");
+        // The first chunk may differ: the copy can begin with pictures from before the phone's first keyframe, which the
+        // copied quality leaves out. From the first keyframe on, every chunk ends at the same moment.
+        for (var k = 1; k < Math.Min(a.Length, b.Length) - 1; k++)
+            b[k].Should().BeApproximately(a[k], 0.15, $"chunk {k} cut at the phone's keyframe ({string.Join(",", a)} vs {string.Join(",", b)})");
+
+        (await FrameSizesAsync(Path.Combine(live, "480p", "index.m3u8"), ct)).Should().Equal(["854x480"], "a fixed frame, upright or not");
+        (await FrameSizesAsync(cmd.HlsPlaylistPath!, ct)).Should().Contain("1280x720").And.Contain("720x1280", "the top quality is still the phone's own");
+    }
+
     private static async Task<string> ProbeCodecsAsync(string file, CancellationToken ct)
     {
         var psi = new ProcessStartInfo(Locator.RequireFfmpeg()) { RedirectStandardError = true };

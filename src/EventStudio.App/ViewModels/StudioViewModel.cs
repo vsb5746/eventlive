@@ -91,6 +91,7 @@ public sealed partial class StudioViewModel : ObservableObject
         Rotation = settings.RotationDegrees;
         Mirror = settings.Mirror;
         PhonePassThrough = settings.PhonePassThrough;
+        GuestRenditions = settings.GuestRenditions;
 
         _runner.Progress += p => _ui.BeginInvoke(() => _lastProgress = p);
         _runner.Levels += OnLevels;
@@ -339,6 +340,9 @@ public sealed partial class StudioViewModel : ObservableObject
     [ObservableProperty] public partial bool PhonePassThrough { get; set; }
 
     partial void OnPhonePassThroughChanged(bool value) => UpdatePhoneLimits();
+
+    /// <summary>D-097: with pass-through, the PC also makes 720p/480p copies for guests with slow internet.</summary>
+    [ObservableProperty] public partial bool GuestRenditions { get; set; }
     partial void OnSelectedPresetChanged(PresetSettings value) => UpdatePhoneLimits();
 
     private void UpdatePhoneLimits()
@@ -534,7 +538,8 @@ public sealed partial class StudioViewModel : ObservableObject
                 break;
             case SourceKind.Phone:
                 // Read from the WebRTC relay (D-050). The page always sends an audio track (silent if the mic is refused).
-                source = new SourceSpec { Kind = SourceKind.Phone, Url = _phone.ReadUrl, NetworkHasAudio = true, PassThrough = PhonePassThrough };
+                source = new SourceSpec { Kind = SourceKind.Phone, Url = _phone.ReadUrl, NetworkHasAudio = true, PassThrough = PhonePassThrough,
+                    GuestRenditions = PhonePassThrough && GuestRenditions };
                 break;
             default:
                 source = SourceSpec.TestPattern();
@@ -740,6 +745,7 @@ public sealed partial class StudioViewModel : ObservableObject
         _settings.RotationDegrees = Rotation;
         _settings.Mirror = Mirror;
         _settings.PhonePassThrough = PhonePassThrough;
+        _settings.GuestRenditions = GuestRenditions;
         try
         {
             _store.Save(_settings);

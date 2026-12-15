@@ -50,6 +50,9 @@ public sealed class AppSettings
     /// <summary>D-061: send the phone's own video to guests (no re-encode on the PC). On by default.</summary>
     public bool PhonePassThrough { get; set; } = true;
 
+    /// <summary>D-097: with pass-through, also make lower qualities for guests with slow internet. On by default.</summary>
+    public bool GuestRenditions { get; set; } = true;
+
     /// <summary>
     /// D-065: guests download the video from cloud storage (Cloudflare R2) instead of from this PC, so the upload speed
     /// no longer limits the number of guests. The upload key is a secret (secrets.bin), not stored here.

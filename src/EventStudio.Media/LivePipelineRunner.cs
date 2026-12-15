@@ -65,6 +65,11 @@ public sealed class LivePipelineRunner(FfmpegLocator locator, AppPaths paths, IL
             AppendToPlaylist = append,
         });
 
+        WriteGuestMaster(liveDir, profile, command);
+        if (command.LowerCopies.Count > 0)
+            _logger.LogInformation("Guests can choose their quality: the phone's own picture, and {Copies} made on this PC (D-097)",
+                string.Join(" and ", command.LowerCopies.Select(r => r.Name)));
+
         var p = new FfmpegProcess(locator.RequireFfmpeg(), command, loggerFactory.CreateLogger<FfmpegProcess>());
         p.Progress += x => Progress?.Invoke(x);
         p.Levels += x => Levels?.Invoke(x);
@@ -73,6 +78,26 @@ public sealed class LivePipelineRunner(FfmpegLocator locator, AppPaths paths, IL
         _process = p;
         p.Start();
         return command;
+    }
+
+    /// <summary>
+    /// D-097: with lower copies for guests, their folders (FFmpeg doesn't create them) and the master playlist that lists
+    /// every quality; guests are given the master playlist while it exists. Without copies an old master is removed, so
+    /// guests aren't sent to copies that no longer grow.
+    /// </summary>
+    internal static void WriteGuestMaster(string liveDir, StreamProfile profile, FfmpegCommand command)
+    {
+        var masterPath = Path.Combine(liveDir, GuestRenditions.MasterName);
+        if (command.LowerCopies.Count == 0)
+        {
+            if (File.Exists(masterPath)) File.Delete(masterPath);
+            return;
+        }
+        foreach (var r in command.LowerCopies) Directory.CreateDirectory(Path.Combine(liveDir, r.Name));
+        var text = GuestRenditions.Master(QualityPresets.Get(profile.Preset), command.LowerCopies, PipelineBuilder.PlaylistName, r => r.PlaylistPath);
+        var tmp = masterPath + ".tmp";
+        File.WriteAllText(tmp, text);
+        File.Move(tmp, masterPath, overwrite: true);
     }
 
     /// <summary>Graceful stop. With <paramref name="endPlaylist"/>, marks the playlist ended so it becomes the replay (FR-REC-03).</summary>
@@ -84,6 +109,7 @@ public sealed class LivePipelineRunner(FfmpegLocator locator, AppPaths paths, IL
         if (endPlaylist && p.Command.HlsPlaylistPath is { } playlist)
         {
             await HlsPlaylist.EnsureEndedAsync(playlist).ConfigureAwait(false);
+            await HlsPlaylist.EnsureCopiesEndedAsync(Path.GetDirectoryName(playlist)!).ConfigureAwait(false);
         }
         _logger.LogInformation("Pipeline stopped. Master: {Master}", p.Command.MasterPath);
         await p.DisposeAsync().ConfigureAwait(false);

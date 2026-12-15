@@ -124,6 +124,23 @@ public class GuestPlaybackMeasureTests
     }
 
     [Fact]
+    public void The_quality_each_guest_watches_is_counted()
+    {
+        // D-097: which of the qualities guests' players settled on (the short side of the picture).
+        var t = new GuestPlaybackTracker(_clock);
+        t.Measure(Ev, B("00000000000000b1") with { Quality = 1080 }).Should().BeTrue();
+        t.Measure(Ev, B("00000000000000b2") with { Quality = 480 });
+        t.Measure(Ev, B("00000000000000b3") with { Quality = 480 });
+        t.Measure(Ev, B("00000000000000b4")); // an older page
+        t.Measure(Ev, B("00000000000000b5") with { Quality = 0 }).Should().BeFalse();
+        t.Measure(Ev, B("00000000000000b6") with { Quality = 99999 }).Should().BeFalse();
+
+        var q = t.Quality(Ev);
+        q.Qualities.Should().BeEquivalentTo(new Dictionary<int, int> { [1080] = 1, [480] = 2 });
+        GuestPlaybackTracker.Describe(null, q).Should().EndWith(" · last seen at 1080p 1, 480p 2");
+    }
+
+    [Fact]
     public void Log_line_reads_like_the_Studio()
     {
         var q = new PlaybackQuality(40, 2100, 5800, 7, 9, 2391, 35, 5, 21, 19);

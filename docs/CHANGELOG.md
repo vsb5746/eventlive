@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.18.0 — 2026-12-15 — Smoother viewing on slow internet, and a phone that copes with a weak signal
+
+- **Guests choose their quality by themselves:** with the phone's own video going to guests, the PC now also makes
+  720p and 480p copies. Each guest's player picks the best one their internet can carry, and drops to a smaller one
+  instead of buffering (in a browser test, 12 s after the connection slowed, without stopping). A phone held upright
+  doesn't download more than its screen shows. Studio: **Also make smaller copies for guests with slow internet**
+  (on; uses about half a CPU core). Works the same from the cloud copy; nothing changes in Cloudflare.
+- **A frozen picture no longer needs a refresh:** if a guest's video ran out and their connection dropped at the same
+  moment, the picture stayed frozen after the connection came back until the guest refreshed (found while testing
+  this release). It now plays on by itself.
+- **Fewer stalls for guests on a jittery connection:** a guest whose video keeps running out gets a slightly bigger
+  buffer (up to 4 s more delay, still within the 15 s target).
+- **Weak signal on the phone:** when the phone's upload can't keep up, it now sends a little below what the connection
+  carries (picture size unchanged), so guests see a softer picture instead of smearing or freezing, and goes back up
+  once the signal recovers. The phone shows **Weak signal** with advice.
+- **Better logs:** while live, the phone reports its connection once a minute (sent, upload estimate, packets lost,
+  delay, frames per second), and the guest line says which quality guests watched. A buffering complaint can now be
+  traced to the phone's upload or to the guests' own internet.
+
 ## 0.17.2 — 2026-12-14 — Go live sideways, and a faster recovery when Go live gets no picture
 
 - **Go live sideways:** with the phone held sideways, the pre-flight check's **Go live now** and **Cancel** were below

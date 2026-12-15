@@ -217,6 +217,71 @@ public class PipelineBuilderTests
     }
 
     [Fact]
+    public void Pass_through_with_lower_copies_makes_them_from_one_decode_with_the_phones_keyframes()
+    {
+        // D-097: 1080p phone → 720p and 480p copies for guests, each in its own folder, keyframes where the phone's are.
+        var p = Dshow() with
+        {
+            Preset = QualityPreset.Strong,
+            Source = new SourceSpec { Kind = SourceKind.Phone, Url = PhoneUrl, NetworkHasAudio = true, PassThrough = true, GuestRenditions = true },
+        };
+        var c = PipelineBuilder.BuildLive(p, Out);
+        c.LowerCopies.Select(r => r.Name).Should().Equal("720p", "480p");
+        Graph(c).Should().Contain("[0:v]split=3[vr0][vr1][vprev0]")
+            .And.Contain("[vr0]scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p[vr0out]")
+            .And.Contain("[vr1]scale=854:480:")
+            .And.Contain("[vprev0]fps=10,scale=640:-2")
+            .And.Contain("asplit=4[alive][ameter][ar0][ar1]");
+        c.Arguments.Should().ContainInOrder("-map", "0:v", "-c:v", "copy", "-map", "[alive]");
+        c.Arguments.Should().ContainInOrder("-map", "[vr0out]", "-c:v", "libx264", "-preset", "veryfast", "-sc_threshold", "0",
+            "-b:v", "2500k", "-maxrate", "2500k", "-bufsize", "5000k", "-g", "600", "-force_key_frames", "source", "-map", "[ar0]", "-c:a", "aac", "-b:a", "128k");
+        c.Arguments.Should().ContainInOrder("-map", "[vr1out]", "-c:v", "libx264").And.ContainInOrder("-b:v", "1200k");
+        c.Arguments.Should().NotContain("-fps_mode", "the phone's own timing, like the copied top quality");
+        c.Arguments.Should().Contain(Path.Combine(Out.HlsDir!, "720p", "seg_%05d.ts")).And.Contain(Path.Combine(Out.HlsDir!, "720p", "index.m3u8"))
+            .And.Contain(Path.Combine(Out.HlsDir!, "480p", "index.m3u8")).And.Contain(Path.Combine(Out.HlsDir!, "index.m3u8"));
+        c.Arguments.Count(a => a == "-f" ).Should().Be(5, "3 HLS outputs, the recording and the preview");
+        c.Arguments.Should().ContainInOrder("-c", "copy", "-f", "mp4");
+
+        // Without the option, or at 480p (nothing smaller), the command is the plain pass-through.
+        var off = PipelineBuilder.BuildLive(p with { Source = p.Source with { GuestRenditions = false } }, Out);
+        off.LowerCopies.Should().BeEmpty();
+        off.Arguments.Should().NotContain("libx264");
+        Graph(off).Should().StartWith("[0:v]fps=10");
+        PipelineBuilder.BuildLive(p with { Preset = QualityPreset.Weak }, Out).LowerCopies.Should().BeEmpty();
+        // Without the preview, the one copy reads the input directly.
+        var one = PipelineBuilder.BuildLive(p with { Preset = QualityPreset.Normal, EmitPreview = false }, Out);
+        Graph(one).Should().StartWith("[0:v]scale=854:480:").And.NotContain("[0:v]split");
+    }
+
+    [Fact]
+    public void Starting_with_copies_writes_the_master_and_their_folders_and_without_removes_an_old_master()
+    {
+        var live = Directory.CreateTempSubdirectory("es-master").FullName;
+        var outputs = Out with { HlsDir = live };
+        var p = Dshow() with
+        {
+            Preset = QualityPreset.Strong,
+            Source = new SourceSpec { Kind = SourceKind.Phone, Url = PhoneUrl, NetworkHasAudio = true, PassThrough = true, GuestRenditions = true },
+        };
+        LivePipelineRunner.WriteGuestMaster(live, p, PipelineBuilder.BuildLive(p, outputs));
+        GuestRenditions.Uris(File.ReadAllText(Path.Combine(live, "master.m3u8"))).Should().Equal("720p/index.m3u8", "index.m3u8", "480p/index.m3u8");
+        Directory.Exists(Path.Combine(live, "720p")).Should().BeTrue("FFmpeg doesn't create the folders");
+        Directory.Exists(Path.Combine(live, "480p")).Should().BeTrue();
+
+        var off = p with { Source = p.Source with { GuestRenditions = false } };
+        LivePipelineRunner.WriteGuestMaster(live, off, PipelineBuilder.BuildLive(off, outputs));
+        File.Exists(Path.Combine(live, "master.m3u8")).Should().BeFalse("guests aren't sent to copies that no longer grow");
+        Directory.Delete(live, true);
+    }
+
+    [Theory]
+    [InlineData(EncoderKind.Nvenc, "-forced-idr")]
+    [InlineData(EncoderKind.Qsv, "h264_qsv")]
+    [InlineData(EncoderKind.Amf, "h264_amf")]
+    public void Lower_copies_use_the_PCs_encoder(EncoderKind encoder, string expected) =>
+        PipelineBuilder.RenditionEncoderArgs(encoder, 1200).Should().Contain(expected).And.ContainInOrder("-force_key_frames", "source");
+
+    [Fact]
     public void Phone_without_pass_through_is_re_encoded_exactly_as_before()
     {
         var reencode = PipelineBuilder.BuildLive(Dshow() with { Source = new SourceSpec { Kind = SourceKind.Phone, Url = PhoneUrl, NetworkHasAudio = true } }, Out);

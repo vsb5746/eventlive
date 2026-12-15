@@ -36,9 +36,12 @@
     if (limits) return { width: limits.width, height: limits.height, bps: limits.maxKbps * 1000 };
     return QUALITY[$('quality').value] || QUALITY['720'];
   }
+  // D-097: what the phone may send now: the chosen quality's maximum, lowered while the connection can't carry it.
+  function sendBps() { var full = currentQuality().bps; return link.cap ? Math.min(full, link.cap) : full; }
   function applyLimits(l) {
     var same = JSON.stringify(l || null) === JSON.stringify(limits);
     limits = l || null;
+    if (!same) link.reset();
     var sel = $('quality'), pc = sel.querySelector('option[value="pc"]');
     if (limits) {
       if (!pc) { pc = document.createElement('option'); pc.value = 'pc'; sel.appendChild(pc); }
@@ -218,7 +221,7 @@
     pc = peer;
     setStatus('Connecting to EventStudio…');
     var video = peer.addTransceiver(currentVideo(), { direction: 'sendonly', streams: [stream],
-      sendEncodings: [{ maxBitrate: q.bps, maxFramerate: 30 }] });
+      sendEncodings: [{ maxBitrate: sendBps(), maxFramerate: 30 }] });
     peer.addTransceiver(stream.getAudioTracks()[0], { direction: 'sendonly', streams: [stream] });
     videoSender = video.sender;
     keepResolution(videoSender);
@@ -364,7 +367,7 @@
       return videoSender.replaceTrack(t).then(function () {
         keepResolution(videoSender);
         var prm = videoSender.getParameters();
-        if (prm.encodings && prm.encodings[0]) { prm.encodings[0].maxBitrate = q.bps; return videoSender.setParameters(prm); }
+        if (prm.encodings && prm.encodings[0]) { prm.encodings[0].maxBitrate = sendBps(); return videoSender.setParameters(prm); }
         return null;
       });
     }).then(function () {
@@ -408,6 +411,108 @@
     }).catch(function () { /* closed */ });
   }
 
+  // ---------------------------------------------------------------- weak signal (D-097)
+  // WebRTC already lowers the bitrate when the connection can't carry it, but it aims at the very edge: on mobile data the
+  // signal changes from second to second, the phone overshoots, packets are lost, and guests see the picture smear or
+  // stop. So once the browser says it is held back by the connection, the phone's maximum goes a fifth below the
+  // browser's own estimate of the upload (availableOutgoingBitrate), and 15% lower while packets are being lost. It
+  // goes back up a quarter at a time after 16 s without trouble — waiting longer each time a step up had to be taken
+  // back, so a connection at its limit isn't pushed over it every few seconds. Never below 35% of the chosen quality.
+  // The picture size never changes (D-075: a copied recording handles that worst), only the bitrate. The operator is
+  // told when the signal is weak, and the PC's log gets a line a minute about the connection while live, so a
+  // buffering complaint can be traced to the phone's upload or not.
+  var LINK = { HEADROOM: 0.8, FLOOR: 0.35, DOWN_AFTER: 2, UP_AFTER: 8, UP_AFTER_MAX: 60, UP_STEP: 1.25, LOSS: 0.05, HINT_EVERY_MS: 120000 };
+  // Pure, for the E2E test: the new maximum given the 2-s samples so far ({avail: bps or null, loss: 0–1, limited}).
+  function nextCap(full, cap, samples, upAfter) {
+    upAfter = upAfter || LINK.UP_AFTER;
+    var floor = Math.round(full * LINK.FLOOR), recent = samples.slice(-LINK.DOWN_AFTER);
+    if (recent.length === LINK.DOWN_AFTER && recent.every(function (x) { return x.loss > LINK.LOSS || (x.limited && x.avail); })) {
+      var room = Math.min.apply(null, recent.map(function (x) { return x.limited && x.avail ? x.avail * LINK.HEADROOM : cap; }));
+      var lossy = recent.some(function (x) { return x.loss > LINK.LOSS; });
+      var down = Math.max(floor, Math.round(Math.min(room, lossy ? cap * 0.85 : room)));
+      return down < cap * 0.9 ? down : cap; // small differences aren't worth a change
+    }
+    var calm = samples.slice(-upAfter);
+    if (cap < full && calm.length === upAfter && calm.every(function (x) { return x.loss <= 0.01 && !x.limited && (!x.avail || x.avail >= cap); }))
+      return Math.min(full, Math.round(cap * LINK.UP_STEP));
+    return cap;
+  }
+  window.esNextCap = nextCap;
+  var link = {
+    cap: null, samples: [], minute: [], lastBytes: null, lastAt: 0, weak: false, hintAt: 0, minuteAt: 0,
+    upAfter: LINK.UP_AFTER, upAt: 0,
+    reset: function () { this.cap = null; this.samples = []; this.upAfter = LINK.UP_AFTER; },
+    connected: function () { this.samples = []; this.lastBytes = null; this.minute = []; this.minuteAt = Date.now(); },
+  };
+  function mbps(bps) { return (bps / 1e6).toFixed(1) + ' Mbps'; }
+  function setCap(cap, why) {
+    if (!videoSender || cap === link.cap) return;
+    link.cap = cap;
+    link.samples = [];
+    var prm = videoSender.getParameters();
+    if (!prm.encodings || !prm.encodings[0]) return;
+    prm.encodings[0].maxBitrate = sendBps();
+    videoSender.setParameters(prm).catch(function () { /* not supported here */ });
+    report('info: video bitrate ' + (cap < currentQuality().bps ? 'lowered to ' : 'back up to ') + mbps(sendBps()) + ' (' + why + ')');
+  }
+  // One 2-s look at the connection: stats of the whole peer connection.
+  function linkSample(stats, limited) {
+    var out = null, pair = null, rin = null, now = Date.now();
+    stats.forEach(function (s) {
+      if (s.type === 'outbound-rtp' && s.kind === 'video') out = s;
+      if (s.type === 'candidate-pair' && (s.selected || s.nominated) && s.state === 'succeeded') pair = s;
+      if (s.type === 'remote-inbound-rtp' && s.kind === 'video') rin = s;
+    });
+    if (!out) return;
+    var sent = link.lastBytes != null && now > link.lastAt ? (out.bytesSent - link.lastBytes) * 8000 / (now - link.lastAt) : null;
+    link.lastBytes = out.bytesSent; link.lastAt = now;
+    var x = { avail: pair && pair.availableOutgoingBitrate || null, loss: rin && rin.fractionLost > 0 ? rin.fractionLost : 0,
+      rtt: pair && pair.currentRoundTripTime, fps: out.framesPerSecond, sent: sent, limited: limited };
+    link.samples.push(x);
+    if (link.samples.length > LINK.UP_AFTER_MAX) link.samples.shift();
+    link.minute.push(x);
+
+    var full = currentQuality().bps, cap = link.cap || full;
+    var next = nextCap(full, cap, link.samples, link.upAfter);
+    if (next > cap) link.upAt = now;
+    if (next < cap) {
+      // A step up taken back within 30 s: wait twice as long before the next one; one that held: back to the start.
+      link.upAfter = now - link.upAt < 30000 ? Math.min(LINK.UP_AFTER_MAX, link.upAfter * 2) : LINK.UP_AFTER;
+    }
+    if (next !== cap) {
+      setCap(next, next > cap ? 'no trouble for ' + Math.round(link.upAfter * 2) + ' s'
+        : x.loss > LINK.LOSS ? Math.round(x.loss * 100) + '% of packets lost' : 'the connection carries about ' + mbps(x.avail));
+    }
+    // Weak: the browser itself is held back by the connection, or we lowered the maximum by more than a tenth.
+    var weak = limited || (link.cap != null && link.cap < full * 0.9);
+    if (weak !== link.weak) {
+      link.weak = weak;
+      report('info: signal ' + (weak ? 'weak' : 'good again') + linkLine([x]));
+    }
+    if (weak && state === 'live' && now - link.hintAt > LINK.HINT_EVERY_MS) {
+      link.hintAt = now;
+      warn('Weak signal: guests get a softer picture. Move closer to the Wi-Fi router, or to a spot with better mobile signal.');
+    }
+    if (now - link.minuteAt >= 60000) {
+      if (state === 'live') report('info: connection last minute:' + linkLine(link.minute));
+      link.minute = [];
+      link.minuteAt = now;
+    }
+  }
+  // " sent 4.2 Mbps (max 4.5 Mbps), upload about 6.6 Mbps, lost 0.3%, 45 ms, 30 fps, held back 0% of the time"
+  function linkLine(xs) {
+    var avg = function (f) {
+      var v = xs.map(f).filter(function (n) { return n != null && isFinite(n); });
+      return v.length ? v.reduce(function (a, b) { return a + b; }, 0) / v.length : null;
+    };
+    var sent = avg(function (x) { return x.sent; }), avail = avg(function (x) { return x.avail; }), loss = avg(function (x) { return x.loss; });
+    var rtt = avg(function (x) { return x.rtt; }), fps = avg(function (x) { return x.fps; }), held = avg(function (x) { return x.limited ? 1 : 0; });
+    return (sent != null ? ' sent ' + mbps(sent) : '') + ' (max ' + mbps(sendBps()) + ')' +
+      (avail != null ? ', upload about ' + mbps(avail) : '') + (loss != null ? ', lost ' + (loss * 100).toFixed(1) + '%' : '') +
+      (rtt != null ? ', ' + Math.round(rtt * 1000) + ' ms' : '') + (fps != null ? ', ' + Math.round(fps) + ' fps' : '') +
+      (held != null ? ', held back ' + Math.round(held * 100) + '% of the time' : '');
+  }
+
   // WebRTC lowers quality on a weak connection by itself; tell the operator when it does.
   // Every 2 s: connection quality for the badge, the picture size the phone actually sends (logged on the PC when it
   // changes — rotation shows up here), and a camera watchdog: if no new video frames are encoded for 6 s while the
@@ -417,10 +522,11 @@
   function watchQuality() {
     clearInterval(qualityTimer);
     lastFrames = -1; stuckChecks = 0;
+    link.connected();
     qualityTimer = setInterval(function () {
       if (!pc || !videoSender) return;
       var peer = pc;
-      videoSender.getStats().then(function (stats) {
+      peer.getStats().then(function (stats) {
         var weak = false, frames = null, size = '', limit = '';
         stats.forEach(function (s) {
           if (s.type !== 'outbound-rtp' || s.kind !== 'video') return;
@@ -430,8 +536,9 @@
           if (f != null) frames = (frames || 0) + f;
           if (s.frameWidth && s.frameHeight) size = s.frameWidth + '×' + s.frameHeight;
         });
-        $('send-badge').classList.toggle('weak', weak);
-        $('send-text').textContent = weak ? 'Weak connection' : (state === 'live' ? 'LIVE' : 'Sending');
+        if (peer === pc) linkSample(stats, weak);
+        $('send-badge').classList.toggle('weak', weak || link.weak);
+        $('send-text').textContent = weak || link.weak ? 'Weak signal' : (state === 'live' ? 'LIVE' : 'Sending');
         if (size && size !== lastSize) {
           lastSize = size;
           var t = currentVideo() && currentVideo().getSettings();

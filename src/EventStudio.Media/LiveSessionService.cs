@@ -476,6 +476,7 @@ public sealed class LiveSessionService
             _healing = false;
             await _runner.StopAsync();
             await HlsPlaylist.EnsureEndedAsync(Path.Combine(_paths.EventLiveDir(eventId), PipelineBuilder.PlaylistName), ct);
+            await HlsPlaylist.EnsureCopiesEndedAsync(_paths.EventLiveDir(eventId), ct);
             if (Mirror is { } mirror) _ = Task.Run(() => mirror.FinishAsync(eventId), CancellationToken.None); // the finished playlist (D-065)
 
             var e = await _store.GetAsync(eventId, ct);

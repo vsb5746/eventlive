@@ -45,7 +45,8 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
     private readonly TimeProvider _time;
     private readonly ILogger<CloudMirror> _logger;
     private readonly Lock _lock = new();
-    private readonly Dictionary<Guid, DateTimeOffset> _complete = [];
+    /// <summary>Finished events in the cloud: when, and whether guests open the master playlist (D-097).</summary>
+    private readonly Dictionary<Guid, (DateTimeOffset At, bool Master)> _complete = [];
 
     private Run? _run;
     private CloudMirrorStatus _status = CloudMirrorStatus.Off;
@@ -108,18 +109,31 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
 
     internal string EventKey(Guid eventId) => EventKey(_pathKey, eventId);
 
+    /// <summary>
+    /// D-097: folder of a lower copy for guests ("720p", "480p") or of the master playlist ("master"). Each is its own
+    /// unguessable folder, so the upload Worker (which accepts only "&lt;32 hex&gt;/index.m3u8|seg_N.ts") needs no change.
+    /// </summary>
+    public static string PartKey(byte[] pathKey, Guid eventId, string part) =>
+        Convert.ToHexStringLower(HMACSHA256.HashData(pathKey, (byte[])[.. eventId.ToByteArray(), .. Encoding.UTF8.GetBytes("/" + part)]).AsSpan(0, 16));
+
+    internal const string MasterPart = "master";
+
     public string? Origin => _config()?.MediaOrigin;
 
     public string? PlaylistUrl(Guid eventId)
     {
         if (_config() is not { } c) return null;
+        bool master;
         lock (_lock)
         {
             var live = _run is { } r && r.EventId == eventId && r.Usable; // ready, healthy, and not still recovering (D-074)
-            var replay = _complete.TryGetValue(eventId, out var at) && _time.GetUtcNow() - at < ReplayLifetime;
+            var replay = _complete.TryGetValue(eventId, out var done) && _time.GetUtcNow() - done.At < ReplayLifetime;
             if (!live && !replay) return null;
+            // D-097: the master playlist once it and every quality it lists are in the cloud.
+            master = live ? _run!.MasterUploaded : done.Master;
         }
-        return $"{c.MediaUrl.AbsoluteUri.TrimEnd('/')}/{EventKey(eventId)}/{PipelineBuilder.PlaylistName}";
+        var folder = master ? PartKey(_pathKey, eventId, MasterPart) : EventKey(eventId);
+        return $"{c.MediaUrl.AbsoluteUri.TrimEnd('/')}/{folder}/{PipelineBuilder.PlaylistName}";
     }
 
     public bool IsActive(Guid eventId)
@@ -134,7 +148,7 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
 
     public int LastUploadedSegment(Guid eventId)
     {
-        lock (_lock) return _run is { } r && r.EventId == eventId && r.SourcePlaylist is not null ? r.LastSegment : -1;
+        lock (_lock) return _run is { } r && r.EventId == eventId && r.Top.SourcePlaylist is not null ? r.Top.LastSegment : -1;
     }
 
     public void Start(Guid eventId)
@@ -149,7 +163,8 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
             SetStatus(CloudMirrorStatus.Off with { OffReason = why });
             return;
         }
-        var run = new Run(eventId, config, _paths.EventLiveDir(eventId), ReadMarker(_paths.EventLiveDir(eventId)));
+        var dir = _paths.EventLiveDir(eventId);
+        var run = new Run(eventId, config, new Track(dir, EventKey(eventId), ReadMarker(dir)));
         // Health also changes with time alone (a stuck upload): re-check every second, not only after each attempt.
         run.HealthTimer = new Timer(_ => Publish(run), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
         lock (_lock)
@@ -158,7 +173,7 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
             _run = run;
         }
         _logger.LogInformation("Cloud delivery: uploading event {EventId} to {Media} (from chunk {Next})", eventId,
-            config.MediaOrigin, run.LastSegment + 1);
+            config.MediaOrigin, run.Top.LastSegment + 1);
         SetStatus(new CloudMirrorStatus(true, true, null, 0, 0, null));
         run.Loop = Task.Run(() => LoopAsync(run));
     }
@@ -178,7 +193,7 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
             try
             {
                 await PassAsync(run, CancellationToken.None).ConfigureAwait(false);
-                done = run.UploadedPlaylist?.Contains(HlsPlaylist.EndTag, StringComparison.Ordinal) == true;
+                done = run.Tracks().All(t => t.UploadedPlaylist?.Contains(HlsPlaylist.EndTag, StringComparison.Ordinal) == true);
             }
             catch (Exception ex) when (ex is HttpRequestException or IOException or TaskCanceledException)
             {
@@ -189,7 +204,7 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
         bool idle;
         lock (_lock)
         {
-            if (done) _complete[eventId] = _time.GetUtcNow();
+            if (done) _complete[eventId] = (_time.GetUtcNow(), run.MasterUploaded);
             if (_run == run) _run = null;
             idle = _run is null;
         }
@@ -242,57 +257,128 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
         }
     }
 
-    /// <summary>One pass: new chunks first, then the playlist that lists them.</summary>
+    /// <summary>
+    /// One pass: for the phone's own quality and then each lower copy (D-097), new chunks first, then the playlist that
+    /// lists them; the master playlist once every quality it lists is in the cloud.
+    /// </summary>
     internal async Task PassAsync(Run run, CancellationToken ct)
     {
-        var playlistPath = Path.Combine(run.Dir, PipelineBuilder.PlaylistName);
-        // D-072: only open the playlist when FFmpeg changed it (it runs every 250 ms; by hour 3 the file is ~560 KB, and
-        // every open is another chance to block FFmpeg's rename, D-069).
-        var info = new FileInfo(playlistPath);
-        var stamp = info.Exists ? (info.LastWriteTimeUtc, info.Length) : default;
-        if (info.Exists && stamp == run.MirroredStamp) return;
-        var text = ReadShared(playlistPath);
-        if (text is null) return;
-        if (text == run.SourcePlaylist) { run.MirroredStamp = stamp; return; }
-        lock (_lock) run.PendingSince ??= _time.GetUtcNow();
+        var uploaded = await MirrorAsync(run, run.Top, ct).ConfigureAwait(false);
+        uploaded |= await MirrorCopiesAsync(run, ct).ConfigureAwait(false);
+        if (!uploaded) return;
 
-        var key = EventKey(run.EventId);
-        foreach (var (name, number) in Segments(text))
-        {
-            if (number <= run.LastSegment) continue;
-            var file = Path.Combine(run.Dir, name);
-            var bytes = ReadSharedBytes(file);
-            if (bytes is null)
-            {
-                _logger.LogWarning("Cloud delivery: {File} is listed but missing; skipped", name);
-            }
-            else
-            {
-                await PutAsync(run.Config, $"{key}/{name}", bytes, "video/mp2t", ct).ConfigureAwait(false);
-                run.Bytes += bytes.Length;
-                run.Segments++;
-            }
-            run.LastSegment = number;
-            WriteMarker(run.Dir, number);
-        }
-
-        var upload = text.Contains(HlsPlaylist.EndTag, StringComparison.Ordinal) ? text : EventStudio.Core.Media.LivePlaylist.LiveWindow(text, LiveWindowSegments);
-        await PutAsync(run.Config, $"{key}/{PipelineBuilder.PlaylistName}", Encoding.UTF8.GetBytes(upload), "application/vnd.apple.mpegurl", ct)
-            .ConfigureAwait(false);
         var now = _time.GetUtcNow();
         lock (_lock)
         {
-            run.SourcePlaylist = text;
-            run.MirroredStamp = stamp;
-            run.UploadedPlaylist = upload;
             run.PendingSince = null;
-            run.Ready = true;
+            run.Ready = run.Top.UploadedPlaylist is not null;
             run.LastUploadAt = now;
             run.Failures = 0;
         }
         if (run.LastError is not null) _logger.LogInformation("Cloud delivery: uploads work again");
         run.LastError = null;
         Publish(run);
+    }
+
+    /// <summary>Mirrors one quality's folder; true when a new playlist was uploaded.</summary>
+    private async Task<bool> MirrorAsync(Run run, Track track, CancellationToken ct)
+    {
+        var playlistPath = Path.Combine(track.Dir, PipelineBuilder.PlaylistName);
+        // D-072: only open the playlist when FFmpeg changed it (it runs every 250 ms; by hour 3 the file is ~560 KB, and
+        // every open is another chance to block FFmpeg's rename, D-069).
+        var info = new FileInfo(playlistPath);
+        var stamp = info.Exists ? (info.LastWriteTimeUtc, info.Length) : default;
+        if (info.Exists && stamp == track.MirroredStamp) return false;
+        var text = ReadShared(playlistPath);
+        if (text is null) return false;
+        if (text == track.SourcePlaylist) { track.MirroredStamp = stamp; return false; }
+        lock (_lock) run.PendingSince ??= _time.GetUtcNow();
+
+        foreach (var (name, number) in Segments(text))
+        {
+            if (number <= track.LastSegment) continue;
+            var file = Path.Combine(track.Dir, name);
+            var bytes = ReadSharedBytes(file);
+            if (bytes is null)
+            {
+                _logger.LogWarning("Cloud delivery: {File} is listed but missing; skipped", Path.GetRelativePath(run.Top.Dir, file));
+            }
+            else
+            {
+                await PutAsync(run.Config, $"{track.Key}/{name}", bytes, "video/mp2t", ct).ConfigureAwait(false);
+                run.Bytes += bytes.Length;
+                if (track == run.Top) run.Segments++;
+            }
+            track.LastSegment = number;
+            WriteMarker(track.Dir, number);
+        }
+
+        var upload = text.Contains(HlsPlaylist.EndTag, StringComparison.Ordinal) ? text : EventStudio.Core.Media.LivePlaylist.LiveWindow(text, LiveWindowSegments);
+        await PutAsync(run.Config, $"{track.Key}/{PipelineBuilder.PlaylistName}", Encoding.UTF8.GetBytes(upload), "application/vnd.apple.mpegurl", ct)
+            .ConfigureAwait(false);
+        lock (_lock)
+        {
+            track.SourcePlaylist = text;
+            track.MirroredStamp = stamp;
+            track.UploadedPlaylist = upload;
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// D-097: the lower copies the live folder's master playlist lists, then the master itself — in the cloud it points
+    /// to each quality's own folder. Without a master (no copies, or they were turned off) guests get the phone's own
+    /// playlist again.
+    /// </summary>
+    private async Task<bool> MirrorCopiesAsync(Run run, CancellationToken ct)
+    {
+        var master = ReadShared(Path.Combine(run.Top.Dir, GuestRenditions.MasterName));
+        if (master is null)
+        {
+            if (run.Copies.Count == 0 && !run.MasterUploaded) return false;
+            lock (_lock)
+            {
+                run.Copies.Clear();
+                run.MasterUploaded = false;
+                run.MasterSource = null;
+            }
+            return false;
+        }
+
+        var uploaded = false;
+        foreach (var uri in GuestRenditions.Uris(master))
+        {
+            var name = uri.Split('/')[0];
+            if (!GuestRenditions.AllNames.Contains(name) || run.Copies.ContainsKey(name)) continue;
+            var dir = Path.Combine(run.Top.Dir, name);
+            lock (_lock) run.Copies[name] = new Track(dir, PartKey(_pathKey, run.EventId, name), ReadMarker(dir));
+        }
+        foreach (var copy in run.Copies.Values) uploaded |= await MirrorAsync(run, copy, ct).ConfigureAwait(false);
+
+        if (master == run.MasterSource || run.Copies.Values.Any(c => c.UploadedPlaylist is null) || run.Top.UploadedPlaylist is null) return uploaded;
+        var lines = master.Split('\n').Select(l =>
+        {
+            var line = l.Trim();
+            if (line.Length == 0 || line[0] == '#') return line;
+            var name = line.Split('/')[0];
+            var key = run.Copies.TryGetValue(name, out var c) ? c.Key : run.Top.Key; // "index.m3u8": the phone's own
+            return $"../{key}/{PipelineBuilder.PlaylistName}";
+        });
+        await PutAsync(run.Config, $"{PartKey(_pathKey, run.EventId, MasterPart)}/{PipelineBuilder.PlaylistName}",
+            Encoding.UTF8.GetBytes(string.Join('\n', lines)), "application/vnd.apple.mpegurl", ct).ConfigureAwait(false);
+        bool first;
+        lock (_lock)
+        {
+            first = !run.MasterUploaded;
+            run.MasterSource = master;
+            run.MasterUploaded = true;
+        }
+        if (first)
+        {
+            _logger.LogInformation("Cloud delivery: guests of event {EventId} can now choose between {Count} qualities", run.EventId, run.Copies.Count + 1);
+            UsableChanged?.Invoke(run.EventId); // new guests get the master playlist; tell those watching to re-check
+        }
+        return true;
     }
 
     private async Task PutAsync(CloudDeliveryConfig config, string objectKey, byte[] body, string contentType, CancellationToken ct)
@@ -385,18 +471,22 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
     {
         lock (_lock) _complete.Remove(eventId);
         if (_config() is not { } config) return false;
-        var url = new Uri($"{config.UploadUrl.AbsoluteUri.TrimEnd('/')}/{EventKey(eventId)}");
+        // The phone's own quality, then the lower copies and the master playlist (D-097), each in its own folder.
+        var folders = new List<string> { EventKey(eventId) };
+        folders.AddRange(GuestRenditions.AllNames.Append(MasterPart).Select(part => PartKey(_pathKey, eventId, part)));
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Delete, url);
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", config.UploadKey);
-            using var response = await _http.SendAsync(request, ct).ConfigureAwait(false);
-            if (response.IsSuccessStatusCode)
+            foreach (var folder in folders)
             {
-                _logger.LogInformation("Cloud delivery: deleted event {EventId} from the cloud", eventId);
-                return true;
+                using var request = new HttpRequestMessage(HttpMethod.Delete, new Uri($"{config.UploadUrl.AbsoluteUri.TrimEnd('/')}/{folder}"));
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", config.UploadKey);
+                using var response = await _http.SendAsync(request, ct).ConfigureAwait(false);
+                if (response.IsSuccessStatusCode) continue;
+                _logger.LogWarning("Cloud delivery: deleting event {EventId} from the cloud failed ({Status})", eventId, (int)response.StatusCode);
+                return false;
             }
-            _logger.LogWarning("Cloud delivery: deleting event {EventId} from the cloud failed ({Status})", eventId, (int)response.StatusCode);
+            _logger.LogInformation("Cloud delivery: deleted event {EventId} from the cloud", eventId);
+            return true;
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
@@ -470,19 +560,31 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
 
     public void Dispose() => _ = StopAsync();
 
-    /// <summary>One event being uploaded.</summary>
-    internal sealed class Run(Guid eventId, CloudDeliveryConfig config, string dir, int lastSegment)
+    /// <summary>One quality's folder being mirrored: the phone's own, or a lower copy (D-097).</summary>
+    internal sealed class Track(string dir, string key, int lastSegment)
     {
-        private readonly CancellationTokenSource _cts = new();
-        public Guid EventId { get; } = eventId;
-        public CloudDeliveryConfig Config { get; } = config;
         public string Dir { get; } = dir;
+        public string Key { get; } = key;
         public int LastSegment { get; set; } = lastSegment;
         /// <summary>The local playlist last mirrored, and what was uploaded for it (a live window of it, or all of it).</summary>
         public string? SourcePlaylist { get; set; }
         public string? UploadedPlaylist { get; set; }
         /// <summary>Time and size of the local playlist when <see cref="SourcePlaylist"/> was read from it.</summary>
         public (DateTime Written, long Length) MirroredStamp { get; set; }
+    }
+
+    /// <summary>One event being uploaded.</summary>
+    internal sealed class Run(Guid eventId, CloudDeliveryConfig config, Track top)
+    {
+        private readonly CancellationTokenSource _cts = new();
+        public Guid EventId { get; } = eventId;
+        public CloudDeliveryConfig Config { get; } = config;
+        public Track Top { get; } = top;
+        /// <summary>D-097: lower copies by folder name, the local master playlist last uploaded, and whether it is up.</summary>
+        public Dictionary<string, Track> Copies { get; } = [];
+        public string? MasterSource { get; set; }
+        public bool MasterUploaded { get; set; }
+        public IEnumerable<Track> Tracks() => Copies.Values.Prepend(Top);
         public bool Usable { get; set; }
         public Timer? HealthTimer { get; set; }
         /// <summary>Uploads have worked since then (null while failing); guests were moved to the PC at least once.</summary>
