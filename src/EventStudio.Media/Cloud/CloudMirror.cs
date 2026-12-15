@@ -186,7 +186,8 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
         Run? run;
         lock (_lock) run = _run?.EventId == eventId ? _run : null;
         if (run is null) return;
-        await run.CancelAsync().ConfigureAwait(false);
+        // Let an upload in progress finish rather than cut it off half-sent (it would only be sent again below).
+        await run.StopAfterPassAsync(ChunkTimeout).ConfigureAwait(false);
 
         // The playlist now ends with #EXT-X-ENDLIST: keep trying until that version is in the cloud.
         var deadline = _time.GetUtcNow() + FinishTimeout;
@@ -235,7 +236,7 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
 
     private async Task LoopAsync(Run run)
     {
-        while (!run.Token.IsCancellationRequested)
+        while (!run.Token.IsCancellationRequested && !run.Stopping)
         {
             try
             {
@@ -249,6 +250,7 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
             {
                 Fail(run, ex);
             }
+            if (run.Stopping) return;
             try
             {
                 await Task.Delay(PollInterval, _time, run.Token).ConfigureAwait(false);
@@ -623,6 +625,16 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
         public string? LastError { get; set; }
         public Task? Loop { get; set; }
         public CancellationToken Token => _cts.Token;
+        /// <summary>Set by <see cref="StopAfterPassAsync"/>: the loop ends after the pass it is in.</summary>
+        public volatile bool Stopping;
+
+        /// <summary>Ends the loop after its current pass (waiting at most <paramref name="max"/>), then cancels.</summary>
+        public async Task StopAfterPassAsync(TimeSpan max)
+        {
+            Stopping = true;
+            if (Loop is { } loop) await Task.WhenAny(loop, Task.Delay(max)).ConfigureAwait(false);
+            await CancelAsync().ConfigureAwait(false);
+        }
 
         public async Task CancelAsync()
         {
