@@ -675,6 +675,7 @@ public sealed partial class StudioViewModel : ObservableObject
         if (s.LastUploadAt is not { } last) return "☁️ Cloud delivery: starting the first upload…";
         var ago = Math.Max(0, (now - last).TotalSeconds);
         var behind = s.CopiesBehind is { } c ? $"   ·   ⚠️ {c} upload behind — guests get the other qualities" : "";
+        if (s.LowerQualitiesMissing) behind += "   ·   ⚠️ Lower qualities not available yet — guests get the phone's quality"; // D-109
         return $"☁️ Guests watch from the cloud   ·   last upload {ago:0}s ago   ·   {s.SegmentsUploaded} chunks, {s.BytesUploaded / 1e6:0} MB uploaded{behind}";
     }
 

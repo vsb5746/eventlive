@@ -3,11 +3,11 @@
 Update this file at the end of every piece of work, so the next chat knows where things stand. Newest state first.
 Rules: `docs/INSTRUCTIONS.md`. Reasons: `docs/DECISIONS.md`.
 
-_Last updated: 2026-12-15: review round 2 (0.18.5, D-105–D-108) on a PR; 0.18.4 merged._
+_Last updated: 2026-12-15: 0.18.6 (master playlist health in the Studio, D-109) on a PR; 0.18.5 merged._
 
 ## Where things stand
 
-**Version 0.17.2 is merged to `main`** (`release.yml` publishes it as GitHub Release `v0.17.2`). **0.18.4 is merged** (0.18.0 and 0.18.1 tested by the owner on 15 Dec); **0.18.5 (review round 2) is on a PR.**
+**Version 0.17.2 is merged to `main`** (`release.yml` publishes it as GitHub Release `v0.17.2`). **0.18.5 is merged** (0.18.0 and 0.18.1 tested by the owner on 15 Dec); **0.18.6 (Studio shows a failing master playlist) is on a PR.**
 
 | Area | State |
 |---|---|
@@ -101,3 +101,4 @@ See `docs/CHANGELOG.md`. Recent:
 | 0.18.3 | Qualities upload to the cloud at the same time |
 | 0.18.4 | Review fixes: per-quality cloud health, quicker retries, control-page auto-off |
 | 0.18.5 | Review round 2: rehearsal-safe auto-off, pinned FFmpeg, simpler cloud upload, 480p from 720p |
+| 0.18.6 | Studio says when the lower qualities can't reach the cloud; master playlist has its own health record |
