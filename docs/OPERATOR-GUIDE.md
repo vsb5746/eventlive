@@ -63,7 +63,9 @@ folders and run `EventStudio.exe` — also no administrator needed, same firewal
 9. The **health light** on the phone tells you whether guests are seeing video: **green** = video flowing and guests
    watching smoothly; **amber** = something to keep an eye on (starting, paused, restarting, cloud upload behind,
    one lower quality (720p/480p) behind in the cloud so guests get the others for now, or a third of guests buffering); **red** = guests get no new video (shown once it has lasted 3 seconds, so a brief
-   blip doesn't flash red). Tap it for the reason.
+   blip doesn't flash red). Tap it for the reason. When a lower quality falls behind, new guests no longer get it;
+   a guest already watching it moves to another quality once their picture has stood still for a few seconds
+   (their player starts again by itself).
 
 Tips: turn the phone **sideways** before pressing Start camera — guests watch a wide (16:9) picture, so an upright
 phone shows as a narrow strip with black sides. If the picture doesn't turn when you rotate the phone, switch off

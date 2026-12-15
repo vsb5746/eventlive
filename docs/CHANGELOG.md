@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.18.5 — 2026-12-15 — Review fixes: rehearsals keep the PC on, pinned FFmpeg, simpler cloud upload
+
+- **Auto-off and rehearsals:** the control page's auto-off now also keeps the PC on while a phone camera is connected,
+  or while the control page has been open in the last 30 minutes, so a camera test for a later event isn't cut off.
+- **Clearer cloud log:** a failing master playlist upload, and a failing copy at the end of an event, are now named
+  as such instead of being blamed on the phone's own quality.
+- **Less work for the 480p copy:** it is made from the 720p copy instead of from the phone's full picture.
+- **FFmpeg pinned:** every build ships the same checked FFmpeg 9.1 build instead of whatever was newest that week.
+
 ## 0.18.4 — 2026-12-15 — Review fixes: each quality's own cloud health, quicker upload retries, safe auto-off
 
 - **A quality that falls behind in the cloud is taken off the list:** each quality now has its own upload health. If

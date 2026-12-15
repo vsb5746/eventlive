@@ -1,7 +1,7 @@
 name: Windows setup (.NET, NuGet cache, FFmpeg, MediaMTX)
 description: >
   .NET SDK from global.json, the NuGet package cache and the Windows FFmpeg build EventStudio ships
-  (tools/ffmpeg, SEC-10), cached for a week so each run doesn't download ~100 MB again.
+  (tools/ffmpeg, SEC-10, pinned by SOURCE.txt + SHA256, D-106), cached until the pin changes.
 runs:
   using: composite
   steps:
@@ -13,10 +13,6 @@ runs:
         path: ~/.nuget/packages
         key: nuget-${{ runner.os }}-${{ hashFiles('Directory.Packages.props', '**/*.csproj', 'global.json') }}
         restore-keys: nuget-${{ runner.os }}-
-    - name: Cache week
-      id: week
-      shell: pwsh
-      run: '"week=" + (Get-Date -UFormat "%Y-%V") >> $env:GITHUB_OUTPUT'
     - uses: actions/cache@v6
       id: ffmpeg
       with:
@@ -24,10 +20,8 @@ runs:
           tools/ffmpeg/*.exe
           tools/ffmpeg/*.dll
           tools/ffmpeg/LICENSE*
-          tools/ffmpeg/SOURCE.txt
-          tools/ffmpeg/SHA256
-        key: ffmpeg-win-${{ steps.week.outputs.week }}-${{ hashFiles('tools/ffmpeg/get-ffmpeg.ps1') }}
-    - name: Fetch FFmpeg (Windows GPL build)
+        key: ffmpeg-win-${{ hashFiles('tools/ffmpeg/get-ffmpeg.ps1', 'tools/ffmpeg/SOURCE.txt', 'tools/ffmpeg/SHA256') }}
+    - name: Fetch FFmpeg (Windows GPL build, pinned + hash-checked; D-106)
       if: steps.ffmpeg.outputs.cache-hit != 'true'
       shell: pwsh
       run: tools/ffmpeg/get-ffmpeg.ps1

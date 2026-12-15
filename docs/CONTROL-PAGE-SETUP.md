@@ -150,7 +150,8 @@ with Remote Desktop.
      (every 15 minutes) → Add.
    - Every 15 minutes the Worker checks the PC. It turns it off only once it has been idle for an hour:
      - **Not idle:** an event is live or paused, or one is due to start within 2 hours, or is planned to be running
-       now (its start time plus its length). Any such check starts the hour over.
+       now (its start time plus its length), or a phone camera is connected (a rehearsal or camera test), or the
+       control page was open in the last 30 minutes (D-105). Any such check starts the hour over.
      - **Idle:** nothing of the above, or EventStudio is not open.
    - Optional variable `AUTO_OFF_MINUTES` (type **Text**): how long idle before turning off, default `60`. `0` turns
      auto-off off.
@@ -194,5 +195,7 @@ Every phone is signed out. If the PC is off, turn it on from the Azure portal fi
 **Turn off while an event is live:** the page names the event and asks again ("Turn off anyway"). The Worker also
 refuses to turn the PC off while an event is live unless you confirm.
 
-**Auto-off:** the Worker turns the PC off after an hour with nothing live and nothing starting within 2 hours (C6).
+**Auto-off:** the Worker turns the PC off after an hour with nothing live, nothing starting within 2 hours, no phone
+camera connected and this page not open (C6). Keep the page open while you rehearse to keep the PC on.
+Guest links and replay pages are served by the PC, so they don't open while it is off (D-105).
 Workers → `eventstudio-control` → **Logs** shows "auto-off: the PC was idle for … min; turning it off" when it does.

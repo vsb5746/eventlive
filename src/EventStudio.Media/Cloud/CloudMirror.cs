@@ -190,7 +190,7 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
         _logger.LogInformation("Cloud delivery: uploading event {EventId} to {Media} (from chunk {Next})", eventId,
             config.MediaOrigin, run.Top.LastSegment + 1);
         SetStatus(new CloudMirrorStatus(true, true, null, 0, 0, null));
-        run.Loop = Task.Run(() => LoopAsync(run));
+        run.Loop = Task.Run(() => LoopAsync(run, run.Top, ct => TopPassAsync(run, ct)));
     }
 
     public async Task FinishAsync(Guid eventId)
@@ -201,21 +201,18 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
         // Let an upload in progress finish rather than cut it off half-sent (it would only be sent again below).
         await run.StopAfterPassAsync(ChunkTimeout).ConfigureAwait(false);
 
-        // The playlist now ends with #EXT-X-ENDLIST: keep trying until that version is in the cloud.
+        // The playlists now end with #EXT-X-ENDLIST: keep trying until every quality's is in the cloud, all at once.
         var deadline = _time.GetUtcNow() + FinishTimeout;
         var done = false;
         while (!done && _time.GetUtcNow() < deadline)
         {
-            try
-            {
-                await PassAsync(run, CancellationToken.None, copiesToo: true).ConfigureAwait(false);
-                // D-102: a copy that fell behind is left out of the replay's master playlist, so it does not hold it back.
-                lock (_lock) done = run.Tracks().Where(t => !t.Dropped).All(t => t.UploadedPlaylist?.Contains(HlsPlaylist.EndTag, StringComparison.Ordinal) == true);
-            }
-            catch (Exception ex) when (ex is HttpRequestException or IOException or TaskCanceledException)
-            {
-                Fail(run, run.Top, ex);
-            }
+            var master = FindCopies(run, startLoops: false);
+            List<Track> tracks;
+            lock (_lock) tracks = [.. run.Tracks()];
+            if ((await Task.WhenAll(tracks.Select(t => FinishTrackAsync(run, t))).ConfigureAwait(false)).Any(u => u)) Uploaded(run);
+            await MasterPassAsync(run, master, CancellationToken.None).ConfigureAwait(false);
+            // D-102: a copy that fell behind is left out of the replay's master playlist, so it does not hold it back.
+            lock (_lock) done = run.Tracks().Where(t => !t.Dropped).All(t => t.UploadedPlaylist?.Contains(HlsPlaylist.EndTag, StringComparison.Ordinal) == true);
             if (!done) await Task.Delay(TimeSpan.FromSeconds(2), _time).ConfigureAwait(false);
         }
         bool idle;
@@ -247,21 +244,34 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
         SetStatus(CloudMirrorStatus.Off);
     }
 
-    private async Task LoopAsync(Run run)
+    /// <summary>
+    /// The upload loop of one quality (review of D-101/D-102: one shape for every quality). The phone's own quality runs
+    /// <see cref="TopPassAsync"/>; each lower copy (D-097) just mirrors its folder, on its own, so a slow upload of one
+    /// quality never holds back another (D-101), and ends when the copy is no longer listed (copies turned off).
+    /// A failure counts against this quality only (D-102).
+    /// </summary>
+    private async Task LoopAsync(Run run, Track track, Func<CancellationToken, Task> pass)
     {
         while (!run.Token.IsCancellationRequested && !run.Stopping)
         {
+            if (track != run.Top)
+            {
+                lock (_lock)
+                {
+                    if (!run.Copies.ContainsValue(track)) return;
+                }
+            }
             try
             {
-                await PassAsync(run, run.Token).ConfigureAwait(false);
+                await pass(run.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (run.Token.IsCancellationRequested)
             {
                 return;
             }
-            catch (Exception ex) when (ex is HttpRequestException or IOException or TaskCanceledException)
+            catch (Exception ex) when (Transient(ex))
             {
-                Fail(run, run.Top, ex); // the phone's own quality or the master playlist
+                Fail(run, track, ex);
             }
             if (run.Stopping) return;
             try
@@ -275,30 +285,58 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
         }
     }
 
-    /// <summary>
-    /// One pass of the main loop: the phone's own quality (new chunks first, then the playlist that lists them), and the
-    /// master playlist once every quality it lists is in the cloud. D-101: each lower copy (D-097) uploads in its own
-    /// loop (<see cref="CopyLoopAsync"/>), so a slow upload of one quality never holds back another (the 15 Dec log, one
-    /// upload at a time: some chunks were in the cloud 7.6–10.5 s after the PC made them, and the guest stalled).
-    /// <paramref name="copiesToo"/>: the end of the event, after the loops stopped — every quality, at the same time.
-    /// </summary>
-    internal async Task PassAsync(Run run, CancellationToken ct, bool copiesToo = false)
-    {
-        FindCopies(run, out var master, startLoops: !copiesToo);
-        bool uploaded;
-        if (copiesToo)
-        {
-            List<Track> tracks;
-            lock (_lock) tracks = [.. run.Tracks()];
-            uploaded = (await Task.WhenAll(tracks.Select(t => MirrorAsync(run, t, ct))).ConfigureAwait(false)).Any(r => r);
-        }
-        else
-        {
-            uploaded = await MirrorAsync(run, run.Top, ct).ConfigureAwait(false);
-        }
-        uploaded |= await MirrorMasterAsync(run, master, ct).ConfigureAwait(false);
-        if (!uploaded) return;
+    private static bool Transient(Exception ex) => ex is HttpRequestException or IOException or TaskCanceledException;
 
+    /// <summary>
+    /// The phone's own quality (new chunks first, then the playlist that lists them), after starting a loop for any new
+    /// lower copy; then the master playlist once every quality it lists is in the cloud.
+    /// </summary>
+    private async Task TopPassAsync(Run run, CancellationToken ct)
+    {
+        var master = FindCopies(run, startLoops: true);
+        if (await MirrorAsync(run, run.Top, ct).ConfigureAwait(false)) Uploaded(run);
+        await MasterPassAsync(run, master, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>The master playlist, with its own failure count and label (it is not the phone's quality).</summary>
+    private async Task MasterPassAsync(Run run, string? master, CancellationToken ct)
+    {
+        try
+        {
+            if (!await MirrorMasterAsync(run, master, ct).ConfigureAwait(false)) return;
+            bool recovered;
+            lock (_lock)
+            {
+                recovered = run.Master.LastError is not null;
+                run.Master.Failures = 0;
+                run.Master.LastError = null;
+            }
+            if (recovered) _logger.LogInformation("Cloud delivery: uploads of {Quality} work again", run.Master.Label);
+            Uploaded(run);
+        }
+        catch (Exception ex) when (Transient(ex) && !ct.IsCancellationRequested)
+        {
+            Fail(run, run.Master, ex);
+        }
+    }
+
+    /// <summary>One quality at the end of the event; a failure counts against that quality (and is retried).</summary>
+    private async Task<bool> FinishTrackAsync(Run run, Track track)
+    {
+        try
+        {
+            return await MirrorAsync(run, track, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (Transient(ex))
+        {
+            Fail(run, track, ex);
+            return false;
+        }
+    }
+
+    /// <summary>Something new reached the cloud: guests can use it, the Studio and the log hear about it.</summary>
+    private void Uploaded(Run run)
+    {
         var now = _time.GetUtcNow();
         lock (_lock)
         {
@@ -374,19 +412,19 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
     /// D-097: the lower copies the live folder's master playlist lists (each becomes a track to mirror). Without a master
     /// (no copies, or they were turned off) guests get the phone's own playlist again.
     /// </summary>
-    private void FindCopies(Run run, out string? master, bool startLoops)
+    private string? FindCopies(Run run, bool startLoops)
     {
-        master = ReadShared(Path.Combine(run.Top.Dir, GuestRenditions.MasterName));
+        var master = ReadShared(Path.Combine(run.Top.Dir, GuestRenditions.MasterName));
         if (master is null)
         {
-            if (run.Copies.Count == 0 && !run.MasterUploaded) return;
+            if (run.Copies.Count == 0 && !run.MasterUploaded) return null;
             lock (_lock)
             {
                 run.Copies.Clear();
                 run.MasterUploaded = false;
                 run.MasterSource = null;
             }
-            return;
+            return null;
         }
         foreach (var uri in GuestRenditions.Uris(master))
         {
@@ -399,43 +437,11 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
                 run.Copies[name] = track;
                 if (startLoops && !run.Stopping)
                 {
-                    lock (run.CopyLoops) run.CopyLoops.Add(Task.Run(() => CopyLoopAsync(run, track)));
+                    lock (run.CopyLoops) run.CopyLoops.Add(Task.Run(() => LoopAsync(run, track, ct => MirrorAsync(run, track, ct))));
                 }
             }
         }
-    }
-
-    /// <summary>D-101: one lower copy's uploads, on their own; ends when the copy is no longer listed (copies off).</summary>
-    private async Task CopyLoopAsync(Run run, Track track)
-    {
-        while (!run.Token.IsCancellationRequested && !run.Stopping)
-        {
-            lock (_lock)
-            {
-                if (!run.Copies.ContainsValue(track)) return;
-            }
-            try
-            {
-                await MirrorAsync(run, track, run.Token).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (run.Token.IsCancellationRequested)
-            {
-                return;
-            }
-            catch (Exception ex) when (ex is HttpRequestException or IOException or TaskCanceledException)
-            {
-                Fail(run, track, ex);
-            }
-            if (run.Stopping) return;
-            try
-            {
-                await Task.Delay(PollInterval, _time, run.Token).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                return;
-            }
-        }
+        return master;
     }
 
     /// <summary>
@@ -617,7 +623,7 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
             if (!healthy) run.HealthySince = null;
             else run.HealthySince ??= now;
             if (!healthy && run.Usable) run.MovedToPc = true;
-            s = new CloudMirrorStatus(true, healthy, run.LastUploadAt, run.Segments, run.Bytes, run.Top.LastError) { CopiesBehind = copiesBehind };
+            s = new CloudMirrorStatus(true, healthy, run.LastUploadAt, run.Segments, run.Bytes, run.Top.LastError ?? run.Master.LastError) { CopiesBehind = copiesBehind };
             var usable = run.Ready && healthy && (run.Usable || !run.MovedToPc || now - run.HealthySince >= RecoverAfter);
             usableChanged = usable != run.Usable;
             run.Usable = usable;
@@ -757,9 +763,11 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
         public Guid EventId { get; } = eventId;
         public CloudDeliveryConfig Config { get; } = config;
         public Track Top { get; } = top;
+        /// <summary>The master playlist's own failure count and error (D-102 review: not counted against the phone's quality).</summary>
+        public Track Master { get; } = new("the master playlist", top.Dir, "", -1);
         /// <summary>D-097: lower copies by folder name, the master playlist last uploaded (as the cloud has it), and whether it is up.</summary>
         public Dictionary<string, Track> Copies { get; } = [];
-        /// <summary>D-101: each copy's own upload loop.</summary>
+        /// <summary>D-101: each copy's own upload loop (<see cref="Loop"/> is the phone's own quality's).</summary>
         public List<Task> CopyLoops { get; } = [];
         public string? MasterSource { get; set; }
         public bool MasterUploaded { get; set; }

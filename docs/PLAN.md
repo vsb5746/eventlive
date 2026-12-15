@@ -3,11 +3,11 @@
 Update this file at the end of every piece of work, so the next chat knows where things stand. Newest state first.
 Rules: `docs/INSTRUCTIONS.md`. Reasons: `docs/DECISIONS.md`.
 
-_Last updated: 2026-12-15: review fixes (0.18.4, D-102–D-104) on a PR; 0.18.3 merged._
+_Last updated: 2026-12-15: review round 2 (0.18.5, D-105–D-108) on a PR; 0.18.4 merged._
 
 ## Where things stand
 
-**Version 0.17.2 is merged to `main`** (`release.yml` publishes it as GitHub Release `v0.17.2`). **0.18.3 is merged** (0.18.0 and 0.18.1 tested by the owner on 15 Dec); **0.18.4 (review fixes) is on a PR.**
+**Version 0.17.2 is merged to `main`** (`release.yml` publishes it as GitHub Release `v0.17.2`). **0.18.4 is merged** (0.18.0 and 0.18.1 tested by the owner on 15 Dec); **0.18.5 (review round 2) is on a PR.**
 
 | Area | State |
 |---|---|
@@ -68,7 +68,12 @@ _Last updated: 2026-12-15: review fixes (0.18.4, D-102–D-104) on a PR; 0.18.3 
 3. Turn the `-10053` warning after "Stop camera pressed" into an information line, so the logs show only real
    problems.
 4. Real code-signing certificate (D-063: self-signed for now).
-5. Later option (review, D-104): run the Studio's media part (FFmpeg, MediaMTX, web server) as a Windows service so a
+5. **Guest pages from Cloudflare (proposed, D-105/D-108; owner to decide):** today the guest page, invite countdown
+   and replay page come from the PC, so with auto-off they don't open after an event. Serve the page and its files
+   from Cloudflare, with the PC uploading a small event info file at each state change (as it does playlists) and a
+   Worker checking the guest PIN; the PC is then needed only while live (chat and the PC fallback stay on it).
+   A medium-sized change to how guests get in; needs a short design first.
+6. Later option (review, D-104): run the Studio's media part (FFmpeg, MediaMTX, web server) as a Windows service so a
    UI crash or a Windows sign-out can't stop a live event. A large change; only if that is ever seen.
 
 ## Not started from the spec (§15)
@@ -95,3 +100,4 @@ See `docs/CHANGELOG.md`. Recent:
 | 0.18.2 | Phone preview shown again when it freezes |
 | 0.18.3 | Qualities upload to the cloud at the same time |
 | 0.18.4 | Review fixes: per-quality cloud health, quicker retries, control-page auto-off |
+| 0.18.5 | Review round 2: rehearsal-safe auto-off, pinned FFmpeg, simpler cloud upload, 480p from 720p |

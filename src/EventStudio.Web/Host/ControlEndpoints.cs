@@ -68,7 +68,7 @@ public static class ControlEndpoints
         });
 
         // Next to the VM's power state: EventStudio is open and answering, and what is live.
-        api.MapGet("/status", async (EventService events, CancellationToken ct) =>
+        api.MapGet("/status", async (EventService events, IServiceProvider services, CancellationToken ct) =>
         {
             var onAir = await events.GetOnAirAsync(ct);
             var waiting = (await events.ListAsync(EventFilter.All, null, ct))
@@ -83,6 +83,8 @@ public static class ControlEndpoints
                 // running now (one past its planned end is no reason to stay on).
                 nextStartsAt = waiting.Where(e => e.StartsAtUtc.AddMinutes(e.DurationMin) > DateTime.UtcNow)
                     .Select(e => (DateTime?)DateTime.SpecifyKind(e.StartsAtUtc, DateTimeKind.Utc)).Min(),
+                // D-105: a phone camera is connected (a rehearsal or camera test): auto-off leaves the PC on.
+                cameraConnected = services.GetService<EventStudio.Core.Phone.IPhoneRelay>()?.Status.Connected == true,
             });
         });
 

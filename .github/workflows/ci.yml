@@ -39,25 +39,15 @@ jobs:
           path: ~/.nuget/packages
           key: nuget-${{ runner.os }}-${{ hashFiles('Directory.Packages.props', '**/*.csproj', 'global.json') }}
           restore-keys: nuget-${{ runner.os }}-
-      - name: Cache week
-        if: runner.os == 'Linux'
-        id: week
-        run: echo "week=$(date +%G-%V)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@v6
         if: runner.os == 'Linux'
         id: ffmpeg
         with:
           path: /tmp/ff
-          key: ffmpeg-linux-${{ steps.week.outputs.week }}
-      - name: Install FFmpeg (newest BtbN release build, same line as the Windows build)
+          key: ffmpeg-linux-${{ hashFiles('tools/ffmpeg/get-ffmpeg.sh') }}
+      - name: Install FFmpeg (pinned + hash-checked, same build line as the Windows build; D-106)
         if: runner.os == 'Linux' && steps.ffmpeg.outputs.cache-hit != 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          name=$(gh api repos/BtbN/FFmpeg-Builds/releases/tags/latest --jq '.assets[].name' \
-            | grep -E '^ffmpeg-n[0-9]+\.[0-9]+-latest-linux64-gpl-[0-9.]+\.tar\.xz$' | sort -V | tail -1)
-          curl -sSL -o /tmp/ff.tar.xz "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/$name"
-          mkdir -p /tmp/ff && tar -xf /tmp/ff.tar.xz -C /tmp/ff --strip-components=1
+        run: tools/ffmpeg/get-ffmpeg.sh /tmp/ff
       - name: FFmpeg on PATH (Linux)
         if: runner.os == 'Linux'
         run: |

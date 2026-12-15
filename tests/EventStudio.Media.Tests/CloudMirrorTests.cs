@@ -412,6 +412,61 @@ public sealed class CloudMirrorTests : IDisposable
     }
 
     [Fact]
+    public async Task A_failing_master_playlist_is_reported_as_such_and_not_against_the_phones_quality()
+    {
+        // Review of 0.18.4: the master playlist and the end of the event used to count against the phone's own quality.
+        var log = new ListLogger();
+        using var mirror = new CloudMirror(new HttpClient(_uploads), _paths, new MemorySecrets(), () => _config, TimeProvider.System, log)
+        {
+            PollInterval = TimeSpan.FromMilliseconds(20),
+            RetryDelays = [],
+        };
+        var masterFolder = CloudMirror.PartKey(MemorySecrets.PathKey, _event, "master");
+        _uploads.FailWhen = path => path.StartsWith($"/{masterFolder}/", StringComparison.Ordinal);
+        WriteSegments(0);
+        WriteMaster();
+        WriteCopy("720p", 0);
+        WriteCopy("480p", 0);
+        mirror.Start(_event);
+        await Until(() => log.Lines.Any(l => l.Contains("upload of the master playlist failed (1 in a row)", StringComparison.Ordinal)));
+        mirror.Status.Healthy.Should().BeTrue("the phone's own quality uploads fine");
+        mirror.PlaylistUrl(_event).Should().NotContain(masterFolder, "guests keep the phone's own playlist until the master is up");
+
+        _uploads.FailWhen = null;
+        await Until(() => mirror.PlaylistUrl(_event)?.Contains(masterFolder, StringComparison.Ordinal) == true);
+        log.Lines.Should().Contain(l => l.Contains("uploads of the master playlist work again", StringComparison.Ordinal))
+            .And.NotContain(l => l.Contains("the phone's own quality failed", StringComparison.Ordinal));
+        await mirror.StopAsync();
+    }
+
+    [Fact]
+    public async Task At_the_end_a_failing_copy_is_named_not_the_phones_quality()
+    {
+        var log = new ListLogger();
+        using var mirror = new CloudMirror(new HttpClient(_uploads), _paths, new MemorySecrets(), () => _config, TimeProvider.System, log)
+        {
+            PollInterval = TimeSpan.FromMilliseconds(20),
+            RetryDelays = [],
+            FinishTimeout = TimeSpan.FromMilliseconds(300),
+        };
+        WriteSegments(0);
+        WriteMaster();
+        WriteCopy("720p", 0);
+        WriteCopy("480p", 0);
+        mirror.Start(_event);
+        var masterFolder = CloudMirror.PartKey(MemorySecrets.PathKey, _event, "master");
+        await Until(() => mirror.PlaylistUrl(_event)?.Contains(masterFolder, StringComparison.Ordinal) == true);
+
+        var copy480 = CloudMirror.PartKey(MemorySecrets.PathKey, _event, "480p");
+        _uploads.FailWhen = path => path.StartsWith($"/{copy480}/", StringComparison.Ordinal);
+        foreach (var pl in new[] { "", "720p", "480p" })
+            File.AppendAllText(Path.Combine(Dir, pl, PipelineBuilder.PlaylistName), HlsPlaylist.EndTag + "\n");
+        await mirror.FinishAsync(_event);
+        log.Lines.Should().Contain(l => l.Contains("upload of the 480p copy failed", StringComparison.Ordinal))
+            .And.NotContain(l => l.Contains("the phone's own quality failed", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void Uploads_give_up_on_a_hung_chunk_within_seconds()
     {
         // D-102 (review): 3 × the 2 s chunk length per attempt, the first retry at once — ~12.5 s for all three attempts
