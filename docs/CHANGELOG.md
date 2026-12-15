@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.18.2 — 2026-12-15 — The phone's own picture no longer freezes
+
+- **Phone preview:** on the iPhone the camera page's own picture could stand still right after **Start camera**,
+  while the video went on to the PC and guests as usual (a camera restart fixed it). The page now notices when its
+  picture stops moving for 2.5 s and shows it again by itself, with no effect on the video being sent. Each time,
+  the PC's log says so ("the phone's own preview stood still…").
+
 ## 0.18.1 — 2026-12-15 — Guests pick their quality, and the log says how far behind the cloud is
 
 - **Quality menu on the guest page:** next to the reactions, **⚙️ Auto · 720p** opens a list: Auto (the default) or a

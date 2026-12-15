@@ -67,6 +67,10 @@ try {
   }));
   result.fullscreenOk = result.fullscreen.fit === 'cover' &&
     (!result.fullscreen.available || (result.fullscreen.on && result.fullscreen.button === 'Exit full screen'));
+  // D-100: a preview that stops drawing (as on the iPhone in the 15 Dec test; here: paused) is shown again by itself.
+  await phone.evaluate(() => document.getElementById('preview').pause());
+  await phone.waitForFunction(() => window.esPreviewFixes() >= 1 && !document.getElementById('preview').paused, null, { timeout: 8_000 })
+    .then(() => { result.previewRecovered = true; }, () => { result.previewRecovered = false; });
   // Real use: the camera runs for a while before the operator goes live, so the PC's encoder starts mid-recording.
   await sleep(10_000);
 
@@ -175,7 +179,7 @@ try {
       && c(F, 2.8e6, S(8, { avail: 3e6 })) === 3.5e6                     // then a quarter up
       && c(F, 2.8e6, S(10, { avail: 3e6 }), 16) === 2.8e6;               // longer wait after a step up was taken back
   });
-  result.ok = Boolean(result.weakSignalRules && result.preflightSideways && result.fullscreenOk && result.pcSeesCamera && result.pcReceiving && result.cameraOffAfterEnd && result.health && result.preflight?.length === 4);
+  result.ok = Boolean(result.previewRecovered && result.weakSignalRules && result.preflightSideways && result.fullscreenOk && result.pcSeesCamera && result.pcReceiving && result.cameraOffAfterEnd && result.health && result.preflight?.length === 4);
 } catch (e) {
   result.error = String(e && e.message || e).split('\n')[0];
 } finally {
