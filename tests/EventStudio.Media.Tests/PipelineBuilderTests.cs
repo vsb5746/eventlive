@@ -227,9 +227,10 @@ public class PipelineBuilderTests
         };
         var c = PipelineBuilder.BuildLive(p, Out);
         c.LowerCopies.Select(r => r.Name).Should().Equal("720p", "480p");
-        Graph(c).Should().Contain("[0:v]split=3[vr0][vr1][vprev0]")
-            .And.Contain("[vr0]scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p[vr0out]")
-            .And.Contain("[vr1]scale=854:480:")
+        Graph(c).Should().Contain("[0:v]split=2[vr0][vprev0]")
+            .And.Contain("[vr0]scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p,split=2[vr0out][vr0next]")
+            .And.Contain("[vr0next]scale=854:480:", "480p is scaled from the 720p frame, not from the phone's picture again")
+            .And.Contain("format=yuv420p[vr1out]")
             .And.Contain("[vprev0]fps=10,scale=640:-2")
             .And.Contain("asplit=4[alive][ameter][ar0][ar1]");
         c.Arguments.Should().ContainInOrder("-map", "0:v", "-c:v", "copy", "-map", "[alive]");

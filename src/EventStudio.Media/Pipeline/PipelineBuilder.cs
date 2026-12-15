@@ -153,16 +153,21 @@ public static class PipelineBuilder
         // D-097: lower copies for guests with slow internet, each in a fixed 16:9 frame (the phone may turn; an encoder
         // can't change its picture size mid-stream), from ONE decode of the phone's video.
         var renditions = profile.Source.GuestRenditions ? GuestRenditions.Below(profile.Preset) : [];
+        // Review of 0.18.4: each smaller copy is scaled from the one above it (480p from 720p, already 16:9), not from the
+        // phone's full picture again: less scaling work, the same framing.
         var graph = new List<string>();
-        var decoded = renditions.Select((_, k) => $"vr{k}").ToList();
+        var decoded = new List<string>();
+        if (renditions.Count > 0) decoded.Add("vr0");
         if (profile.EmitPreview) decoded.Add("vprev0");
         if (decoded.Count > 1) graph.Add($"[{videoIn}]split={decoded.Count}{string.Concat(decoded.Select(b => $"[{b}]"))}");
         string From(string branch) => decoded.Count > 1 ? branch : videoIn; // one user: straight from the input
         for (var k = 0; k < renditions.Count; k++)
         {
             var r = renditions[k];
-            graph.Add($"[{From($"vr{k}")}]scale={I(r.Width)}:{I(r.Height)}:force_original_aspect_ratio=decrease," +
-                      $"pad={I(r.Width)}:{I(r.Height)}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p[vr{k}out]");
+            var source = k == 0 ? From("vr0") : $"vr{k - 1}next";
+            var next = k + 1 < renditions.Count ? $",split=2[vr{k}out][vr{k}next]" : $"[vr{k}out]";
+            graph.Add($"[{source}]scale={I(r.Width)}:{I(r.Height)}:force_original_aspect_ratio=decrease," +
+                      $"pad={I(r.Width)}:{I(r.Height)}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p{next}");
         }
         if (profile.EmitPreview)
         {

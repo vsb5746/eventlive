@@ -32,6 +32,7 @@ public sealed class LiveSessionService
     private readonly FfmpegLocator _locator;
     private readonly AppPaths _paths;
     private readonly ILogger<LiveSessionService> _logger;
+    private readonly TimeProvider _time;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly Timer _watchdog;
     private StreamSession? _session;
@@ -74,8 +75,10 @@ public sealed class LiveSessionService
     /// <summary>How often a waiting session checks whether the source is back.</summary>
     public TimeSpan SourceWaitInterval { get; set; } = TimeSpan.FromSeconds(2);
 
-    public LiveSessionService(ILiveEventStore store, LivePipelineRunner runner, FfmpegLocator locator, AppPaths paths, ILogger<LiveSessionService> logger)
+    public LiveSessionService(ILiveEventStore store, LivePipelineRunner runner, FfmpegLocator locator, AppPaths paths, ILogger<LiveSessionService> logger,
+        TimeProvider? time = null)
     {
+        _time = time ?? TimeProvider.System; // review of 0.18.4: one clock, as CloudMirror, so tests can move it
         _store = store;
         _runner = runner;
         _locator = locator;
@@ -97,11 +100,11 @@ public sealed class LiveSessionService
     public bool IsHealing => _healing;
 
     /// <summary>D-086: FFmpeg is running and got new video frames in the last <see cref="FlowingWithin"/>.</summary>
-    public bool VideoFlowing => _runner.IsRunning && _lastFrame > 0 && DateTimeOffset.UtcNow - _lastFrameAt <= FlowingWithin;
+    public bool VideoFlowing => _runner.IsRunning && _lastFrame > 0 && _time.GetUtcNow() - _lastFrameAt <= FlowingWithin;
     private static readonly TimeSpan FlowingWithin = TimeSpan.FromSeconds(5);
 
     /// <summary>D-086: FFmpeg is running but hasn't produced its first frame yet (within the startup time).</summary>
-    public bool VideoStarting => _runner.IsRunning && _lastFrame == 0 && DateTimeOffset.UtcNow - _startedAt < StartupTimeout;
+    public bool VideoStarting => _runner.IsRunning && _lastFrame == 0 && _time.GetUtcNow() - _startedAt < StartupTimeout;
     public bool MasterRecordingStopped => _masterStopped;
 
     /// <summary>No new frames for this long while running → treat as stalled (FR-SRC-09).</summary>
@@ -212,7 +215,7 @@ public sealed class LiveSessionService
         if (RestartProfileOverride is { } o && _attempt > 0) profile = o(profile);
         if (_masterStopped) profile = profile with { RecordMaster = false };
         var cmd = _runner.Start(AppPaths.Folder(eventId), profile, freshPlaylist: false, continuePlaylist: true);
-        _startedAt = DateTimeOffset.UtcNow;
+        _startedAt = _time.GetUtcNow();
         _lastFrame = 0;
         _lastFrameAt = _startedAt;
         _killedByWatchdog = false;
@@ -225,14 +228,14 @@ public sealed class LiveSessionService
         if (p.Frame > _lastFrame)
         {
             _lastFrame = p.Frame;
-            _lastFrameAt = DateTimeOffset.UtcNow;
+            _lastFrameAt = _time.GetUtcNow();
         }
     }
 
     private async Task WatchdogTickAsync()
     {
         if (LiveEventId is not { } eventId || !_runner.IsRunning) return;
-        var now = DateTimeOffset.UtcNow;
+        var now = _time.GetUtcNow();
 
         var neverStarted = _lastFrame == 0;
         if (now - _lastFrameAt > (neverStarted ? (_warmStart ? WarmStartupTimeout : StartupTimeout) : StallTimeout))
@@ -264,7 +267,7 @@ public sealed class LiveSessionService
     {
         if (!unexpected || LiveEventId is not { } eventId) return;
         var detail = _runner.RecentLog.LastOrDefault() ?? $"exit code {code}";
-        var ranFor = DateTimeOffset.UtcNow - _startedAt;
+        var ranFor = _time.GetUtcNow() - _startedAt;
         _logger.LogWarning("Pipeline for {EventId} stopped after {Seconds:0}s: {Detail}", eventId, ranFor.TotalSeconds, detail);
         _ = AddIncidentAsync(IncidentType.FfmpegCrash, detail);
         PipelineFailed?.Invoke(eventId, detail);

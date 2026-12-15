@@ -5,7 +5,8 @@
 // script and its style are served by this Worker (strict CSP: no inline script or style, nothing from elsewhere).
 //
 // Bindings (Workers → Settings → Variables and Secrets / Bindings):
-//   CONTROL               KV namespace: the PIN's hash, failed sign-in counters, and since when the PC is idle (D-103).
+//   CONTROL               KV namespace: the PIN's hash, failed sign-in counters, since when the PC is idle (D-103) and
+//                         when the page was last open (D-105).
 //   CONTROL_KEY           secret: the control key from EventStudio Settings → Control page → Copy control key.
 //   AZURE_CLIENT_SECRET   secret: the app registration's client secret.
 //   AZURE_TENANT_ID, AZURE_CLIENT_ID, AZURE_SUBSCRIPTION_ID, AZURE_RESOURCE_GROUP, AZURE_VM_NAME: text variables.
@@ -24,6 +25,8 @@ const FAILS_ALL = 30, FAILS_ALL_TTL = 60 * 60; // 30 wrong PINs in total → 1 h
 const AZURE_API = '2024-07-01';
 const AUTO_OFF_MINUTES = 60; // D-103: idle this long → the PC is turned off
 const STARTS_SOON_MINUTES = 120; // an event starting within 2 hours keeps the PC on
+const PAGE_SEEN_MINUTES = 30; // D-105: the control page open in the last 30 minutes keeps the PC on
+const PAGE_SEEN_EVERY = 5 * 60000; // ... remembered at most every 5 minutes (KV writes are limited)
 
 export default {
   async fetch(request, env) {
@@ -44,9 +47,10 @@ export default {
 // ---------------------------------------------------------------- auto-off (D-103)
 
 /**
- * Turns the PC off once it has been idle for AUTO_OFF_MINUTES: running, nothing live or paused, and no event starting
- * within 2 hours (or planned to be running now). Each check that finds it busy starts the wait over, so a late
- * event, a test before an event or a busy evening is never cut. EventStudio not answering counts as idle (closed, or
+ * Turns the PC off once it has been idle for AUTO_OFF_MINUTES: running, nothing live or paused, no event starting
+ * within 2 hours (or planned to be running now), no phone camera connected and the control page not open in the last
+ * 30 minutes (D-105: a rehearsal or camera test for a later event). Each check that finds it busy starts the wait over,
+ * so a late event, a test before an event or a busy evening is never cut. EventStudio not answering counts as idle (closed, or
  * the PC still starting): it can't be serving guests then, and that is when the PC most often gets forgotten.
  * Returns what it did, for the log and the tests.
  */
@@ -62,7 +66,9 @@ async function autoOff(env, now = Date.now()) {
   const studio = await studioStatus(env, null); // no page address: the PC keeps the one the page last sent
   // An EventStudio older than 0.18.4 doesn't say when the next event starts: while it answers, never turn off (someone
   // may be setting up for an event that isn't live yet).
-  const busy = studio && (studio.onAir || !('nextStartsAt' in studio) || startsSoon(studio.nextStartsAt, now));
+  const pageSeen = Number(await env.CONTROL.get('page-seen')) || 0;
+  const busy = now - pageSeen < PAGE_SEEN_MINUTES * 60000 ||
+    (studio && (studio.onAir || studio.cameraConnected || !('nextStartsAt' in studio) || startsSoon(studio.nextStartsAt, now)));
   if (busy) {
     await env.CONTROL.delete('idle-since');
     return 'busy';
@@ -77,6 +83,12 @@ async function autoOff(env, now = Date.now()) {
   await azure(env, 'POST', '/deallocate');
   await env.CONTROL.delete('idle-since');
   return 'turned off';
+}
+
+/** D-105: the signed-in page asks for the status every 4–20 s while it is in front; remember that, at most every 5 min. */
+async function notePageSeen(env, now = Date.now()) {
+  const seen = Number(await env.CONTROL.get('page-seen')) || 0;
+  if (now - seen >= PAGE_SEEN_EVERY) await env.CONTROL.put('page-seen', String(now), { expirationTtl: PAGE_SEEN_MINUTES * 60 + 600 });
 }
 
 function startsSoon(nextStartsAt, now) {
@@ -125,7 +137,10 @@ async function route(request, env) {
   if (!(await validSession(request, env, pinRecord))) return json({ error: 'Sign in again.' }, 401);
 
   if (path === '/api/session' && method === 'GET') return json({ ok: true, brand: BRAND });
-  if (path === '/api/status' && method === 'GET') return json(await status(env, url));
+  if (path === '/api/status' && method === 'GET') {
+    await notePageSeen(env);
+    return json(await status(env, url));
+  }
   if (path === '/api/vm/start' && method === 'POST') {
     await azure(env, 'POST', '/start');
     return json({ ok: true });

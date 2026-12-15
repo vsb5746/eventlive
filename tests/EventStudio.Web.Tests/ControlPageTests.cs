@@ -28,6 +28,7 @@ public sealed class ControlPageTests : IAsyncLifetime
     private EventService _events = null!;
     private WebApplication _app = null!;
     private LiveEvent _event = null!;
+    private readonly PhoneOnOff _relay = new();
     private AppPaths _paths = null!;
 
     public async ValueTask InitializeAsync()
@@ -51,6 +52,7 @@ public sealed class ControlPageTests : IAsyncLifetime
             b.Services.AddSingleton(_paths);
             b.Services.AddSingleton<TimeProvider>(_time);
             b.Services.AddSingleton<IPhoneCameraController>(NullPhoneCameraController.Instance);
+            b.Services.AddSingleton<EventStudio.Core.Phone.IPhoneRelay>(_relay);
         });
         await _app.StartAsync();
     }
@@ -95,6 +97,10 @@ public sealed class ControlPageTests : IAsyncLifetime
         await _events.CreateAsync(new LiveEvent { Title = "Party", StartsAtUtc = soon }, null, Ct);
         (await Json(await Control(HttpMethod.Get, "/control/status"))).GetProperty("nextStartsAt").GetDateTime().ToUniversalTime()
             .Should().Be(soon, "the control Worker keeps the PC on before it (auto-off)");
+        ok.GetProperty("cameraConnected").GetBoolean().Should().BeFalse();
+        _relay.Connected = true;
+        (await Json(await Control(HttpMethod.Get, "/control/status"))).GetProperty("cameraConnected").GetBoolean()
+            .Should().BeTrue("D-105: a camera test keeps the PC on");
 
         _controlKey = null; // no control address in Settings
         (await Control(HttpMethod.Get, "/control/status")).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
@@ -198,5 +204,21 @@ public sealed class ControlPageTests : IAsyncLifetime
     private sealed class Factory(DbContextOptions<EventStudioDbContext> o) : IDbContextFactory<EventStudioDbContext>
     {
         public EventStudioDbContext CreateDbContext() => new(o);
+    }
+
+    /// <summary>A phone relay that is only connected or not (D-105).</summary>
+    private sealed class PhoneOnOff : EventStudio.Core.Phone.IPhoneRelay
+    {
+        public bool Connected { get; set; }
+        public EventStudio.Core.Phone.PhoneFeedStatus Status => new(Connected, "H264", null, null, 0, false);
+        public string? UnavailableReason => null;
+        public EventStudio.Core.Phone.PhoneLimits? Limits => null;
+        public event Action? StatusChanged { add { } remove { } }
+        public event Action? CameraRestartRequested { add { } remove { } }
+        public event Action? LimitsChanged { add { } remove { } }
+        public Task<EventStudio.Core.Phone.WhipResult> PublishAsync(string offerSdp, string? userAgent, CancellationToken ct = default) =>
+            throw new NotSupportedException();
+        public Task EndPublishAsync(string sessionId, CancellationToken ct = default) => Task.CompletedTask;
+        public Task DisconnectAsync(CancellationToken ct = default) => Task.CompletedTask;
     }
 }

@@ -180,6 +180,17 @@ test('auto-off (D-103): turns the PC off only after an hour idle, never while li
   studio = { studio: 'ready', onAir: null, upcoming: 0 }; // EventStudio before 0.18.4: no nextStartsAt
   assert.equal(await autoOff(e, t0), 'busy', 'an older EventStudio cannot say an event is about to start');
 
+  // D-105: a camera test for a later event, or the control page open in the last 30 minutes, keeps the PC on.
+  kv.delete('idle-since');
+  studio = { studio: 'ready', onAir: null, nextStartsAt: null, cameraConnected: true };
+  assert.equal(await autoOff(e, t0), 'busy', 'a phone camera is connected');
+  studio.cameraConnected = false;
+  kv.set('page-seen', String(t0 - 20 * min));
+  assert.equal(await autoOff(e, t0), 'busy', 'the control page was open 20 minutes ago');
+  kv.set('page-seen', String(t0 - 31 * min));
+  assert.equal(await autoOff(e, t0), 'idle');
+  kv.delete('page-seen');
+
   studio = null; // EventStudio closed: counts as idle
   assert.equal(await autoOff(e, t0), 'idle');
   assert.equal(await autoOff(e, t0 + 60 * min), 'turned off');
@@ -196,4 +207,16 @@ test('the Cron Trigger runs auto-off', async () => {
   await worker.scheduled({ scheduledTime: Date.now() }, env(), { waitUntil: (p) => { job = p; } });
   await job;
   assert.ok(kv.has('idle-since'), 'the first idle check is remembered');
+});
+
+test('the open control page is remembered at most every 5 minutes (D-105)', async () => {
+  power = 'running';
+  const cookie = await signIn();
+  const writes = () => [...kv.keys()].filter((k) => k === 'page-seen').length;
+  assert.equal((await req('GET', '/api/status', { cookie })).status, 200);
+  const first = kv.get('page-seen');
+  assert.ok(first && writes() === 1);
+  assert.equal((await req('GET', '/api/status', { cookie })).status, 200);
+  assert.equal(kv.get('page-seen'), first, 'not written again within 5 minutes');
+  assert.equal((await req('GET', '/api/status')).status, 401);
 });
