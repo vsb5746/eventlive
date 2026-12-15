@@ -47,6 +47,7 @@ public sealed class LiveSessionService
     private bool _masterStopped;
     private bool _healing;
     private bool _killedByWatchdog;
+    private string? _stallReason; // D-110: why the watchdog stopped FFmpeg (its own last line is often unrelated)
     private bool _waitingForSource;
     private bool _warmStart;
 
@@ -86,7 +87,7 @@ public sealed class LiveSessionService
         _logger = logger;
         _runner.Exited += OnExited;
         _runner.Progress += OnProgress;
-        _watchdog = new Timer(_ => _ = WatchdogTickAsync(), null, Timeout.Infinite, Timeout.Infinite);
+        _watchdog = new Timer(_ => InBackground(WatchdogTickAsync, "Stall check"), null, Timeout.Infinite, Timeout.Infinite);
     }
 
     /// <summary>Set once the web server is up (it starts after the desktop host).</summary>
@@ -195,7 +196,7 @@ public sealed class LiveSessionService
             _watchdog.Change(TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2));
             _logger.LogInformation("{Action} event {EventId}", resuming ? "Resumed" : "Went live with", eventId);
 
-            _ = NotifyWhenPlayableAsync(eventId, cmd.HlsPlaylistPath!);
+            InBackground(() => NotifyWhenPlayableAsync(eventId, cmd.HlsPlaylistPath!), "Telling guests the stream is up");
             return cmd;
         }
         catch
@@ -241,6 +242,7 @@ public sealed class LiveSessionService
         if (now - _lastFrameAt > (neverStarted ? (_warmStart ? WarmStartupTimeout : StartupTimeout) : StallTimeout))
         {
             _logger.LogWarning("No new video frames for {Seconds:0}s — restarting the pipeline", (now - _lastFrameAt).TotalSeconds);
+            _stallReason = $"no new video for {(now - _lastFrameAt).TotalSeconds:0} s";
             _lastFrameAt = now; // don't kill twice
             _killedByWatchdog = true;
             await AddIncidentAsync(IncidentType.DeviceLost, "No video frames (camera disconnected or frozen)");
@@ -266,7 +268,10 @@ public sealed class LiveSessionService
     private void OnExited(int code, bool unexpected)
     {
         if (!unexpected || LiveEventId is not { } eventId) return;
-        var detail = _runner.RecentLog.LastOrDefault() ?? $"exit code {code}";
+        // D-110: when the watchdog stopped it, say so; FFmpeg's last line then is often a harmless warning (the 9-10 Dec
+        // logs blamed "codec frame size is not set" and "corrupt decoded frame" for 20 s without video).
+        var last = _runner.RecentLog.LastOrDefault() ?? $"exit code {code}";
+        var detail = _killedByWatchdog && _stallReason is { } stall ? $"{stall} (FFmpeg's last message: {last})" : last;
         var ranFor = _time.GetUtcNow() - _startedAt;
         _logger.LogWarning("Pipeline for {EventId} stopped after {Seconds:0}s: {Detail}", eventId, ranFor.TotalSeconds, detail);
         _ = AddIncidentAsync(IncidentType.FfmpegCrash, detail);
@@ -280,7 +285,7 @@ public sealed class LiveSessionService
         var skip = CancellationTokenSource.CreateLinkedTokenSource(token);
         Interlocked.Exchange(ref _backoffSkip, skip)?.Dispose();
         Healing?.Invoke(eventId, attempt, delay, detail);
-        _ = Task.Run(async () =>
+        InBackground(async () =>
         {
             // Repeated failed runs (no video at all, stalled, or died at once): the camera is probably gone —
             // show guests "We'll be right back" (D-035).
@@ -292,7 +297,7 @@ public sealed class LiveSessionService
             catch (OperationCanceledException) when (!token.IsCancellationRequested) { } // D-082: skipped, restart now
             catch (OperationCanceledException) { return; }
             await RestartAsync(eventId, token);
-        }, CancellationToken.None);
+        }, "Self-healing restart");
     }
 
     private async Task RestartAsync(Guid eventId, CancellationToken token)
@@ -311,12 +316,11 @@ public sealed class LiveSessionService
                     _logger.LogInformation("Waiting for the {Source} to send video before restarting {EventId}", Describe(profile.Source.Kind), eventId);
                     if (!_autoPaused && await SetStateIfAsync(eventId, EventState.Live, EventState.Paused)) _autoPaused = true;
                 }
-                _ = Task.Run(async () =>
+                InBackground(async () =>
                 {
-                    try { await Task.Delay(SourceWaitInterval, token); }
-                    catch (OperationCanceledException) { return; }
+                    await Task.Delay(SourceWaitInterval, token);
                     await RestartAsync(eventId, token);
-                }, CancellationToken.None);
+                }, "Waiting for the source");
                 return;
             }
             if (_waitingForSource)
@@ -325,12 +329,13 @@ public sealed class LiveSessionService
                 _logger.LogInformation("The source is back: restarting {EventId}", eventId);
             }
             _logger.LogInformation("Restarting pipeline for {EventId} (attempt {Attempt})", eventId, _attempt);
-            var before = NewestSegment(await ReadShared(Path.Combine(_paths.EventLiveDir(eventId), PipelineBuilder.PlaylistName)));
+            var before = LivePlaylist.NewestSegment(await SharedFile.ReadAllTextAsync(Path.Combine(_paths.EventLiveDir(eventId), PipelineBuilder.PlaylistName)));
             StartPipeline(eventId);
-            if (_autoPaused) _ = BackToLiveOnFirstChunkAsync(eventId, before, token);
+            if (_autoPaused) InBackground(() => BackToLiveOnFirstChunkAsync(eventId, before, token), "Back to Live after the restart");
         }
-        catch (Exception ex) when (ex is InvalidOperationException or FileNotFoundException or System.ComponentModel.Win32Exception or ArgumentException)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            // D-110: any failure goes back to the back-off (it was only some kinds, and others ended self-healing).
             _logger.LogError(ex, "Restart failed");
             failed = true;
         }
@@ -394,7 +399,7 @@ public sealed class LiveSessionService
     {
         if (!_waitingForSource || LiveEventId is not { } eventId || _runner.IsRunning) return;
         if (_profile is not { } profile || SourceReady is not { } ready || !ready(profile.Source.Kind)) return;
-        _ = RestartAsync(eventId, _healCts.Token);
+        InBackground(() => RestartAsync(eventId, _healCts.Token), "Restart when the source came back");
     }
 
     /// <summary>
@@ -411,7 +416,7 @@ public sealed class LiveSessionService
             {
                 await Task.Delay(FirstChunkPoll, token);
                 if (!_runner.IsRunning) return; // failed again: the back-off path takes over
-                var newest = NewestSegment(await ReadShared(playlist));
+                var newest = LivePlaylist.NewestSegment(await SharedFile.ReadAllTextAsync(playlist));
                 if (newest <= before) continue;
                 for (var j = 0; j < 20 && Mirror is { } m && m.IsActive(eventId) && m.LastUploadedSegment(eventId) < newest && !token.IsCancellationRequested; j++)
                     await Task.Delay(FirstChunkPoll, token);
@@ -439,21 +444,11 @@ public sealed class LiveSessionService
     /// <summary>How often the first new chunk after a restart is looked for.</summary>
     public TimeSpan FirstChunkPoll { get; set; } = TimeSpan.FromMilliseconds(250);
 
-    /// <summary>Number of the newest chunk listed in a playlist (-1: none).</summary>
-    internal static int NewestSegment(string playlist)
-    {
-        var i = playlist.LastIndexOf("seg_", StringComparison.Ordinal);
-        if (i < 0) return -1;
-        var end = playlist.IndexOf(".ts", i, StringComparison.Ordinal);
-        return end > i + 4 && int.TryParse(playlist.AsSpan(i + 4, end - i - 4), System.Globalization.NumberStyles.None,
-            System.Globalization.CultureInfo.InvariantCulture, out var n) ? n : -1;
-    }
-
     private async Task NotifyWhenPlayableAsync(Guid eventId, string playlist)
     {
         for (var i = 0; i < 60 && _runner.IsRunning; i++)
         {
-            if (File.Exists(playlist) && (await ReadShared(playlist)).Contains(".ts", StringComparison.Ordinal)) break;
+            if (LivePlaylist.NewestSegment(await SharedFile.ReadAllTextAsync(playlist)) >= 0) break;
             await Task.Delay(500);
         }
         // D-065: give the first upload a moment so guests start on the cloud copy instead of all starting on the PC.
@@ -480,7 +475,7 @@ public sealed class LiveSessionService
             await _runner.StopAsync();
             await HlsPlaylist.EnsureEndedAsync(Path.Combine(_paths.EventLiveDir(eventId), PipelineBuilder.PlaylistName), ct);
             await HlsPlaylist.EnsureCopiesEndedAsync(_paths.EventLiveDir(eventId), ct);
-            if (Mirror is { } mirror) _ = Task.Run(() => mirror.FinishAsync(eventId), CancellationToken.None); // the finished playlist (D-065)
+            if (Mirror is { } mirror) InBackground(() => mirror.FinishAsync(eventId), "Uploading the end of the event to the cloud"); // D-065
 
             var e = await _store.GetAsync(eventId, ct);
             if (e is not null && EventStateMachine.IsOnAir(e.State)) await _store.SetStateAsync(eventId, EventState.Ended, "Operator", ct);
@@ -494,7 +489,21 @@ public sealed class LiveSessionService
         }
 
         await SafeNotify(eventId, EventState.Ended);
-        return Task.Run(() => FinaliseMastersAsync(eventId, CancellationToken.None), CancellationToken.None);
+        return Task.Run(() => FinaliseSafelyAsync(eventId), CancellationToken.None);
+    }
+
+    /// <summary>D-110: a failure while finishing the recording is logged and reported (the Studio says so).</summary>
+    private async Task FinaliseSafelyAsync(Guid eventId)
+    {
+        try
+        {
+            await FinaliseMastersAsync(eventId, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Finishing the recording of {EventId} failed", eventId);
+            MasterFinalised?.Invoke(eventId, false);
+        }
     }
 
     /// <summary>App closing while live: stop FFmpeg, keep the playlist open and the event Live (manual resume).</summary>
@@ -508,7 +517,6 @@ public sealed class LiveSessionService
         if (id is not null && ReadMarker(_paths) is { } m) WriteMarker(m with { ClosedByOperator = true });
     }
 
-    /// <summary>FR-REC-02: remux each fragmented master into a normal MP4 with <c>+faststart</c>.</summary>
     /// <summary>
     /// A phone recording saved by 0.7.x (WebM): lossless repackaging to MP4 when the codecs allow it (H.264 phones), otherwise
     /// kept as WebM with a seekable index (VP8 phones). Never re-encoded (D-047).
@@ -545,6 +553,7 @@ public sealed class LiveSessionService
     /// <summary>Smaller than this, a fragmented master holds at most its header (no video).</summary>
     public const long EmptyMasterBytes = 4096;
 
+    /// <summary>FR-REC-02: remux each fragmented master into a normal MP4 with <c>+faststart</c>.</summary>
     public async Task FinaliseMastersAsync(Guid eventId, CancellationToken ct)
     {
         var ok = true;
@@ -618,6 +627,17 @@ public sealed class LiveSessionService
     }
 
     // ---- helpers ----
+
+    /// <summary>
+    /// D-110: work that runs on its own (restarts, notifications, the end of the cloud upload). A failure is logged with
+    /// what failed, instead of ending the task silently (seen only, if at all, as an "unobserved task exception").
+    /// </summary>
+    private void InBackground(Func<Task> work, string what) => _ = Task.Run(async () =>
+    {
+        try { await work(); }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { _logger.LogError(ex, "{What} failed", what); }
+    }, CancellationToken.None);
     private static string Describe(SourceKind kind) => kind switch
     {
         SourceKind.Phone => "phone camera",
@@ -635,8 +655,9 @@ public sealed class LiveSessionService
             await SafeNotify(eventId, to);
             return true;
         }
-        catch (InvalidOperationException ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            // D-110: a database error here (not only a refused change) must not stop the restart that follows.
             _logger.LogWarning(ex, "State change {From}->{To} skipped", from, to);
             return false;
         }
@@ -663,14 +684,4 @@ public sealed class LiveSessionService
         catch (Exception ex) { _logger.LogWarning(ex, "Could not notify guests"); }
     }
 
-    private static async Task<string> ReadShared(string path)
-    {
-        try
-        {
-            await using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            using var sr = new StreamReader(fs);
-            return await sr.ReadToEndAsync();
-        }
-        catch (IOException) { return ""; }
-    }
 }

@@ -167,7 +167,7 @@ public class PipelineBuilderTests
         PipelineBuilder.BuildLive(Dshow(), Out).Arguments.Should().NotContain(a => a.StartsWith('"'));
     }
 
-    private const string PhoneUrl = "rtsp://127.0.0.1:18554/phone";
+    private const string PhoneUrl = "srt://127.0.0.1:18890?streamid=read:phone&latency=50000";
 
     [Theory]
     [InlineData(true, "[0:a]")]
@@ -176,7 +176,8 @@ public class PipelineBuilderTests
     {
         var p = Dshow() with { Source = new SourceSpec { Kind = SourceKind.Phone, Url = PhoneUrl, NetworkHasAudio = hasAudio } };
         var c = PipelineBuilder.BuildLive(p, Out);
-        c.Arguments.Should().ContainInOrder("-rtsp_transport", "tcp", "-i", PhoneUrl); // D-050
+        c.Arguments.Should().ContainInOrder("-analyzeduration", "3000000", "-i", PhoneUrl); // D-050, D-110: SRT, 3-s probe
+        c.Arguments.Should().NotContain("-rtsp_transport");
         c.Arguments.Should().NotContain("-re").And.NotContain("pipe:0");
         c.Arguments.Count(a => a == "anullsrc=channel_layout=stereo:sample_rate=48000").Should().Be(hasAudio ? 0 : 1);
         Graph(c).Should().Contain(audioLabel);
@@ -205,7 +206,7 @@ public class PipelineBuilderTests
         // D-061: no video re-encode for guests; audio → AAC; a small preview decode; the master is the same copy.
         var p = Dshow() with { Source = new SourceSpec { Kind = SourceKind.Phone, Url = PhoneUrl, NetworkHasAudio = true, PassThrough = true }, AudioDelayMs = 120 };
         var c = PipelineBuilder.BuildLive(p, Out);
-        c.Arguments.Should().ContainInOrder("-rtsp_transport", "tcp", "-i", PhoneUrl);
+        c.Arguments.Should().ContainInOrder("-analyzeduration", "3000000", "-i", PhoneUrl);
         c.Arguments.Should().ContainInOrder("-map", "0:v", "-c:v", "copy", "-map", "[alive]", "-c:a", "aac");
         c.Arguments.Should().NotContain("libx264").And.NotContain("-force_key_frames").And.NotContain("-fps_mode");
         c.Arguments.Count(a => a == "-c:v").Should().Be(2, "copy for guests + MJPEG preview");
@@ -237,7 +238,8 @@ public class PipelineBuilderTests
         c.Arguments.Should().ContainInOrder("-map", "[vr0out]", "-c:v", "libx264", "-preset", "veryfast", "-sc_threshold", "0",
             "-b:v", "2500k", "-maxrate", "2500k", "-bufsize", "5000k", "-g", "600", "-force_key_frames", "source", "-map", "[ar0]", "-c:a", "aac", "-b:a", "128k");
         c.Arguments.Should().ContainInOrder("-map", "[vr1out]", "-c:v", "libx264").And.ContainInOrder("-b:v", "1200k");
-        c.Arguments.Should().NotContain("-fps_mode", "the phone's own timing, like the copied top quality");
+        // The phone's own timing, like the copied top quality: said explicitly (D-110), never a fixed rate.
+        c.Arguments.Should().ContainInOrder("-fps_mode", "vfr").And.NotContain("cfr");
         c.Arguments.Should().Contain(Path.Combine(Out.HlsDir!, "720p", "seg_%05d.ts")).And.Contain(Path.Combine(Out.HlsDir!, "720p", "index.m3u8"))
             .And.Contain(Path.Combine(Out.HlsDir!, "480p", "index.m3u8")).And.Contain(Path.Combine(Out.HlsDir!, "index.m3u8"));
         c.Arguments.Count(a => a == "-f" ).Should().Be(5, "3 HLS outputs, the recording and the preview");
@@ -280,7 +282,7 @@ public class PipelineBuilderTests
     [InlineData(EncoderKind.Qsv, "h264_qsv")]
     [InlineData(EncoderKind.Amf, "h264_amf")]
     public void Lower_copies_use_the_PCs_encoder(EncoderKind encoder, string expected) =>
-        PipelineBuilder.RenditionEncoderArgs(encoder, 1200).Should().Contain(expected).And.ContainInOrder("-force_key_frames", "source");
+        PipelineBuilder.RenditionEncoderArgs(encoder, 1200).Should().Contain(expected).And.ContainInOrder("-force_key_frames", "source").And.ContainInOrder("-fps_mode", "vfr"); // D-110
 
     [Fact]
     public void Phone_without_pass_through_is_re_encoded_exactly_as_before()
@@ -300,8 +302,8 @@ public class PipelineBuilderTests
         c.PreviewOnStdout.Should().BeTrue();
         c.MasterPath.Should().BeNull();
         c.HlsPlaylistPath.Should().BeNull();
-        c.Arguments.Should().ContainInOrder("-rtsp_transport", "tcp", "-i", PhoneUrl, "-an", "-vf", "fps=5,scale=640:-2,format=yuvj420p", "-c:v", "mjpeg");
-        FluentActions.Invoking(() => PipelineBuilder.BuildPhonePreview("rtsp://10.0.0.5:8554/phone")).Should().Throw<ArgumentException>();
+        c.Arguments.Should().ContainInOrder("-analyzeduration", "3000000", "-i", PhoneUrl, "-an", "-vf", "fps=5,scale=640:-2,format=yuvj420p", "-c:v", "mjpeg");
+        FluentActions.Invoking(() => PipelineBuilder.BuildPhonePreview("srt://10.0.0.5:18890?streamid=read:phone")).Should().Throw<ArgumentException>();
     }
 
     [Fact]

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.18.7 — 2026-12-15 — Phone sound stays in step with the picture; clearer restart reasons
+
+- **Sound and picture stay in step:** the PC now reads the phone camera from the bundled relay over SRT instead of
+  RTSP. Over RTSP the timestamps jumped back up to half a second about 10 s after each start, so the recording and
+  guests could get a short stutter and the sound could move against the picture (measured up to 0.4 s). Over SRT the
+  offset stays under 25 ms. The first picture after a start comes about a second later (about 3 s).
+- **Clearer restart reason:** when the PC restarts the stream because no new video arrived, the log and the Studio now
+  say "no new video for 20 s" instead of FFmpeg's unrelated last line.
+- **No silent failures:** background work (stall check, self-healing, finishing the cloud copy) now logs when it fails;
+  a failed state change no longer stops self-healing; a recording that can't be finished is reported.
+- **Simpler code:** one shared reader for files FFmpeg is writing and one playlist parser, instead of several copies.
+
 ## 0.18.6 — 2026-12-15 — The Studio says when the lower qualities can't reach the cloud
 
 - **Studio:** if the cloud master playlist (the list of qualities) can't be uploaded for more than 8 s, the Studio's

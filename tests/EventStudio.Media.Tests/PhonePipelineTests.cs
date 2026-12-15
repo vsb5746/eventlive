@@ -19,7 +19,7 @@ namespace EventStudio.Media.Tests;
 public sealed class PhonePipelineTests : IAsyncLifetime
 {
     private static readonly FfmpegLocator Locator = new();
-    private static readonly MediaMtxOptions Ports = new() { MediaPort = 28189, RtspPort = 28554, WebRtcHttpPort = 28889, ApiPort = 29997 };
+    private static readonly MediaMtxOptions Ports = new() { MediaPort = 28189, RtspPort = 28554, SrtPort = 28890, WebRtcHttpPort = 28889, ApiPort = 29997 };
     private readonly AppPaths _paths = new(Directory.CreateTempSubdirectory("es-phone").FullName);
     private PhoneRelay? _relay;
     private readonly ListLogger _log = new();
@@ -70,7 +70,7 @@ public sealed class PhonePipelineTests : IAsyncLifetime
         // The web server's part (pairing check aside): relay the offer/answer, as /camera/whip does.
         using var shim = new WhipShim(relay);
         using var phone = StartFfmpeg(["-re", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30",
-            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-t", "14",
+            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-t", "18",
             "-c:v", "libx264", "-profile:v", "baseline", "-preset", "veryfast", "-tune", "zerolatency", "-g", "60", "-bf", "0",
             "-pix_fmt", "yuv420p", "-c:a", "libopus", "-ar", "48000", "-ac", "2", "-f", "whip", shim.Url]);
         await WaitForAsync(() => relay.Status.Connected, ct, because: () => "phone not connected: " + phone.StandardError.ReadToEnd());
@@ -80,7 +80,7 @@ public sealed class PhonePipelineTests : IAsyncLifetime
         var exited = false;
         runner.Exited += (_, unexpected) => exited = unexpected;
         var cmd = runner.Start("phone", Profile, freshPlaylist: true, continuePlaylist: false);
-        cmd.Arguments.Should().ContainInOrder("-rtsp_transport", "tcp", "-i", relay.ReadUrl);
+        cmd.Arguments.Should().ContainInOrder("-i", relay.ReadUrl);
         int Segments() => File.Exists(cmd.HlsPlaylistPath) ? File.ReadAllLines(cmd.HlsPlaylistPath!).Count(l => l.StartsWith("seg_")) : 0;
         await WaitForAsync(() => Segments() >= 2, ct, because: () => $"segments {Segments()}; ffmpeg: {string.Join(" | ", runner.RecentLog)}\nrelay:\n{RelayLog}");
         await WaitForAsync(() => relay.Status.FeedingPipeline, ct);
@@ -96,8 +96,13 @@ public sealed class PhonePipelineTests : IAsyncLifetime
         (await FfmpegRunner.RunAsync(Locator.RequireFfmpeg(), PipelineBuilder.BuildFinaliseMaster(cmd.MasterPath!, final).Arguments,
             TimeSpan.FromMinutes(1), ct)).ExitCode.Should().Be(0);
         (await ProbeSizeAsync(final, 2, ct)).Should().Be("640x360", "the phone's own picture, not re-encoded or resized");
-        // D-076 (F-15j): the copied recording plays end to end; the phone sent 14 s and FFmpeg joined after it connected.
-        (await MasterCheck.PlaysEndToEndAsync(Locator, final, ct)).Should().BeInRange(4, 15);
+        // D-076 (F-15j): the copied recording plays end to end; the phone sent 18 s (past MediaMTX's first timing report
+        // at ~10 s, D-110) and FFmpeg joined after it connected.
+        (await MasterCheck.PlaysEndToEndAsync(Locator, final, ct)).Should().BeInRange(8, 19);
+        // D-110: over RTSP, MediaMTX's first timing report (~10 s in) made FFmpeg re-time both streams backwards, and the
+        // recording got packets squeezed onto consecutive ticks (half a second of sound and picture lost there).
+        foreach (var stream in new[] { "v:0", "a:0" })
+            (await SqueezedPacketsAsync(final, stream, ct)).Should().Be(0, $"{stream} keeps steady timestamps (D-110)");
     }
 
     [Fact]
@@ -234,7 +239,7 @@ public sealed class PhonePipelineTests : IAsyncLifetime
         GuestRenditions.Uris(await File.ReadAllTextAsync(Path.Combine(live, GuestRenditions.MasterName), ct))
             .Should().Equal("index.m3u8", "480p/index.m3u8");
         await phone.WaitForExitAsync(ct);
-        await WaitForAsync(() => exited, ct);
+        await WaitForAsync(() => exited, ct, because: () => "FFmpeg still running: " + string.Join(" | ", runner.RecentLog.TakeLast(5)));
         await runner.StopAsync(); // as End does: every quality's playlist finished
         var top = await File.ReadAllTextAsync(cmd.HlsPlaylistPath!, ct);
         var low = await File.ReadAllTextAsync(Path.Combine(live, "480p", "index.m3u8"), ct);
@@ -276,7 +281,7 @@ public sealed class PhonePipelineTests : IAsyncLifetime
         var dir = Directory.CreateDirectory(Path.Combine(_paths.DataRoot, "mediamtx")).FullName;
         // A stand-in "leftover" MediaMTX on other ports, and a stand-in owner app.
         var cfg = Path.Combine(dir, "leftover.yml");
-        await File.WriteAllTextAsync(cfg, MediaMtxConfig.Build(new MediaMtxOptions { MediaPort = 38189, RtspPort = 38554, WebRtcHttpPort = 38889, ApiPort = 39997 }, "x1", []), ct);
+        await File.WriteAllTextAsync(cfg, MediaMtxConfig.Build(new MediaMtxOptions { MediaPort = 38189, RtspPort = 38554, SrtPort = 38890, WebRtcHttpPort = 38889, ApiPort = 39997 }, "x1", []), ct);
         using var leftover = SysProcess.Start(new ProcessStartInfo(exe!, cfg) { RedirectStandardOutput = true, RedirectStandardError = true })!;
         using var owner = SysProcess.Start(new ProcessStartInfo(Locator.RequireFfmpeg(), "-hide_banner -re -f lavfi -i anullsrc -t 60 -f null -") { RedirectStandardError = true, RedirectStandardInput = true })!;
         if (!ownerRunning) { owner.Kill(); await owner.WaitForExitAsync(ct); }
@@ -366,6 +371,17 @@ public sealed class PhonePipelineTests : IAsyncLifetime
         }
 
         public void Dispose() => _listener.Close();
+    }
+
+    /// <summary>Packets whose time is at most one tick after the one before (FFmpeg's fix-up for time going backwards).</summary>
+    private static async Task<int> SqueezedPacketsAsync(string file, string stream, CancellationToken ct)
+    {
+        var r = await FfmpegRunner.RunAsync(Locator.FindFfprobe()!, ["-v", "error", "-select_streams", stream, "-show_entries", "packet=dts",
+            "-of", "csv=p=0", file], TimeSpan.FromSeconds(30), ct);
+        var dts = r.Stdout.Split(['\n', '\r'], StringSplitOptions.RemoveEmptyEntries)
+            .Select(v => long.Parse(v, System.Globalization.CultureInfo.InvariantCulture)).ToList();
+        dts.Should().HaveCountGreaterThan(50, r.Stderr);
+        return dts.Zip(dts.Skip(1)).Count(p => p.Second - p.First <= 1);
     }
 
     private static async Task<string> ProbeSizeAsync(string file, double at, CancellationToken ct)

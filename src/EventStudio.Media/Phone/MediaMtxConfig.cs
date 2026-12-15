@@ -8,8 +8,14 @@ public sealed record MediaMtxOptions
 {
     /// <summary>WebRTC media (ICE), UDP and TCP. The one port to forward on the router for phones on mobile data.</summary>
     public int MediaPort { get; init; } = 8189;
-    /// <summary>Local only: FFmpeg reads the phone's stream here (RTSP over TCP).</summary>
+    /// <summary>Local only: RTSP, for test publishers and diagnostics (FFmpeg no longer reads here, D-110).</summary>
     public int RtspPort { get; init; } = 18554;
+    /// <summary>
+    /// Local only (UDP on 127.0.0.1): FFmpeg reads the phone's stream here, over SRT as MPEG-TS. D-110: MPEG-TS carries
+    /// sound and picture on one clock from the first packet; over RTSP FFmpeg re-timed both streams at MediaMTX's first
+    /// timing report (~10 s in, and again later), which jumped them by up to half a second.
+    /// </summary>
+    public int SrtPort { get; init; } = 18890;
     /// <summary>Local only: WHIP signalling; the web server relays the phone's offer/answer after checking pairing.</summary>
     public int WebRtcHttpPort { get; init; } = 18889;
     /// <summary>Local only: status (is the phone sending, is FFmpeg reading).</summary>
@@ -18,7 +24,7 @@ public sealed record MediaMtxOptions
 
 /// <summary>
 /// Writes MediaMTX's configuration (pure → unit-tested). Locked down (SEC-01/SEC-03): every listener except the media
-/// port is bound to 127.0.0.1; only RTSP (FFmpeg), WebRTC (the phone) and the API are on; one path, "phone", which
+/// port is bound to 127.0.0.1; only RTSP (test publishers), SRT (FFmpeg reads), WebRTC (the phone) and the API are on; one path, "phone", which
 /// only the relay's own user may publish to (random password per start) and only this PC may read.
 /// </summary>
 public static class MediaMtxConfig
@@ -50,7 +56,8 @@ public static class MediaMtxConfig
         sb.AppendLine($"rtspAddress: 127.0.0.1:{P(o.RtspPort)}");
         sb.AppendLine("rtmp: false");
         sb.AppendLine("hls: false");
-        sb.AppendLine("srt: false");
+        sb.AppendLine("srt: true");
+        sb.AppendLine($"srtAddress: 127.0.0.1:{P(o.SrtPort)}");
         sb.AppendLine("moq: false");
         sb.AppendLine("webrtc: true");
         sb.AppendLine($"webrtcAddress: 127.0.0.1:{P(o.WebRtcHttpPort)}");

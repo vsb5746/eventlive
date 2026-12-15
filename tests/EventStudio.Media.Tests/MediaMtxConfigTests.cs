@@ -13,10 +13,11 @@ public class MediaMtxConfigTests
         var yaml = Build();
         yaml.Should().Contain("apiAddress: 127.0.0.1:19997")
             .And.Contain("rtspAddress: 127.0.0.1:18554")
+            .And.Contain("srt: true").And.Contain("srtAddress: 127.0.0.1:18890") // D-110: FFmpeg reads here
             .And.Contain("webrtcAddress: 127.0.0.1:18889")
             .And.Contain("webrtcLocalUDPAddress: :8189")
             .And.Contain("webrtcLocalTCPAddress: :8189");
-        foreach (var off in new[] { "rtmp: false", "hls: false", "srt: false", "moq: false", "metrics: false", "pprof: false", "playback: false" })
+        foreach (var off in new[] { "rtmp: false", "hls: false", "moq: false", "metrics: false", "pprof: false", "playback: false" })
             yaml.Should().Contain(off);
         yaml.Should().Contain("webrtcICEServers2: []", "no outside STUN/TURN servers (NFR-08)");
     }

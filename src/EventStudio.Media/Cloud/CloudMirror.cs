@@ -361,18 +361,18 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
         var info = new FileInfo(playlistPath);
         var stamp = info.Exists ? (info.LastWriteTimeUtc, info.Length) : default;
         if (info.Exists && stamp == track.MirroredStamp) return false;
-        var text = ReadShared(playlistPath);
+        var text = SharedFile.ReadAllText(playlistPath);
         if (text is null) return false;
         if (text == track.SourcePlaylist) { track.MirroredStamp = stamp; return false; }
         lock (_lock) track.PendingSince ??= _time.GetUtcNow(); // D-102: each quality's own health
 
         var made = new List<DateTime>();
-        foreach (var (name, number) in Segments(text))
+        foreach (var (name, number) in EventStudio.Core.Media.LivePlaylist.Segments(text))
         {
             if (number <= track.LastSegment) continue;
             var file = Path.Combine(track.Dir, name);
             var written = File.GetLastWriteTimeUtc(file);
-            var bytes = ReadSharedBytes(file);
+            var bytes = SharedFile.ReadAllBytes(file);
             if (bytes is null)
             {
                 _logger.LogWarning("Cloud delivery: {File} is listed but missing; skipped", Path.GetRelativePath(run.Top.Dir, file));
@@ -413,7 +413,7 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
     /// </summary>
     private string? FindCopies(Run run, bool startLoops)
     {
-        var master = ReadShared(Path.Combine(run.Top.Dir, GuestRenditions.MasterName));
+        var master = SharedFile.ReadAllText(Path.Combine(run.Top.Dir, GuestRenditions.MasterName));
         if (master is null)
         {
             if (run.Copies.Count == 0 && !run.MasterUploaded) return null;
@@ -676,43 +676,6 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
             _status = s;
         }
         StatusChanged?.Invoke(s);
-    }
-
-    [GeneratedRegex(@"^seg_(\d{5,9})\.ts$")]
-    private static partial Regex SegmentName();
-
-    /// <summary>Chunk file names the playlist lists, in order, with their numbers.</summary>
-    internal static IEnumerable<(string Name, int Number)> Segments(string playlist)
-    {
-        foreach (var raw in playlist.Split('\n'))
-        {
-            var line = raw.Trim();
-            if (line.Length == 0 || line[0] == '#') continue;
-            var m = SegmentName().Match(line);
-            if (m.Success) yield return (line, int.Parse(m.Groups[1].ValueSpan, System.Globalization.CultureInfo.InvariantCulture));
-        }
-    }
-
-    private static string? ReadShared(string path)
-    {
-        var bytes = ReadSharedBytes(path);
-        return bytes is null ? null : Encoding.UTF8.GetString(bytes);
-    }
-
-    /// <summary>Reads a file FFmpeg may be replacing at the same moment; null when it is missing or busy.</summary>
-    private static byte[]? ReadSharedBytes(string path)
-    {
-        try
-        {
-            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            using var ms = new MemoryStream();
-            fs.CopyTo(ms);
-            return ms.ToArray();
-        }
-        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException or IOException or UnauthorizedAccessException)
-        {
-            return null;
-        }
     }
 
     internal static int ReadMarker(string dir)

@@ -3,11 +3,11 @@
 Update this file at the end of every piece of work, so the next chat knows where things stand. Newest state first.
 Rules: `docs/INSTRUCTIONS.md`. Reasons: `docs/DECISIONS.md`.
 
-_Last updated: 2026-12-15: 0.18.6 (master playlist health in the Studio, D-109) on a PR; 0.18.5 merged._
+_Last updated: 2026-12-15: 0.18.7 (review batch 1: phone read over SRT, restart reasons, background failures, D-110) on a PR; 0.18.6 merged._
 
 ## Where things stand
 
-**Version 0.17.2 is merged to `main`** (`release.yml` publishes it as GitHub Release `v0.17.2`). **0.18.5 is merged** (0.18.0 and 0.18.1 tested by the owner on 15 Dec); **0.18.6 (Studio shows a failing master playlist) is on a PR.**
+**Version 0.17.2 is merged to `main`** (`release.yml` publishes it as GitHub Release `v0.17.2`). **0.18.6 is merged** (0.18.0 and 0.18.1 tested by the owner on 15 Dec); **0.18.7 (review batch 1, D-110) is on a PR.** Review batches 2 (one start/pause/end service, session state under one lock, split StudioViewModel, App tests) and 3 (guest.js/camera.js unit tests, one playlist reader per folder) wait for the owner's go-ahead.
 
 | Area | State |
 |---|---|
@@ -34,6 +34,8 @@ _Last updated: 2026-12-15: 0.18.6 (master playlist health in the Studio, D-109) 
       gap after Go live (if a start gets no picture, a camera restart after about 8 s).
 - [ ] On a real iPhone, try the camera Controls menu and the edge-to-edge picture, upright and sideways. On an Android
       phone, check that Start camera goes full screen and Controls → Exit full screen works.
+- [ ] With 0.18.7: in the next phone test check that the log has no `Non-monotonic DTS` lines and the recording's
+      sound matches the picture all the way through (D-110).
 - [ ] Run a test at **720p** (Studio quality preset) to compare guest buffering with 1080p (see below).
 - [ ] Calendar reminder: the Azure client secret expires 24 months after it was made (CONTROL-PAGE-SETUP A3).
 
@@ -98,6 +100,7 @@ See `docs/CHANGELOG.md`. Recent:
 | 0.18.0 | Several guest qualities; phone weak-signal handling; frozen-guest fix |
 | 0.18.1 | Guest quality menu; cloud upload log |
 | 0.18.2 | Phone preview shown again when it freezes |
+| 0.18.7 | Phone read over SRT (sound in step); clear restart reasons; review batch 1 |
 | 0.18.3 | Qualities upload to the cloud at the same time |
 | 0.18.4 | Review fixes: per-quality cloud health, quicker retries, control-page auto-off |
 | 0.18.5 | Review round 2: rehearsal-safe auto-off, pinned FFmpeg, simpler cloud upload, 480p from 720p |
