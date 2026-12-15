@@ -487,7 +487,10 @@ public sealed class CloudMirrorTests : IDisposable
         WriteCopy("720p", 0);
         WriteCopy("480p", 0);
         mirror.Start(_event);
-        await Until(() => mirror.PlaylistUrl(_event)?.Contains(_uploads.Paths[0].Split('/')[1], StringComparison.Ordinal) == false);
+        // The qualities upload side by side (D-101), so the first upload isn't always the phone's own: wait for the
+        // master playlist's own folder.
+        var masterFolder = CloudMirror.PartKey(MemorySecrets.PathKey, _event, "master");
+        await Until(() => mirror.PlaylistUrl(_event)?.Contains(masterFolder, StringComparison.Ordinal) == true);
         var masterUrl = mirror.PlaylistUrl(_event);
 
         foreach (var pl in new[] { "", "720p", "480p" })
