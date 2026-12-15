@@ -3,11 +3,11 @@
 Update this file at the end of every piece of work, so the next chat knows where things stand. Newest state first.
 Rules: `docs/INSTRUCTIONS.md`. Reasons: `docs/DECISIONS.md`.
 
-_Last updated: 2026-12-15: phone preview watchdog (0.18.2, D-100) on a PR; 0.18.1 merged._
+_Last updated: 2026-12-15: qualities upload to the cloud at the same time (0.18.3, D-101) on a PR; 0.18.2 merged._
 
 ## Where things stand
 
-**Version 0.17.2 is merged to `main`** (`release.yml` publishes it as GitHub Release `v0.17.2`). **0.18.1 is merged** (0.18.0 and 0.18.1 tested by the owner on 15 Dec); **0.18.2 is on a PR.**
+**Version 0.17.2 is merged to `main`** (`release.yml` publishes it as GitHub Release `v0.17.2`). **0.18.2 is merged** (0.18.0 and 0.18.1 tested by the owner on 15 Dec); **0.18.3 is on a PR.**
 
 | Area | State |
 |---|---|
@@ -57,7 +57,8 @@ _Last updated: 2026-12-15: phone preview watchdog (0.18.2, D-100) on a PR; 0.18.
    The 0.18.1 test (15 Dec, 15:29–15:35) answered it: the phone and FFmpeg were fine, but each minute some chunks were
    in the cloud only 7.6–10.5 s after the PC made them (median 0.6–2.1 s), and the guest stalled at those times. The
    uploads run one at a time (now 3 qualities, ~8.5 Mbps, busy 41–65% of the time), so one slow upload (up to 4 s)
-   holds the rest back. **Proposed next:** upload the qualities in parallel and the phone's own quality first.
+   holds the rest back. 0.18.3 (D-101) uploads the qualities at the same time: check the next test's "worst" figure
+   (should stay under 6 s). If it doesn't, next is an independent upload loop per quality.
 2. A hint in Settings → Control page: "use the `…workers.dev` address" (D-091).
 3. Turn the `-10053` warning after "Stop camera pressed" into an information line, so the logs show only real
    problems.
@@ -85,3 +86,4 @@ See `docs/CHANGELOG.md`. Recent:
 | 0.18.0 | Several guest qualities; phone weak-signal handling; frozen-guest fix |
 | 0.18.1 | Guest quality menu; cloud upload log |
 | 0.18.2 | Phone preview shown again when it freezes |
+| 0.18.3 | Qualities upload to the cloud at the same time |
