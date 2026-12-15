@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.18.4 — 2026-12-15 — Review fixes: each quality's own cloud health, quicker upload retries, safe auto-off
+
+- **A quality that falls behind in the cloud is taken off the list:** each quality now has its own upload health. If
+  the 720p or 480p copy's uploads fail or fall more than 8 s behind, guests' players are no longer offered it (they
+  keep the others), the phone's light turns amber ("Cloud upload of 720p behind — guests get the other qualities"),
+  and the Studio's cloud line says so. It comes back once it has kept up for 30 s. The log names the quality that
+  fails.
+- **Quicker retries:** a chunk upload that hangs is given up after 6 s instead of 15 s and tried again at once.
+- **Auto-off (control page):** the control Worker can now turn the PC off after an hour with nothing live and no
+  event starting within 2 hours. It replaces Azure's fixed-time auto-shutdown, which could end an event running
+  late. To use it: deploy the new `tools/cloudflare/control-worker.js`, add a Cron Trigger (every 15 minutes), and
+  turn Azure's auto-shutdown off (docs/CONTROL-PAGE-SETUP.md, A6 and C6).
+
 ## 0.18.3 — 2026-12-15 — Fewer guest stalls: the qualities upload to the cloud at the same time
 
 - **Guest stalls from the cloud upload:** the 15 Dec test's new log lines showed that the PC uploaded one file at a

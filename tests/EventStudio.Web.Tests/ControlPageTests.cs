@@ -89,6 +89,12 @@ public sealed class ControlPageTests : IAsyncLifetime
         ok.GetProperty("studio").GetString().Should().Be("ready");
         ok.GetProperty("onAir").ValueKind.Should().Be(JsonValueKind.Null);
         ok.GetProperty("upcoming").GetInt32().Should().Be(1);
+        ok.GetProperty("nextStartsAt").ValueKind.Should().Be(JsonValueKind.Null, "D-103: the only event's planned time is over");
+        var soon = DateTime.UtcNow.AddHours(1);
+        soon = new DateTime(soon.Ticks - soon.Ticks % TimeSpan.TicksPerSecond, DateTimeKind.Utc);
+        await _events.CreateAsync(new LiveEvent { Title = "Party", StartsAtUtc = soon }, null, Ct);
+        (await Json(await Control(HttpMethod.Get, "/control/status"))).GetProperty("nextStartsAt").GetDateTime().ToUniversalTime()
+            .Should().Be(soon, "the control Worker keeps the PC on before it (auto-off)");
 
         _controlKey = null; // no control address in Settings
         (await Control(HttpMethod.Get, "/control/status")).StatusCode.Should().Be(HttpStatusCode.Unauthorized);

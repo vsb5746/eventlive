@@ -75,13 +75,12 @@ Write the values from A down somewhere private, such as a password manager. Neve
 
 Grant it on the VM, not on the resource group or subscription, so the key can never touch anything else.
 
-### A6. Daily auto-shutdown (recommended safety net)
-1. VM → **Operations** → **Auto-shutdown** → **On**.
-2. Pick a time after your latest event usually ends, e.g. 23:30 in your time zone.
-3. Save.
+### A6. Azure's daily auto-shutdown: leave it Off (D-103)
+VM → **Operations** → **Auto-shutdown** → **Off**. If you turned it on before, turn it off now.
 
-This turns the PC off even if you forget. Unlike "Stop" inside Windows, it also releases the PC, so it stops
-costing compute time.
+Azure turns the PC off at a fixed time even while an event is live, so an event running late would end for every
+guest. The control Worker's **auto-off** (step C6) does the same job safely: it turns the PC off only after an hour
+with nothing live and nothing about to start.
 
 The values you now have:
 
@@ -146,6 +145,17 @@ with Remote Desktop.
    - The PIN still applies inside it.
    - EventStudio's **Set PIN** and **Test** then need the Access app to bypass `/api/pin` and `/api/check`. Leave
      this out unless you want it.
+6. **Auto-off (D-103), so a forgotten PC doesn't keep costing money:**
+   - Worker → **Settings** → **Trigger Events** (or **Triggers**) → Add → **Cron Triggers** → `*/15 * * * *`
+     (every 15 minutes) → Add.
+   - Every 15 minutes the Worker checks the PC. It turns it off only once it has been idle for an hour:
+     - **Not idle:** an event is live or paused, or one is due to start within 2 hours, or is planned to be running
+       now (its start time plus its length). Any such check starts the hour over.
+     - **Idle:** nothing of the above, or EventStudio is not open.
+   - Optional variable `AUTO_OFF_MINUTES` (type **Text**): how long idle before turning off, default `60`. `0` turns
+     auto-off off.
+   - It works with EventStudio 0.18.4 or later (older ones don't send the next event's start time, so only events
+     that are live keep the PC on).
 
 ---
 
@@ -183,3 +193,6 @@ Every phone is signed out. If the PC is off, turn it on from the Azure portal fi
 
 **Turn off while an event is live:** the page names the event and asks again ("Turn off anyway"). The Worker also
 refuses to turn the PC off while an event is live unless you confirm.
+
+**Auto-off:** the Worker turns the PC off after an hour with nothing live and nothing starting within 2 hours (C6).
+Workers → `eventstudio-control` → **Logs** shows "auto-off: the PC was idle for … min; turning it off" when it does.

@@ -3,11 +3,11 @@
 Update this file at the end of every piece of work, so the next chat knows where things stand. Newest state first.
 Rules: `docs/INSTRUCTIONS.md`. Reasons: `docs/DECISIONS.md`.
 
-_Last updated: 2026-12-15: qualities upload to the cloud at the same time (0.18.3, D-101) on a PR; 0.18.2 merged._
+_Last updated: 2026-12-15: review fixes (0.18.4, D-102–D-104) on a PR; 0.18.3 merged._
 
 ## Where things stand
 
-**Version 0.17.2 is merged to `main`** (`release.yml` publishes it as GitHub Release `v0.17.2`). **0.18.2 is merged** (0.18.0 and 0.18.1 tested by the owner on 15 Dec); **0.18.3 is on a PR.**
+**Version 0.17.2 is merged to `main`** (`release.yml` publishes it as GitHub Release `v0.17.2`). **0.18.3 is merged** (0.18.0 and 0.18.1 tested by the owner on 15 Dec); **0.18.4 (review fixes) is on a PR.**
 
 | Area | State |
 |---|---|
@@ -21,6 +21,9 @@ _Last updated: 2026-12-15: qualities upload to the cloud at the same time (0.18.
 
 ## Waiting on the owner
 
+- [ ] **Auto-off (0.18.4, D-103):** deploy the new `tools/cloudflare/control-worker.js`, add a Cron Trigger
+      `*/15 * * * *` on the `eventstudio-control` Worker, and turn Azure's daily auto-shutdown **off**
+      (CONTROL-PAGE-SETUP A6, C6). Until then the PC is turned off only by hand or by Azure at its fixed time.
 - [ ] **Old Cloudflare account:** the move (D-094) was tested on 9 Dec and works. The owner deletes the old account's
       buckets, Workers, KV and DNS records when ready, and sends new guest links for events made before the move.
 - [ ] Test 0.18.1: on a guest page pick 1080p / 480p / Auto in the ⚙️ menu (also on an iPhone: the page switches
@@ -58,11 +61,14 @@ _Last updated: 2026-12-15: qualities upload to the cloud at the same time (0.18.
    in the cloud only 7.6–10.5 s after the PC made them (median 0.6–2.1 s), and the guest stalled at those times. The
    uploads run one at a time (now 3 qualities, ~8.5 Mbps, busy 41–65% of the time), so one slow upload (up to 4 s)
    holds the rest back. 0.18.3 (D-101) uploads the qualities at the same time: check the next test's "worst" figure
-   (should stay under 6 s). If it doesn't, next is an independent upload loop per quality.
+   (should stay under 6 s). 0.18.4 (D-102): also look for "upload of the … copy failed" and "… is N s behind;
+   guests no longer get it" lines; one quality dropping out often points at the PC's upload speed.
 2. A hint in Settings → Control page: "use the `…workers.dev` address" (D-091).
 3. Turn the `-10053` warning after "Stop camera pressed" into an information line, so the logs show only real
    problems.
 4. Real code-signing certificate (D-063: self-signed for now).
+5. Later option (review, D-104): run the Studio's media part (FFmpeg, MediaMTX, web server) as a Windows service so a
+   UI crash or a Windows sign-out can't stop a live event. A large change; only if that is ever seen.
 
 ## Not started from the spec (§15)
 
@@ -87,3 +93,4 @@ See `docs/CHANGELOG.md`. Recent:
 | 0.18.1 | Guest quality menu; cloud upload log |
 | 0.18.2 | Phone preview shown again when it freezes |
 | 0.18.3 | Qualities upload to the cloud at the same time |
+| 0.18.4 | Review fixes: per-quality cloud health, quicker retries, control-page auto-off |

@@ -22,6 +22,9 @@ public sealed record CloudMirrorStatus(
     CloudOffReason? OffReason = null)
 {
     public static readonly CloudMirrorStatus Off = new(false, true, null, 0, 0, null);
+
+    /// <summary>D-102: lower copies that fell behind and are left out of the cloud master playlist ("720p, 480p").</summary>
+    public string? CopiesBehind { get; init; }
 }
 
 /// <summary>
@@ -68,8 +71,17 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
     /// <summary>Guests are sent to the PC when a new playlist has waited this long without reaching the cloud.</summary>
     public TimeSpan UnhealthyAfter { get; set; } = TimeSpan.FromSeconds(12);
 
-    /// <summary>Delays between attempts of one upload.</summary>
-    public TimeSpan[] RetryDelays { get; set; } = [TimeSpan.FromMilliseconds(500), TimeSpan.FromSeconds(1)];
+    /// <summary>
+    /// D-102: a lower copy (D-097) whose new playlist has waited this long leaves the cloud master playlist, so guests stop
+    /// picking a quality that has stalled; it is listed again once it has kept up for <see cref="RecoverAfter"/>.
+    /// </summary>
+    public TimeSpan CopyBehindAfter { get; set; } = TimeSpan.FromSeconds(8);
+
+    /// <summary>
+    /// Delays between attempts of one upload. D-102: the first retry goes straight away (a request that timed out has
+    /// already waited its time limit), the second after a short pause.
+    /// </summary>
+    public TimeSpan[] RetryDelays { get; set; } = [TimeSpan.Zero, TimeSpan.FromMilliseconds(500)];
 
     /// <summary>
     /// While live the cloud playlist lists only the newest chunks (default 150 = 5 minutes, D-072): the full playlist grows to
@@ -167,7 +179,7 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
             return;
         }
         var dir = _paths.EventLiveDir(eventId);
-        var run = new Run(eventId, config, new Track(dir, EventKey(eventId), ReadMarker(dir))) { StatsSince = _time.GetUtcNow() };
+        var run = new Run(eventId, config, new Track("the phone's own quality", dir, EventKey(eventId), ReadMarker(dir))) { StatsSince = _time.GetUtcNow() };
         // Health also changes with time alone (a stuck upload): re-check every second, not only after each attempt.
         run.HealthTimer = new Timer(_ => Publish(run), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
         lock (_lock)
@@ -197,11 +209,12 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
             try
             {
                 await PassAsync(run, CancellationToken.None, copiesToo: true).ConfigureAwait(false);
-                done = run.Tracks().All(t => t.UploadedPlaylist?.Contains(HlsPlaylist.EndTag, StringComparison.Ordinal) == true);
+                // D-102: a copy that fell behind is left out of the replay's master playlist, so it does not hold it back.
+                lock (_lock) done = run.Tracks().Where(t => !t.Dropped).All(t => t.UploadedPlaylist?.Contains(HlsPlaylist.EndTag, StringComparison.Ordinal) == true);
             }
             catch (Exception ex) when (ex is HttpRequestException or IOException or TaskCanceledException)
             {
-                Fail(run, ex);
+                Fail(run, run.Top, ex);
             }
             if (!done) await Task.Delay(TimeSpan.FromSeconds(2), _time).ConfigureAwait(false);
         }
@@ -248,7 +261,7 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
             }
             catch (Exception ex) when (ex is HttpRequestException or IOException or TaskCanceledException)
             {
-                Fail(run, ex);
+                Fail(run, run.Top, ex); // the phone's own quality or the master playlist
             }
             if (run.Stopping) return;
             try
@@ -289,13 +302,9 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
         var now = _time.GetUtcNow();
         lock (_lock)
         {
-            run.PendingSince = null;
             run.Ready = run.Top.UploadedPlaylist is not null;
             run.LastUploadAt = now;
-            run.Failures = 0;
         }
-        if (run.LastError is not null) _logger.LogInformation("Cloud delivery: uploads work again");
-        run.LastError = null;
         Publish(run);
         if (now - run.StatsSince >= StatsEvery)
         {
@@ -316,7 +325,7 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
         var text = ReadShared(playlistPath);
         if (text is null) return false;
         if (text == track.SourcePlaylist) { track.MirroredStamp = stamp; return false; }
-        if (track == run.Top) lock (_lock) run.PendingSince ??= _time.GetUtcNow(); // health follows the phone's own
+        lock (_lock) track.PendingSince ??= _time.GetUtcNow(); // D-102: each quality's own health
 
         var made = new List<DateTime>();
         foreach (var (name, number) in Segments(text))
@@ -346,12 +355,18 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
         // D-099: guests can load a chunk once the playlist listing it is up: that is when it counts as "in the cloud".
         var listed = _time.GetUtcNow().UtcDateTime;
         foreach (var w in made) run.Stats.Behind((listed - w).TotalSeconds);
+        bool recovered;
         lock (_lock)
         {
             track.SourcePlaylist = text;
             track.MirroredStamp = stamp;
             track.UploadedPlaylist = upload;
+            track.PendingSince = null;
+            recovered = track.LastError is not null;
+            track.Failures = 0;
+            track.LastError = null;
         }
+        if (recovered) _logger.LogInformation("Cloud delivery: uploads of {Quality} work again", track.Label);
         return true;
     }
 
@@ -378,7 +393,7 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
             var name = uri.Split('/')[0];
             if (!GuestRenditions.AllNames.Contains(name) || run.Copies.ContainsKey(name)) continue;
             var dir = Path.Combine(run.Top.Dir, name);
-            var track = new Track(dir, PartKey(_pathKey, run.EventId, name), ReadMarker(dir));
+            var track = new Track($"the {name} copy", dir, PartKey(_pathKey, run.EventId, name), ReadMarker(dir));
             lock (_lock)
             {
                 run.Copies[name] = track;
@@ -409,7 +424,7 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
             }
             catch (Exception ex) when (ex is HttpRequestException or IOException or TaskCanceledException)
             {
-                Fail(run, ex);
+                Fail(run, track, ex);
             }
             if (run.Stopping) return;
             try
@@ -425,35 +440,63 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
 
     /// <summary>
     /// D-097: the master playlist, once every quality it lists is in the cloud; there it points to each quality's own
-    /// folder. True when it was uploaded.
+    /// folder. D-102: without the copies that fell behind (uploaded again when one drops out or comes back). True when it
+    /// was uploaded.
     /// </summary>
     private async Task<bool> MirrorMasterAsync(Run run, string? master, CancellationToken ct)
     {
-        if (master is null || master == run.MasterSource || run.Copies.Values.Any(c => c.UploadedPlaylist is null) || run.Top.UploadedPlaylist is null)
-            return false;
-        var lines = master.Split('\n').Select(l =>
+        if (master is null) return false;
+        string text;
+        int count;
+        lock (_lock)
         {
-            var line = l.Trim();
-            if (line.Length == 0 || line[0] == '#') return line;
-            var name = line.Split('/')[0];
-            var key = run.Copies.TryGetValue(name, out var c) ? c.Key : run.Top.Key; // "index.m3u8": the phone's own
-            return $"../{key}/{PipelineBuilder.PlaylistName}";
-        });
+            if (run.Top.UploadedPlaylist is null || run.Copies.Values.Any(c => !c.Dropped && c.UploadedPlaylist is null)) return false;
+            (text, count) = CloudMaster(run, master);
+        }
+        if (text == run.MasterSource) return false;
         await PutAsync(run, $"{PartKey(_pathKey, run.EventId, MasterPart)}/{PipelineBuilder.PlaylistName}",
-            Encoding.UTF8.GetBytes(string.Join('\n', lines)), "application/vnd.apple.mpegurl", ct).ConfigureAwait(false);
+            Encoding.UTF8.GetBytes(text), "application/vnd.apple.mpegurl", ct).ConfigureAwait(false);
         bool first;
         lock (_lock)
         {
             first = !run.MasterUploaded;
-            run.MasterSource = master;
+            run.MasterSource = text;
             run.MasterUploaded = true;
         }
         if (first)
         {
-            _logger.LogInformation("Cloud delivery: guests of event {EventId} can now choose between {Count} qualities", run.EventId, run.Copies.Count + 1);
+            _logger.LogInformation("Cloud delivery: guests of event {EventId} can now choose between {Count} qualities", run.EventId, count);
             UsableChanged?.Invoke(run.EventId); // new guests get the master playlist; tell those watching to re-check
         }
+        else
+        {
+            _logger.LogInformation("Cloud delivery: the master playlist of event {EventId} now lists {Count} qualities", run.EventId, count);
+        }
         return true;
+    }
+
+    /// <summary>The local master playlist as the cloud has it: each quality in its own folder, minus dropped copies.</summary>
+    private static (string Text, int Count) CloudMaster(Run run, string master)
+    {
+        var lines = new List<string>();
+        string? inf = null;
+        var count = 0;
+        foreach (var raw in master.Split('\n'))
+        {
+            var line = raw.Trim();
+            if (line.StartsWith("#EXT-X-STREAM-INF", StringComparison.Ordinal)) { inf = line; continue; }
+            if (line.Length == 0 || line[0] == '#') { lines.Add(line); continue; }
+            var name = line.Split('/')[0];
+            var copy = run.Copies.GetValueOrDefault(name);
+            if (copy is { Dropped: false } || (copy is null && name == PipelineBuilder.PlaylistName)) // "index.m3u8": the phone's own
+            {
+                if (inf is not null) lines.Add(inf);
+                lines.Add($"../{(copy ?? run.Top).Key}/{PipelineBuilder.PlaylistName}");
+                count++;
+            }
+            inf = null;
+        }
+        return (string.Join('\n', lines), count);
     }
 
     private async Task PutAsync(Run run, string objectKey, byte[] body, string contentType, CancellationToken ct)
@@ -496,21 +539,28 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
         }
     }
 
-    private void Fail(Run run, Exception ex)
+    private void Fail(Run run, Track track, Exception ex)
     {
         int failures;
-        lock (_lock) failures = ++run.Failures;
         var message = ex is HttpRequestException h ? h.Message : ex.GetType().Name + ": " + ex.Message;
+        lock (_lock)
+        {
+            failures = ++track.Failures; // D-102: a streak per quality — another quality's success no longer resets it
+            track.LastError = message;
+        }
         // Log the first failure of a streak and then every 20th, not one line every 250 ms.
         if (failures == 1 || failures % 20 == 0)
-            _logger.LogWarning("Cloud delivery: upload failed ({Count} in a row): {Message}", failures, message);
-        run.LastError = message;
+            _logger.LogWarning("Cloud delivery: upload of {Quality} failed ({Count} in a row): {Message}", track.Label, failures, message);
         Publish(run);
     }
 
     /// <summary>Time limits per upload request (D-074).</summary>
     public TimeSpan PlaylistTimeout { get; set; } = TimeSpan.FromSeconds(5);
-    public TimeSpan ChunkTimeout { get; set; } = TimeSpan.FromSeconds(15);
+    /// <summary>
+    /// D-102: 3 × the chunk length. A 2 s chunk that takes longer to upload is already making the cloud fall behind;
+    /// the 15 s it was gave a hung request ~46 s (3 attempts) before anyone noticed.
+    /// </summary>
+    public TimeSpan ChunkTimeout { get; set; } = TimeSpan.FromSeconds(6);
 
     /// <summary>
     /// D-074 (review F-11): after guests were moved to the PC, uploads must work this long before they move back. Every
@@ -518,25 +568,61 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
     /// </summary>
     public TimeSpan RecoverAfter { get; set; } = TimeSpan.FromSeconds(30);
 
-    private bool Healthy(Run r) => r.PendingSince is not { } since || _time.GetUtcNow() - since < UnhealthyAfter;
+    private bool Healthy(Run r) => r.Top.PendingSince is not { } since || _time.GetUtcNow() - since < UnhealthyAfter;
+
+    /// <summary>
+    /// D-102 (review): each lower copy on its own. One that is <see cref="CopyBehindAfter"/> behind is dropped from the
+    /// cloud master playlist (the main loop uploads it again without that copy); it comes back after keeping up for
+    /// <see cref="RecoverAfter"/>, so a copy that fails on and off does not change the list every few seconds. Guests
+    /// already on a dropped copy pick the new list up when their player starts again (it does when the picture stands
+    /// still, D-085). Returns the copies behind now ("720p, 480p"), or null. Called under the lock.
+    /// </summary>
+    private string? CheckCopies(Run run, DateTimeOffset now, List<string> log)
+    {
+        List<string>? behind = null;
+        foreach (var (name, copy) in run.Copies)
+        {
+            var late = copy.PendingSince is { } since && now - since >= CopyBehindAfter;
+            if (late)
+            {
+                copy.KeptUpSince = null;
+                (behind ??= []).Add(name);
+                if (copy.Dropped) continue;
+                copy.Dropped = true;
+                log.Add($"Cloud delivery: {copy.Label} is {(now - copy.PendingSince!.Value).TotalSeconds:0} s behind ({copy.Failures} failed uploads in a row); guests no longer get it");
+                continue;
+            }
+            copy.KeptUpSince ??= now;
+            if (copy.Dropped && now - copy.KeptUpSince >= RecoverAfter)
+            {
+                copy.Dropped = false;
+                log.Add($"Cloud delivery: {copy.Label} keeps up again; guests get it again");
+            }
+            else if (copy.Dropped) (behind ??= []).Add(name);
+        }
+        return behind is null ? null : string.Join(", ", behind);
+    }
 
     private void Publish(Run run)
     {
         CloudMirrorStatus s;
         bool usableChanged;
+        var log = new List<string>();
         lock (_lock)
         {
             if (_run != run) return;
             var healthy = Healthy(run);
             var now = _time.GetUtcNow();
+            var copiesBehind = CheckCopies(run, now, log);
             if (!healthy) run.HealthySince = null;
             else run.HealthySince ??= now;
             if (!healthy && run.Usable) run.MovedToPc = true;
-            s = new CloudMirrorStatus(true, healthy, run.LastUploadAt, run.Segments, run.Bytes, run.LastError);
+            s = new CloudMirrorStatus(true, healthy, run.LastUploadAt, run.Segments, run.Bytes, run.Top.LastError) { CopiesBehind = copiesBehind };
             var usable = run.Ready && healthy && (run.Usable || !run.MovedToPc || now - run.HealthySince >= RecoverAfter);
             usableChanged = usable != run.Usable;
             run.Usable = usable;
         }
+        foreach (var line in log) _logger.LogWarning("{Line}", line);
         SetStatus(s);
         if (usableChanged)
         {
@@ -643,8 +729,10 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
     public void Dispose() => _ = StopAsync();
 
     /// <summary>One quality's folder being mirrored: the phone's own, or a lower copy (D-097).</summary>
-    internal sealed class Track(string dir, string key, int lastSegment)
+    internal sealed class Track(string label, string dir, string key, int lastSegment)
     {
+        /// <summary>For the log: "the phone's own quality", "the 720p copy".</summary>
+        public string Label { get; } = label;
         public string Dir { get; } = dir;
         public string Key { get; } = key;
         public int LastSegment { get; set; } = lastSegment;
@@ -653,6 +741,13 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
         public string? UploadedPlaylist { get; set; }
         /// <summary>Time and size of the local playlist when <see cref="SourcePlaylist"/> was read from it.</summary>
         public (DateTime Written, long Length) MirroredStamp { get; set; }
+        /// <summary>D-102: this quality's own health — a new playlist waiting since then, its failure streak and error.</summary>
+        public DateTimeOffset? PendingSince { get; set; }
+        public int Failures { get; set; }
+        public string? LastError { get; set; }
+        /// <summary>D-102: a lower copy left out of the cloud master playlist, and since when it has kept up.</summary>
+        public bool Dropped { get; set; }
+        public DateTimeOffset? KeptUpSince { get; set; }
     }
 
     /// <summary>One event being uploaded.</summary>
@@ -662,7 +757,7 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
         public Guid EventId { get; } = eventId;
         public CloudDeliveryConfig Config { get; } = config;
         public Track Top { get; } = top;
-        /// <summary>D-097: lower copies by folder name, the local master playlist last uploaded, and whether it is up.</summary>
+        /// <summary>D-097: lower copies by folder name, the master playlist last uploaded (as the cloud has it), and whether it is up.</summary>
         public Dictionary<string, Track> Copies { get; } = [];
         /// <summary>D-101: each copy's own upload loop.</summary>
         public List<Task> CopyLoops { get; } = [];
@@ -674,16 +769,13 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
         /// <summary>Uploads have worked since then (null while failing); guests were moved to the PC at least once.</summary>
         public DateTimeOffset? HealthySince { get; set; }
         public bool MovedToPc { get; set; }
-        public DateTimeOffset? PendingSince { get; set; }
         public DateTimeOffset? LastUploadAt { get; set; }
         public bool Ready { get; set; }
-        public int Failures { get; set; }
         public int Segments { get; set; }
         public long Bytes; // D-101: added to by the qualities' uploads at the same time (Interlocked)
         /// <summary>D-099: the uploads since <see cref="StatsSince"/>, logged once a minute.</summary>
         public UploadStats Stats { get; } = new();
         public DateTimeOffset StatsSince { get; set; }
-        public string? LastError { get; set; }
         public Task? Loop { get; set; }
         public CancellationToken Token => _cts.Token;
         /// <summary>Set by <see cref="StopAfterPassAsync"/>: the loop ends after the pass it is in.</summary>

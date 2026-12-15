@@ -30,6 +30,12 @@ public class StreamHealthTests
         Light(pc: Flowing with { CloudUploading = null }).Level.Should().Be("green", "cloud delivery off");
     }
 
+    [Fact]
+    public void Amber_when_a_lower_copy_falls_behind_in_the_cloud() =>
+        // D-102: the phone's own quality still reaches guests from the cloud, but one choice is gone.
+        Light(pc: Flowing with { CloudCopiesBehind = "720p" })
+            .Should().Be(new HealthLight("amber", "Cloud upload of 720p behind — guests get the other qualities"));
+
     [Theory]
     [InlineData(EventState.Paused, true, true, false, true, 4, 0, "Paused — guests see “We'll be right back”")]
     [InlineData(EventState.Live, true, true, true, true, 4, 0, "The stream is restarting")]

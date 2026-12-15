@@ -5,11 +5,13 @@
 // script and its style are served by this Worker (strict CSP: no inline script or style, nothing from elsewhere).
 //
 // Bindings (Workers → Settings → Variables and Secrets / Bindings):
-//   CONTROL               KV namespace: the PIN's hash and failed sign-in counters. Nothing else.
+//   CONTROL               KV namespace: the PIN's hash, failed sign-in counters, and since when the PC is idle (D-103).
 //   CONTROL_KEY           secret: the control key from EventStudio Settings → Control page → Copy control key.
 //   AZURE_CLIENT_SECRET   secret: the app registration's client secret.
 //   AZURE_TENANT_ID, AZURE_CLIENT_ID, AZURE_SUBSCRIPTION_ID, AZURE_RESOURCE_GROUP, AZURE_VM_NAME: text variables.
 //   STUDIO_URL            text variable: the PC's public address, e.g. https://live.mayilabel.com
+//   AUTO_OFF_MINUTES      optional text variable (D-103): turn the PC off after it has been idle this long (default 60;
+//                         "0" turns this off). Runs only with a Cron Trigger on this Worker, e.g. every 15 minutes.
 //
 // The Azure app registration may only read, start and deallocate that one VM (a custom role scoped to the VM).
 
@@ -20,6 +22,8 @@ const PBKDF2_ITERATIONS = 100000; // the most Workers allow
 const FAILS_PER_IP = 5, FAILS_PER_IP_TTL = 15 * 60; // 5 wrong PINs from one address → 15 min wait
 const FAILS_ALL = 30, FAILS_ALL_TTL = 60 * 60; // 30 wrong PINs in total → 1 hour wait for everyone
 const AZURE_API = '2024-07-01';
+const AUTO_OFF_MINUTES = 60; // D-103: idle this long → the PC is turned off
+const STARTS_SOON_MINUTES = 120; // an event starting within 2 hours keeps the PC on
 
 export default {
   async fetch(request, env) {
@@ -31,7 +35,52 @@ export default {
       return withHeaders(json({ error: 'Something went wrong. Try again in a moment.' }, 500));
     }
   },
+  // D-103 (review): replaces Azure's fixed daily auto-shutdown, which could end an event running late.
+  async scheduled(controller, env, ctx) {
+    ctx.waitUntil(autoOff(env, controller.scheduledTime).catch((err) => console.log('auto-off error', err && err.stack || String(err))));
+  },
 };
+
+// ---------------------------------------------------------------- auto-off (D-103)
+
+/**
+ * Turns the PC off once it has been idle for AUTO_OFF_MINUTES: running, nothing live or paused, and no event starting
+ * within 2 hours (or planned to be running now). Each check that finds it busy starts the wait over, so a late
+ * event, a test before an event or a busy evening is never cut. EventStudio not answering counts as idle (closed, or
+ * the PC still starting): it can't be serving guests then, and that is when the PC most often gets forgotten.
+ * Returns what it did, for the log and the tests.
+ */
+async function autoOff(env, now = Date.now()) {
+  const minutes = env.AUTO_OFF_MINUTES === undefined || env.AUTO_OFF_MINUTES === '' ? AUTO_OFF_MINUTES : Number(env.AUTO_OFF_MINUTES);
+  if (!(minutes > 0)) return 'disabled';
+  const view = await azure(env, 'GET', '/instanceView');
+  const power = ((view.statuses || []).map((s) => s.code || '').find((c) => c.startsWith('PowerState/')) || '').slice('PowerState/'.length);
+  if (power !== 'running') {
+    await env.CONTROL.delete('idle-since');
+    return 'not running';
+  }
+  const studio = await studioStatus(env, null); // no page address: the PC keeps the one the page last sent
+  const busy = studio && (studio.onAir || startsSoon(studio.nextStartsAt, now));
+  if (busy) {
+    await env.CONTROL.delete('idle-since');
+    return 'busy';
+  }
+  const since = Number(await env.CONTROL.get('idle-since')) || 0;
+  if (!since) {
+    await env.CONTROL.put('idle-since', String(now));
+    return 'idle';
+  }
+  if (now - since < minutes * 60000) return 'idle';
+  console.log(`auto-off: the PC was idle for ${Math.round((now - since) / 60000)} min; turning it off`);
+  await azure(env, 'POST', '/deallocate');
+  await env.CONTROL.delete('idle-since');
+  return 'turned off';
+}
+
+function startsSoon(nextStartsAt, now) {
+  const at = Date.parse(nextStartsAt || '');
+  return Number.isFinite(at) && at - now < STARTS_SOON_MINUTES * 60000;
+}
 
 async function route(request, env) {
   const url = new URL(request.url);
@@ -209,7 +258,8 @@ async function studioStatus(env, url) {
 
 async function studioFetch(env, url, method, path, body) {
   try {
-    const headers = { Authorization: 'Bearer ' + env.CONTROL_KEY, 'X-Control-Home': url.origin };
+    const headers = { Authorization: 'Bearer ' + env.CONTROL_KEY };
+    if (url) headers['X-Control-Home'] = url.origin;
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     return await fetch(new URL(path, env.STUDIO_URL), {
       method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(10000),
@@ -1040,4 +1090,4 @@ const MANIFEST = JSON.stringify({
 });
 
 // For tests (node --test tools/cloudflare/control-worker.test.mjs).
-export const _test = { route, pinHash, b64url, unb64url, resetAzureToken: () => { azureToken = null; } };
+export const _test = { route, autoOff, pinHash, b64url, unb64url, resetAzureToken: () => { azureToken = null; } };

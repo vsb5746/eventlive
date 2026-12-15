@@ -8,7 +8,8 @@ namespace EventStudio.Core.Media;
 /// <param name="CloudUploading">Cloud delivery: chunks are uploading and guests use the cloud; false: guests were moved to
 /// the PC because uploads fail or lag; null: cloud delivery is off.</param>
 /// <param name="Starting">FFmpeg has just started and is waiting for its first frame (after Go Live or a restart).</param>
-public sealed record PcStreamHealth(bool VideoArriving, bool Restarting, bool? CloudUploading, bool Starting = false);
+/// <param name="CloudCopiesBehind">D-102: lower copies whose cloud upload fell behind ("720p"); guests get the others.</param>
+public sealed record PcStreamHealth(bool VideoArriving, bool Restarting, bool? CloudUploading, bool Starting = false, string? CloudCopiesBehind = null);
 
 /// <summary>Guests' players (D-085 state machine): how many have the page in front of them, and how many of those are
 /// buffering or recovering right now.</summary>
@@ -55,6 +56,7 @@ public static class StreamHealth
         if (state == EventState.Paused) return new(Amber, "Paused — guests see “We'll be right back”");
         if (pc.Restarting) return new(Amber, "The stream is restarting");
         if (pc.CloudUploading == false) return new(Amber, "Cloud upload behind — guests watch from the PC");
+        if (pc.CloudCopiesBehind is { } copies) return new(Amber, $"Cloud upload of {copies} behind — guests get the other qualities");
         if (guests.Buffering > 0 && guests.Buffering * 3 >= guests.Watching)
             return new(Amber, guests.Watching == 1 ? "The only guest watching is buffering" : $"{guests.Buffering} of {guests.Watching} guests buffering");
         return new(Green, guests.Watching switch
