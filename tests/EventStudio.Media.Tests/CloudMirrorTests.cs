@@ -40,7 +40,27 @@ public sealed class CloudMirrorTests : IDisposable
         // Atomic replace like FFmpeg's: the mirror must never see a half-written playlist (CI caught that race).
         var tmp = Path.Combine(Dir, PipelineBuilder.PlaylistName + ".tmp");
         File.WriteAllText(tmp, pl.ToString());
-        File.Move(tmp, Path.Combine(Dir, PipelineBuilder.PlaylistName), overwrite: true);
+        Replace(tmp, Path.Combine(Dir, PipelineBuilder.PlaylistName));
+    }
+
+    /// <summary>
+    /// Windows refuses to replace a file while the mirror has it open for its (short) read: try again, as the next
+    /// playlist FFmpeg writes would.
+    /// </summary>
+    private static void Replace(string tmp, string target)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                File.Move(tmp, target, overwrite: true);
+                return;
+            }
+            catch (Exception ex) when (ex is UnauthorizedAccessException or IOException && attempt < 50)
+            {
+                Thread.Sleep(10);
+            }
+        }
     }
 
     private static async Task Until(Func<bool> condition)
@@ -259,7 +279,7 @@ public sealed class CloudMirrorTests : IDisposable
             pl.Append("#EXTINF:2.000000,\n").Append(seg).Append('\n');
         }
         File.WriteAllText(Path.Combine(dir, PipelineBuilder.PlaylistName + ".tmp"), pl.ToString());
-        File.Move(Path.Combine(dir, PipelineBuilder.PlaylistName + ".tmp"), Path.Combine(dir, PipelineBuilder.PlaylistName), overwrite: true);
+        Replace(Path.Combine(dir, PipelineBuilder.PlaylistName + ".tmp"), Path.Combine(dir, PipelineBuilder.PlaylistName));
     }
 
     private void WriteMaster() => File.WriteAllText(Path.Combine(Dir, GuestRenditions.MasterName),
