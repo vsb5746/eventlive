@@ -353,6 +353,76 @@ public sealed class CloudMirrorTests : IDisposable
     }
 
     [Fact]
+    public async Task A_copy_that_falls_behind_leaves_the_cloud_master_and_comes_back_once_it_keeps_up()
+    {
+        // D-102 (review): each quality has its own health. Failing 720p uploads used to go unnoticed (only the phone's own
+        // quality was watched, and its successes reset the shared failure count); guests on 720p stalled.
+        using var mirror = NewMirror();
+        mirror.CopyBehindAfter = TimeSpan.FromMilliseconds(300);
+        mirror.RecoverAfter = TimeSpan.FromMilliseconds(500);
+        WriteSegments(0);
+        WriteMaster();
+        WriteCopy("720p", 0);
+        WriteCopy("480p", 0);
+        mirror.Start(_event);
+        var masterFolder = CloudMirror.PartKey(MemorySecrets.PathKey, _event, "master");
+        var copy720 = CloudMirror.PartKey(MemorySecrets.PathKey, _event, "720p");
+        string[] Masters() { var (p, b) = _uploads.Snapshot(); return [.. b.Where((_, k) => p[k] == $"/{masterFolder}/index.m3u8")]; }
+        await Until(() => Masters().Length == 1);
+        Masters()[0].Should().Contain(copy720);
+
+        _uploads.FailWhen = path => path.StartsWith($"/{copy720}/", StringComparison.Ordinal);
+        WriteCopy("720p", 0, 1);
+        WriteSegments(0, 1);
+        await Until(() => mirror.Status.CopiesBehind == "720p");
+        await Until(() => Masters().Length == 2);
+        GuestRenditions.Uris(Masters()[1]).Should().HaveCount(2).And.NotContain(u => u.Contains(copy720, StringComparison.Ordinal));
+        Masters()[1].Should().NotContain("RESOLUTION=1280x720", "its #EXT-X-STREAM-INF line goes too");
+        mirror.Status.Healthy.Should().BeTrue("the phone's own quality is fine: guests stay on the cloud");
+        mirror.PlaylistUrl(_event).Should().Contain(masterFolder);
+
+        _uploads.FailWhen = null;
+        await Until(() => Masters().Length == 3);
+        Masters()[2].Should().Contain(copy720).And.Contain("RESOLUTION=1280x720");
+        mirror.Status.CopiesBehind.Should().BeNull();
+        await mirror.StopAsync();
+    }
+
+    [Fact]
+    public async Task A_copy_failing_on_its_own_keeps_its_own_failure_streak()
+    {
+        // D-102: the phone's own quality uploading fine no longer resets the copy's count, so the log shows the streak.
+        var log = new ListLogger();
+        using var mirror = new CloudMirror(new HttpClient(_uploads), _paths, new MemorySecrets(), () => _config, TimeProvider.System, log)
+        {
+            PollInterval = TimeSpan.FromMilliseconds(20),
+            RetryDelays = [],
+        };
+        var copy480 = CloudMirror.PartKey(MemorySecrets.PathKey, _event, "480p");
+        _uploads.FailWhen = path => path.StartsWith($"/{copy480}/", StringComparison.Ordinal);
+        WriteSegments(0);
+        WriteMaster();
+        WriteCopy("720p", 0);
+        WriteCopy("480p", 0);
+        mirror.Start(_event);
+        for (var n = 1; n <= 25; n++) WriteSegments([.. Enumerable.Range(0, n + 1)]);
+        await Until(() => log.Lines.Any(l => l.Contains("upload of the 480p copy failed (20 in a row)", StringComparison.Ordinal)));
+        log.Lines.Should().NotContain(l => l.Contains("the phone's own quality failed", StringComparison.Ordinal));
+        await mirror.StopAsync();
+    }
+
+    [Fact]
+    public void Uploads_give_up_on_a_hung_chunk_within_seconds()
+    {
+        // D-102 (review): 3 × the 2 s chunk length per attempt, the first retry at once — ~12.5 s for all three attempts
+        // instead of ~46 s, inside the 12 s + buffer guests can wait.
+        using var mirror = new CloudMirror(new HttpClient(_uploads), _paths, new MemorySecrets(), () => _config, TimeProvider.System,
+            NullLogger<CloudMirror>.Instance);
+        mirror.ChunkTimeout.Should().Be(TimeSpan.FromSeconds(6));
+        mirror.RetryDelays.Should().Equal(TimeSpan.Zero, TimeSpan.FromMilliseconds(500));
+    }
+
+    [Fact]
     public async Task The_replay_with_copies_is_finished_only_when_every_quality_has_ended()
     {
         using var mirror = NewMirror();
@@ -515,6 +585,8 @@ public sealed class CloudMirrorTests : IDisposable
         public List<string?> Auth { get; } = [];
         public List<string?> Types { get; } = [];
         public HttpStatusCode? Fail { get; set; }
+        /// <summary>Uploads to paths this matches fail (503): one quality's uploads failing on their own.</summary>
+        public Func<string, bool>? FailWhen { get; set; }
         /// <summary>Uploads to paths this matches wait for <see cref="Gate"/> (a slow connection for one quality).</summary>
         public Func<string, bool>? Hold { get; set; }
         public Task Gate { get; set; } = Task.CompletedTask;
@@ -528,6 +600,7 @@ public sealed class CloudMirrorTests : IDisposable
         {
             request.RequestUri!.Host.Should().Be("up.example.test");
             if (Fail is { } f) return new HttpResponseMessage(f);
+            if (FailWhen?.Invoke(request.RequestUri.AbsolutePath) == true) return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
             if (request.Method == HttpMethod.Delete)
             {
                 lock (_lock) Deletes.Add(request.RequestUri.AbsolutePath);
@@ -563,7 +636,7 @@ public sealed class CloudMirrorTests : IDisposable
 
     private sealed class MemorySecrets : ISecretStore
     {
-        private static readonly byte[] PathKey = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
+        public static readonly byte[] PathKey = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
         public byte[] GetOrCreate(string name, Func<byte[]> create) => PathKey; // same key across "restarts" in a test
         public void Set(string name, byte[] value) { }
     }

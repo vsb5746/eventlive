@@ -674,7 +674,8 @@ public sealed partial class StudioViewModel : ObservableObject
             return $"⚠️ Cloud uploads are failing — new guests watch from this PC (limited by your upload). {s.LastError}";
         if (s.LastUploadAt is not { } last) return "☁️ Cloud delivery: starting the first upload…";
         var ago = Math.Max(0, (now - last).TotalSeconds);
-        return $"☁️ Guests watch from the cloud   ·   last upload {ago:0}s ago   ·   {s.SegmentsUploaded} chunks, {s.BytesUploaded / 1e6:0} MB uploaded";
+        var behind = s.CopiesBehind is { } c ? $"   ·   ⚠️ {c} upload behind — guests get the other qualities" : "";
+        return $"☁️ Guests watch from the cloud   ·   last upload {ago:0}s ago   ·   {s.SegmentsUploaded} chunks, {s.BytesUploaded / 1e6:0} MB uploaded{behind}";
     }
 
     private void OnLevels(AudioLevels l) => _ui.BeginInvoke(DispatcherPriority.Background, () =>

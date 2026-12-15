@@ -71,14 +71,18 @@ public static class ControlEndpoints
         api.MapGet("/status", async (EventService events, CancellationToken ct) =>
         {
             var onAir = await events.GetOnAirAsync(ct);
-            var upcoming = (await events.ListAsync(EventFilter.All, null, ct))
-                .Count(e => e.State is EventState.Draft or EventState.Scheduled);
+            var waiting = (await events.ListAsync(EventFilter.All, null, ct))
+                .Where(e => e.State is EventState.Draft or EventState.Scheduled).ToList();
             return Results.Json(new
             {
                 studio = "ready",
                 version = typeof(ControlEndpoints).Assembly.GetName().Version?.ToString(3),
                 onAir = onAir is null ? null : new { title = onAir.Title, state = onAir.State.ToString().ToLowerInvariant() },
-                upcoming,
+                upcoming = waiting.Count,
+                // D-103: the control Worker's auto-off keeps the PC on while an event is about to start or planned to be
+                // running now (one past its planned end is no reason to stay on).
+                nextStartsAt = waiting.Where(e => e.StartsAtUtc.AddMinutes(e.DurationMin) > DateTime.UtcNow)
+                    .Select(e => (DateTime?)DateTime.SpecifyKind(e.StartsAtUtc, DateTimeKind.Utc)).Min(),
             });
         });
 

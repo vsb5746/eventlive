@@ -35,7 +35,7 @@ beforeEach(() => {
     }
     if (u.startsWith('https://live.example.com/')) {
       assert.equal(opts.headers.Authorization, 'Bearer ' + KEY);
-      assert.equal(opts.headers['X-Control-Home'], ORIGIN);
+      assert.ok([ORIGIN, undefined].includes(opts.headers['X-Control-Home']), 'the page address, or none from the Cron Trigger');
       if (!studio) throw new TypeError('fetch failed');
       pcCalls.push({ method: opts.method, path: new URL(u).pathname, body: opts.body ? JSON.parse(opts.body) : undefined });
       if (u.endsWith('/control/events') && opts.method === 'GET') return Response.json({ events: [{ id: EID, title: 'Wedding' }] });
@@ -147,4 +147,53 @@ test('a missing Azure setting is named on the page', async () => {
   const r = await worker.fetch(new Request(ORIGIN + '/api/status', { headers: { Cookie: cookie } }), e);
   assert.equal(r.status, 500);
   assert.match((await r.json()).error, /AZURE_VM_NAME/);
+});
+
+test('auto-off (D-103): turns the PC off only after an hour idle, never while live or before an event', async () => {
+  const { autoOff } = _test;
+  const e = env();
+  const t0 = Date.parse('2026-12-15T10:00:00Z'), min = 60000;
+  const offs = () => calls.filter((c) => c.includes('/deallocate')).length;
+
+  assert.equal(await autoOff(e, t0), 'not running');
+  power = 'running';
+  studio = { studio: 'ready', onAir: { title: 'Wedding', state: 'live' }, nextStartsAt: null };
+  assert.equal(await autoOff(e, t0), 'busy');
+  assert.equal(await autoOff(e, t0 + 5 * 60 * min), 'busy', 'an event running hours late is never cut');
+
+  studio = { studio: 'ready', onAir: null, nextStartsAt: new Date(t0 + 90 * min).toISOString() };
+  assert.equal(await autoOff(e, t0), 'busy', 'an event starts within 2 hours');
+
+  studio = { studio: 'ready', onAir: null, nextStartsAt: null };
+  assert.equal(await autoOff(e, t0), 'idle');
+  assert.equal(await autoOff(e, t0 + 45 * min), 'idle');
+  studio.onAir = { title: 'Test', state: 'paused' };
+  assert.equal(await autoOff(e, t0 + 50 * min), 'busy', 'paused counts as on air and starts the wait over');
+  studio.onAir = null;
+  assert.equal(await autoOff(e, t0 + 55 * min), 'idle');
+  assert.equal(await autoOff(e, t0 + 110 * min), 'idle', 'only 55 minutes idle since the pause');
+  assert.equal(offs(), 0);
+  assert.equal(await autoOff(e, t0 + 115 * min), 'turned off');
+  assert.equal(offs(), 1);
+  assert.equal(kv.has('idle-since'), false);
+
+  studio = { studio: 'ready', onAir: null, upcoming: 0 }; // EventStudio before 0.18.4: no nextStartsAt
+  assert.equal(await autoOff(e, t0), 'busy', 'an older EventStudio cannot say an event is about to start');
+
+  studio = null; // EventStudio closed: counts as idle
+  assert.equal(await autoOff(e, t0), 'idle');
+  assert.equal(await autoOff(e, t0 + 60 * min), 'turned off');
+
+  assert.equal(await autoOff({ ...e, AUTO_OFF_MINUTES: '0' }, t0), 'disabled');
+  kv.delete('idle-since');
+  assert.equal(await autoOff({ ...e, AUTO_OFF_MINUTES: '15' }, t0), 'idle');
+  assert.equal(await autoOff({ ...e, AUTO_OFF_MINUTES: '15' }, t0 + 15 * min), 'turned off');
+});
+
+test('the Cron Trigger runs auto-off', async () => {
+  power = 'running';
+  let job;
+  await worker.scheduled({ scheduledTime: Date.now() }, env(), { waitUntil: (p) => { job = p; } });
+  await job;
+  assert.ok(kv.has('idle-since'), 'the first idle check is remembered');
 });
