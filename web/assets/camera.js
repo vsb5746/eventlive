@@ -741,21 +741,58 @@
   // iPhone Safari can stop drawing the live preview after the page re-lays out (turning the phone): the camera and the
   // stream carry on, only the preview freezes. Hand it its stream again after each turn (no effect on what is sent).
   var kickTimer = null, lastWide = window.innerWidth > window.innerHeight;
+  function showPreviewAgain() {
+    var v = $('preview'), src = v.srcObject;
+    if (!src) return;
+    v.srcObject = null;
+    v.srcObject = src;
+    var p = v.play();
+    if (p && p.catch) p.catch(function () { /* autoplay: muted + playsinline, retried by the watchdog below */ });
+  }
   function kickPreview() {
     var wide = window.innerWidth > window.innerHeight;
     if (wide === lastWide) return; // Safari also fires resize when its address bar shows/hides: only real turns count
     lastWide = wide;
     clearTimeout(kickTimer);
-    kickTimer = setTimeout(function () {
-      var v = $('preview'), src = v.srcObject;
-      if (!src) return;
-      v.srcObject = null;
-      v.srcObject = src;
-      var p = v.play();
-      if (p && p.catch) p.catch(function () { /* autoplay: muted + playsinline, retried on next turn */ });
-    }, 300);
+    kickTimer = setTimeout(showPreviewAgain, 300);
     if (document.body.classList.contains('immersive')) showUi();
   }
+
+  // D-100: the preview can also stop drawing without a turn: in the 15 Dec test it stood still right after the camera
+  // started while the video went on to the PC and guests (a camera restart fixed it). Watch the frames the preview
+  // actually draws (requestVideoFrameCallback, Safari 15.4+); when none came for 2.5 s while the camera is running,
+  // hand the preview its stream again, as after a turn. Only the preview: what is sent doesn't change. After 3 tries in
+  // a row with still no frame (a browser that doesn't report them), it waits for a frame before trying again.
+  var preview = $('preview'), lastFrameAt = Date.now(), frameWatch = 0, stillTries = 0, previewFixes = 0;
+  function watchFrames() {
+    if (!preview.requestVideoFrameCallback) return;
+    var mine = ++frameWatch;
+    preview.requestVideoFrameCallback(function drawn() {
+      if (mine !== frameWatch) return;
+      lastFrameAt = Date.now();
+      stillTries = 0;
+      preview.requestVideoFrameCallback(drawn);
+    });
+  }
+  function previewShouldMove() {
+    var t = currentVideo();
+    return !!preview.srcObject && !!t && t.readyState === 'live' && !t.muted && !document.hidden && !changing;
+  }
+  setInterval(function () {
+    if (!preview.requestVideoFrameCallback || !previewShouldMove() || stillTries >= 3) {
+      if (!previewShouldMove()) lastFrameAt = Date.now();
+      return;
+    }
+    if (Date.now() - lastFrameAt < 2500) return;
+    stillTries++;
+    previewFixes++;
+    if (previewFixes <= 5) report('info: the phone\'s own preview stood still for ' + Math.round((Date.now() - lastFrameAt) / 1000) + ' s; shown again (the video to the PC was not affected)');
+    lastFrameAt = Date.now();
+    showPreviewAgain();
+    watchFrames();
+  }, 1000);
+  watchFrames();
+  window.esPreviewFixes = function () { return previewFixes; }; // read by the E2E test
   window.addEventListener('orientationchange', kickPreview);
   if (screen.orientation && screen.orientation.addEventListener) screen.orientation.addEventListener('change', kickPreview);
   window.addEventListener('resize', kickPreview);
