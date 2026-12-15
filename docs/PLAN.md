@@ -21,9 +21,10 @@ _Last updated: 2026-12-15: review fixes (0.18.4, D-102–D-104) on a PR; 0.18.3 
 
 ## Waiting on the owner
 
-- [ ] **Auto-off (0.18.4, D-103):** deploy the new `tools/cloudflare/control-worker.js`, add a Cron Trigger
-      `*/15 * * * *` on the `eventstudio-control` Worker, and turn Azure's daily auto-shutdown **off**
-      (CONTROL-PAGE-SETUP A6, C6). Until then the PC is turned off only by hand or by Azure at its fixed time.
+- [ ] **Auto-off (0.18.4, D-103):** the new control Worker and its Cron Trigger (`*/15 * * * *`) were deployed on
+      15 Dec with the owner's approval. Left for the owner: turn Azure's daily auto-shutdown **off** (CONTROL-PAGE-SETUP
+      A6; no access from here), and install 0.18.4 on the PC. Until then the Worker leaves the PC on while EventStudio
+      is open (an older one doesn't say when the next event starts), and turns it off an hour after EventStudio closes.
 - [ ] **Old Cloudflare account:** the move (D-094) was tested on 9 Dec and works. The owner deletes the old account's
       buckets, Workers, KV and DNS records when ready, and sends new guest links for events made before the move.
 - [ ] Test 0.18.1: on a guest page pick 1080p / 480p / Auto in the ⚙️ menu (also on an iPhone: the page switches
