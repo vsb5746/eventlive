@@ -30,10 +30,23 @@ public sealed record PinRequest(string? Pin);
 /// <summary>§12.1 guest routes. Unknown/unauthorised requests get the same 404 as non-existent events.</summary>
 internal static partial class GuestEndpoints
 {
-    [GeneratedRegex(@"^(index\.m3u8|seg_\d{5,9}\.ts)$")]
+    [GeneratedRegex(@"^(index\.m3u8|master\.m3u8|seg_\d{5,9}\.ts)$")]
     private static partial Regex AllowedMediaFile();
 
     internal static bool IsAllowedMediaFile(string name) => AllowedMediaFile().IsMatch(name);
+
+    /// <summary>D-097: a file of a lower copy for guests (its own playlist and chunks; not a master playlist).</summary>
+    internal static bool IsAllowedCopyFile(string copy, string name) =>
+        GuestRenditions.AllNames.Contains(copy) && name != GuestRenditions.MasterName && AllowedMediaFile().IsMatch(name);
+
+    /// <summary>
+    /// The PC's address of the event's video for guests: the master playlist when the PC makes lower copies (D-097),
+    /// so each guest's player picks the quality its connection can carry; otherwise the phone's own playlist.
+    /// </summary>
+    internal static string LocalMediaUrl(Guid eventId, AppPaths paths) =>
+        File.Exists(Path.Combine(paths.EventLiveDir(eventId), GuestRenditions.MasterName))
+            ? $"/media/{eventId:N}/live/{GuestRenditions.MasterName}"
+            : $"/media/{eventId:N}/live/index.m3u8";
 
     public static void MapGuestEndpoints(this IEndpointRouteBuilder app, WebServerOptions options)
     {
@@ -64,7 +77,7 @@ internal static partial class GuestEndpoints
         });
 
         app.MapGet("/e/{slug}/info", async (string slug, HttpContext ctx, GuestAccessService access, TimeProvider time, ICloudMedia cloud,
-            CancellationToken ct) =>
+            AppPaths paths, CancellationToken ct) =>
         {
             ctx.Response.Headers.CacheControl = "no-store";
             var r = await access.CheckBySlugAsync(ctx, slug, ct);
@@ -76,7 +89,7 @@ internal static partial class GuestEndpoints
             }
             var now = time.GetUtcNow().UtcDateTime;
             // D-065: with cloud delivery the player reads from the cloud and falls back to this PC if that fails.
-            var local = GuestAccessService.MediaAllowed(e, now) ? $"/media/{e.Id:N}/live/index.m3u8" : null;
+            var local = GuestAccessService.MediaAllowed(e, now) ? LocalMediaUrl(e.Id, paths) : null;
             var remote = local is null ? null : cloud.PlaylistUrl(e.Id);
             return Results.Json(new GuestEventInfo(
                 GuestAccessService.GuestState(e, now), false, e.Title, e.AccentColor, e.Type.ToString(), e.StartsAtUtc, e.TimeZoneId,
@@ -123,15 +136,24 @@ internal static partial class GuestEndpoints
         });
 
         // SEC-04: playlists/segments need a valid cookie for this event; same 404 for everything else.
-        app.MapGet("/media/{eventId}/live/{file}", async (string eventId, string file, HttpContext ctx, GuestAccessService access,
+        app.MapGet("/media/{eventId}/live/{file}", (string eventId, string file, HttpContext ctx, GuestAccessService access,
             AppPaths paths, TimeProvider time, CancellationToken ct) =>
+            AllowedMediaFile().IsMatch(file) ? MediaFile(eventId, null, file, ctx, access, paths, time, ct) : Task.FromResult(Results.NotFound()));
+        // D-097: the lower copies for guests, each in its own folder.
+        app.MapGet("/media/{eventId}/live/{copy}/{file}", (string eventId, string copy, string file, HttpContext ctx, GuestAccessService access,
+            AppPaths paths, TimeProvider time, CancellationToken ct) =>
+            IsAllowedCopyFile(copy, file) ? MediaFile(eventId, copy, file, ctx, access, paths, time, ct) : Task.FromResult(Results.NotFound()));
+
+        static async Task<IResult> MediaFile(string eventId, string? copy, string file, HttpContext ctx, GuestAccessService access,
+            AppPaths paths, TimeProvider time, CancellationToken ct)
         {
-            if (!Guid.TryParseExact(eventId, "N", out var id) || !AllowedMediaFile().IsMatch(file)) return Results.NotFound();
+            if (!Guid.TryParseExact(eventId, "N", out var id)) return Results.NotFound();
             var r = await access.CheckAsync(ctx, id, ct);
             if (r.Decision != AccessDecision.Granted || r.Event is null || !GuestAccessService.MediaAllowed(r.Event, time.GetUtcNow().UtcDateTime))
                 return Results.NotFound();
 
-            var path = Path.Combine(paths.EventLiveDir(id), file);
+            var dir = copy is null ? paths.EventLiveDir(id) : Path.Combine(paths.EventLiveDir(id), copy);
+            var path = Path.Combine(dir, file);
             if (!File.Exists(path)) return Results.NotFound();
             var isPlaylist = file.EndsWith(".m3u8", StringComparison.Ordinal);
             ctx.Response.Headers.CacheControl = isPlaylist ? "no-cache, no-store" : "private, max-age=31536000, immutable";
@@ -139,9 +161,10 @@ internal static partial class GuestEndpoints
             // D-069: FFmpeg replaces the playlist by renaming a new copy over it, which Windows refuses while anyone has
             // the file open. Results.File kept it open for as long as the guest took to download it; read it in one go.
             // D-072: while live, guests get the newest 5 minutes (as from the cloud), read from disk once per change.
-            var bytes = await PlaylistCache.GetAsync(path, ct);
+            // The master playlist (D-097) lists the qualities, not chunks: as written.
+            var bytes = file == GuestRenditions.MasterName ? await ReadSharedAsync(path, ct) : await PlaylistCache.GetAsync(path, ct);
             return bytes is null ? Results.NotFound() : Results.Bytes(bytes, "application/vnd.apple.mpegurl");
-        });
+        }
 
         // FR-WEB-02 "Add to calendar" (.ics, RFC 5545).
         app.MapGet("/e/{slug}/event.ics", async (string slug, HttpContext ctx, GuestAccessService access, CancellationToken ct) =>

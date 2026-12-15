@@ -228,6 +228,37 @@ public sealed class GuestFlowTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task With_lower_copies_guests_get_the_master_playlist_and_each_copy_from_this_PC()
+    {
+        // D-097: the master lists every quality; each copy is served from its folder with the same access check.
+        await _events.SetStateAsync(_event.Id, EventState.Live, "test");
+        var ct = TestContext.Current.CancellationToken;
+        var live = _paths.EventLiveDir(_event.Id);
+        var master = EventStudio.Core.Media.GuestRenditions.Master(EventStudio.Core.Media.QualityPresets.Strong,
+            EventStudio.Core.Media.GuestRenditions.Below(EventStudio.Core.Media.QualityPreset.Strong), "index.m3u8", r => r.PlaylistPath);
+        await File.WriteAllTextAsync(Path.Combine(live, "master.m3u8"), master, ct);
+        Directory.CreateDirectory(Path.Combine(live, "480p"));
+        await File.WriteAllTextAsync(Path.Combine(live, "480p", "index.m3u8"), "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2.000000,\nseg_00000.ts\n", ct);
+        await File.WriteAllBytesAsync(Path.Combine(live, "480p", "seg_00000.ts"), new byte[500], ct);
+
+        var c = await SignedInGuestAsync();
+        var info = (await c.GetFromJsonAsync<GuestEventInfo>("/e/nana-s-90th/info", ct))!;
+        info.MediaUrl.Should().Be(Media("master.m3u8"));
+        (await c.GetStringAsync(Media("master.m3u8"), ct)).Should().Be(master, "served as written, not cut to a live window");
+        (await c.GetStringAsync(Media("480p/index.m3u8"), ct)).Should().Contain("seg_00000.ts");
+        (await c.GetByteArrayAsync(Media("480p/seg_00000.ts"), ct)).Should().HaveCount(500);
+
+        (await c.GetAsync(Media("480p/master.m3u8"), ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await c.GetAsync(Media("360p/index.m3u8"), ct)).StatusCode.Should().Be(HttpStatusCode.NotFound, "only the known copies");
+        (await c.GetAsync(Media("..%2F480p/index.m3u8"), ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await NewGuest().GetAsync(Media("480p/seg_00000.ts"), ct)).StatusCode.Should().Be(HttpStatusCode.NotFound, "no access without the link (SEC-04)");
+
+        File.Delete(Path.Combine(live, "master.m3u8")); // copies turned off: the phone's own playlist again
+        info = (await c.GetFromJsonAsync<GuestEventInfo>("/e/nana-s-90th/info", ct))!;
+        info.MediaUrl.Should().Be(Media("index.m3u8"));
+    }
+
+    [Fact]
     public async Task Cloud_delivery_sends_guests_to_the_cloud_with_this_PC_as_fallback()
     {
         await _events.SetStateAsync(_event.Id, EventState.Live, "test");

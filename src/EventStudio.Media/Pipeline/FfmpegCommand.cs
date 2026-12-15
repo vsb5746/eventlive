@@ -5,8 +5,12 @@ public sealed record FfmpegCommand(
     IReadOnlyList<string> Arguments,
     string? HlsPlaylistPath,
     string? MasterPath,
-    bool PreviewOnStdout)
+    bool PreviewOnStdout,
+    IReadOnlyList<EventStudio.Core.Media.GuestRendition>? Renditions = null)
 {
+    /// <summary>D-097: lower copies for guests, each in a folder of the live folder named after it (none: empty).</summary>
+    public IReadOnlyList<EventStudio.Core.Media.GuestRendition> LowerCopies => Renditions ?? [];
+
     /// <summary>For logs/diagnostics only — not a valid shell command line on every OS.</summary>
     public override string ToString() =>
         string.Join(' ', Arguments.Select(a => a.Contains(' ') || a.Contains(';') ? $"\"{a}\"" : a));

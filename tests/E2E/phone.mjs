@@ -162,7 +162,20 @@ try {
     document.getElementById('preflight').hidden = true;
     return ok;
   });
-  result.ok = Boolean(result.preflightSideways && result.fullscreenOk && result.pcSeesCamera && result.pcReceiving && result.cameraOffAfterEnd && result.health && result.preflight?.length === 4);
+  // D-097: the phone's weak-signal rules (no network shaping for WebRTC in the browser, so the rules are checked as such).
+  result.weakSignalRules = await phone.evaluate(() => {
+    const F = 4.5e6, S = (n, o) => Array.from({ length: n }, () => Object.assign({ avail: 6.6e6, loss: 0, limited: false }, o));
+    const c = window.esNextCap;
+    return c(F, F, S(10)) === F                                        // healthy: full quality
+      && c(F, F, [...S(5), { avail: 3e6, loss: 0, limited: true }]) === F // one bad moment: no change
+      && c(F, F, S(2, { avail: 3.5e6, limited: true })) === 2.8e6       // held back at ~3.5 Mbps: a fifth below
+      && c(F, F, S(2, { loss: 0.08 })) === 3825000                       // packets lost: 15% down
+      && c(F, F, S(2, { avail: 0.5e6, limited: true })) === 1575000      // never below 35%
+      && c(F, 2.8e6, S(7, { avail: 3e6 })) === 2.8e6                     // up only after 16 s without trouble
+      && c(F, 2.8e6, S(8, { avail: 3e6 })) === 3.5e6                     // then a quarter up
+      && c(F, 2.8e6, S(10, { avail: 3e6 }), 16) === 2.8e6;               // longer wait after a step up was taken back
+  });
+  result.ok = Boolean(result.weakSignalRules && result.preflightSideways && result.fullscreenOk && result.pcSeesCamera && result.pcReceiving && result.cameraOffAfterEnd && result.health && result.preflight?.length === 4);
 } catch (e) {
   result.error = String(e && e.message || e).split('\n')[0];
 } finally {

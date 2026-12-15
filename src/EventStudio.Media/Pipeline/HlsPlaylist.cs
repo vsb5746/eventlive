@@ -15,6 +15,13 @@ public static class HlsPlaylist
         await File.AppendAllTextAsync(playlistPath, suffix + EndTag + "\n", ct).ConfigureAwait(false);
     }
 
+    /// <summary>The same for each lower copy for guests in the live folder (D-097), so the whole replay is finished.</summary>
+    public static async Task EnsureCopiesEndedAsync(string liveDir, CancellationToken ct = default)
+    {
+        foreach (var name in EventStudio.Core.Media.GuestRenditions.AllNames)
+            await EnsureEndedAsync(Path.Combine(liveDir, name, PipelineBuilder.PlaylistName), ct).ConfigureAwait(false);
+    }
+
     /// <summary>Next segment number to use when restarting FFmpeg into an existing playlist (FR-LIVE-07).</summary>
     public static int NextSegmentNumber(string hlsDir)
     {

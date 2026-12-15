@@ -46,6 +46,11 @@ folders and run `EventStudio.exe` — also no administrator needed, same firewal
    15 seconds.
 6. **Send the phone's own video to guests** (on by default) passes the phone's picture straight to guests: best
    quality, very little load on the PC. The Studio's stream quality then sets what the phone sends.
+   **Also make smaller copies for guests with slow internet** (on by default, underneath it): the PC also makes 720p
+   and 480p copies of the phone's picture, and each guest's player picks the best one their internet can carry
+   instead of buffering. It uses about half a CPU core. The PC's log says which quality guests ended up watching.
+   If the phone shows **Weak signal**, its own upload is the problem: the phone sends a softer picture so that guests
+   don't freeze. Move closer to the Wi-Fi router, or to a spot with better mobile signal.
 7. With the camera on, the phone shows the picture edge to edge, like its own Camera app (the edges of the phone's
    picture are trimmed to the screen's shape; guests see the whole frame). The buttons fade after a few seconds: tap the
    screen to bring them back. On Android phones and iPads, **Start camera** also hides the browser's bars;

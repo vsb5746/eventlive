@@ -3,17 +3,17 @@
 Update this file at the end of every piece of work, so the next chat knows where things stand. Newest state first.
 Rules: `docs/INSTRUCTIONS.md`. Reasons: `docs/DECISIONS.md`.
 
-_Last updated: 2026-12-14: Go live sideways + quick camera restart when a start gets no picture (0.17.2, D-096) on a PR._
+_Last updated: 2026-12-15: several guest qualities, phone weak-signal handling, frozen-guest fix (0.18.0, D-097/D-098) on a PR._
 
 ## Where things stand
 
-**Version 0.17.0 is merged to `main`.** `release.yml` publishes the installer as GitHub Release `v0.17.0`.
+**Version 0.17.2 is merged to `main`** (`release.yml` publishes it as GitHub Release `v0.17.2`). **0.18.0 is on a PR.**
 
 | Area | State |
 |---|---|
 | Studio app (Windows, Azure VM) | M0–M3 of the spec done: events, guest links/PINs, Go live, recording, replay, HTTPS, chat, moderation, self-healing, installer |
 | Phone camera | Web page over WebRTC through the bundled MediaMTX (D-050), with pass-through (D-061), a health light (D-086), a pre-flight check (D-087), one Controls menu (D-093), and the picture edge to edge with full screen where the browser allows it (D-095) |
-| Guests | Watch from the Cloudflare cloud copy (D-065), falling back to the PC; real playback is measured and logged (D-088) |
+| Guests | Watch from the Cloudflare cloud copy (D-065), falling back to the PC; real playback is measured and logged (D-088); with the phone, the PC also makes 720p/480p copies and each guest's player picks one (D-097) |
 | Control page | `livesetup.pureheartevents.com.au`, deployed with 0.17.0's page. Studio tab: Azure PC on/off, EventStudio running, on air. Events tab: create, guest links, PINs, this phone as camera, camera link for another device (D-090/D-092) |
 | Host page on the PC | Removed in 0.17.0 (D-092) |
 | Logs | Copies in R2 `eventstudio-logs` for 30 days (D-079) |
@@ -23,6 +23,9 @@ _Last updated: 2026-12-14: Go live sideways + quick camera restart when a start 
 
 - [ ] **Old Cloudflare account:** the move (D-094) was tested on 9 Dec and works. The owner deletes the old account's
       buckets, Workers, KV and DNS records when ready, and sends new guest links for events made before the move.
+- [ ] Test 0.18.0 at an event: the log's guest line says which quality guests watched ("last seen at …"), and the
+      phone's "connection last minute" lines show its upload. Watch the PC's CPU with the smaller copies on (about half
+      a core); if it struggles, untick **Also make smaller copies** in the Studio.
 - [ ] Test 0.17.2 on the iPhone held sideways: the pre-flight's Go live now reachable, and the log shows no 40–50 s
       gap after Go live (if a start gets no picture, a camera restart after about 8 s).
 - [ ] On a real iPhone, try the camera Controls menu and the edge-to-edge picture, upright and sideways. On an Android
@@ -38,6 +41,8 @@ _Last updated: 2026-12-14: Go live sideways + quick camera restart when a start 
   - The logs can't yet say which step was slow (phone to PC, PC to cloud, or cloud to guest).
   - Stopping and starting the camera clears it, because it reconnects everything.
   - The owner asked for an explanation only: no code change yet.
+  - 0.18.0 (D-097/D-098): guests on slow internet now drop to 720p/480p instead of stalling; the phone lowers its
+    bitrate when its upload can't keep up, and warns the operator.
 - **After Stop/Start camera** (9 Dec log), MediaMTX dropped about 1,500 frames for 3 s ("reader is too slow") and the
   guest buffered about 8 s. Not seen again in the 9–10 Dec tests.
 - **No logs after 10 Dec 23:00** reached Cloudflare (checked 14 Dec). Ask the owner whether the PC was used since.
@@ -46,12 +51,9 @@ _Last updated: 2026-12-14: Go live sideways + quick camera restart when a start 
 
 ## Next steps (proposed, not started; owner to choose)
 
-1. **Find where guest buffering comes from**, if the 720p test still buffers. Log once a minute:
-   - the bitrate the PC receives from the phone;
-   - how far each chunk's cloud upload lags behind real time;
-   - the guest's network type.
-
-   One test run would then show which step is slow.
+1. **Find where guest buffering comes from**, if guests still buffer with 0.18.0. The phone's upload is now logged
+   once a minute (D-098) and the guests' quality (D-097). Still missing: how far each chunk's cloud upload lags behind
+   real time, and the guest's network type.
 2. A hint in Settings → Control page: "use the `…workers.dev` address" (D-091).
 3. Turn the `-10053` warning after "Stop camera pressed" into an information line, so the logs show only real
    problems.
@@ -61,7 +63,7 @@ _Last updated: 2026-12-14: Go live sideways + quick camera restart when a start 
 
 - **M4: Venue → Home Base** (pairing, SRT sender/receiver, control API, health, chat mirror, master upload). Not
   started. The phone camera and cloud delivery covered the owner's needs so far.
-- **v2 backlog:** multi-camera switching, adaptive bitrate, slate image on pause, logo watermark, lower-thirds,
+- **v2 backlog:** multi-camera switching, slate image on pause, logo watermark, lower-thirds,
   captions, client download portal, NDI.
 
 ## Version history in short
@@ -75,3 +77,5 @@ See `docs/CHANGELOG.md`. Recent:
 | 0.15.x | Guest playback measured; fixes from the first test |
 | 0.16.0 | Control page: Azure PC on/off from a phone |
 | 0.17.0 | Everything from the control page; host page removed; camera Controls menu |
+| 0.17.x | Camera page full screen; Go live sideways; quick camera restart when Go live gets no picture |
+| 0.18.0 | Several guest qualities; phone weak-signal handling; frozen-guest fix |

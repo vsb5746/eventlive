@@ -19,7 +19,8 @@ namespace EventStudio.Web.Engagement;
 /// <param name="Fallbacks">D-089: times this page's player gave up on the cloud and moved to the PC.</param>
 /// <param name="FallbackWhy">D-089: what the player reported the last time, e.g. "networkError:fragLoadError".</param>
 public sealed record PlaybackBeacon(string? Session, double? FirstFrameMs, int Stalls, double StalledS, double WatchedS,
-    string? Source, string? Player, int Fallbacks = 0, string? FallbackWhy = null);
+    string? Source, string? Player, int Fallbacks = 0, string? FallbackWhy = null, int? Quality = null);
+// Quality (D-097): the short side of the picture the guest's player showed last (1080, 720, 480…): which quality it chose.
 
 /// <summary>D-088: guests' playback for the log and the Studio, from the beacons.</summary>
 /// <param name="Sessions">Page loads that played or tried to (since the event's numbers were last cleared).</param>
@@ -27,7 +28,8 @@ public sealed record PlaybackBeacon(string? Session, double? FirstFrameMs, int S
 /// <param name="FirstFrameP90Ms">Time to the first picture that 9 in 10 guests beat; null without data.</param>
 /// <param name="Fallbacks">D-089: times players moved themselves from the cloud to the PC, by reason.</param>
 public sealed record PlaybackQuality(int Sessions, double? FirstFrameMedianMs, double? FirstFrameP90Ms, int Stalls,
-    double StalledS, double WatchedS, int Cloud, int Pc, int Native, int HlsJs, IReadOnlyDictionary<string, int>? Fallbacks = null)
+    double StalledS, double WatchedS, int Cloud, int Pc, int Native, int HlsJs, IReadOnlyDictionary<string, int>? Fallbacks = null,
+    IReadOnlyDictionary<int, int>? Qualities = null)
 {
     /// <summary>Share of the time on screen spent stalled (0–1).</summary>
     public double StalledShare => StalledS + WatchedS <= 0 ? 0 : StalledS / (StalledS + WatchedS);
@@ -87,6 +89,7 @@ public sealed partial class GuestPlaybackTracker(TimeProvider time)
         if (b.FirstFrameMs is { } ff && !InRange(ff, MaxFirstFrameMs)) return false;
         if (b.Source is not ("cloud" or "pc") || b.Player is not ("native" or "hlsjs")) return false;
         if (b.Fallbacks is < 0 or > 10_000 || b.FallbackWhy is { } why && !FallbackReason().IsMatch(why)) return false;
+        if (b.Quality is < 1 or > 4320) return false;
         var key = (eventId, b.Session);
         if (!_sessions.ContainsKey(key) && _sessions.Count(kv => kv.Key.Item1 == eventId) >= MaxSessionsPerEvent) DropOldest(eventId);
         _sessions[key] = new Measured(eventId, b, time.GetUtcNow());
@@ -103,7 +106,8 @@ public sealed partial class GuestPlaybackTracker(TimeProvider time)
             all.Count(b => b.Source == "cloud"), all.Count(b => b.Source == "pc"),
             all.Count(b => b.Player == "native"), all.Count(b => b.Player == "hlsjs"),
             all.Where(b => b.Fallbacks > 0).GroupBy(b => b.FallbackWhy ?? "unknown")
-                .ToDictionary(g => g.Key, g => g.Sum(b => b.Fallbacks), StringComparer.Ordinal));
+                .ToDictionary(g => g.Key, g => g.Sum(b => b.Fallbacks), StringComparer.Ordinal),
+            all.Where(b => b.Quality is not null).GroupBy(b => b.Quality!.Value).ToDictionary(g => g.Key, g => g.Count()));
     }
 
     /// <summary>Events with measurements.</summary>
@@ -148,6 +152,8 @@ public sealed partial class GuestPlaybackTracker(TimeProvider time)
                 100 * Math.Max(0, stalledS) / (Math.Max(0, stalledS) + Math.Max(0, watchedS)), Duration(stalledS + watchedS),
                 Math.Max(0, stalls), stalls == 1 ? "" : "s"));
         if (q.Sessions > 0) parts.Add($"page loads from cloud {q.Cloud}, PC {q.Pc}; Safari player {q.Native}, hls.js {q.HlsJs}");
+        if (q.Qualities is { Count: > 0 } qs)
+            parts.Add("last seen at " + string.Join(", ", qs.OrderByDescending(kv => kv.Key).Select(kv => $"{kv.Key}p {kv.Value}")));
         if (q.Fallbacks is { Count: > 0 } f)
             parts.Add("players that left the cloud for the PC: " +
                 string.Join(", ", f.OrderByDescending(kv => kv.Value).ThenBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => $"{kv.Value}× {kv.Key}")));

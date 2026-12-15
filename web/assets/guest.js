@@ -211,16 +211,22 @@
     // than 12 s behind — the delay never drifts upwards during a long event (NFR-01, D-054). D-072: in seconds, not
     // chunks, so one long chunk can't push every guest further behind. Keep 30 s already watched, not the whole
     // event, in the phone's memory.
-    hls = new window.Hls({ liveSyncDuration: 6, liveMaxLatencyDuration: 12, maxLiveSyncPlaybackRate: 1.1,
-      backBufferLength: 30, enableWorker: true, startPosition: isReplay ? 0 : -1 });
+    // D-097: with several qualities, hls.js picks the best one this connection carries, and never one bigger than the
+    // player on screen (a phone held upright doesn't download 1080p).
+    hls = new window.Hls({ liveSyncDuration: 6 + extraDelay, liveMaxLatencyDuration: 12 + extraDelay, maxLiveSyncPlaybackRate: 1.1,
+      backBufferLength: 30, enableWorker: true, startPosition: isReplay ? 0 : -1, capLevelToPlayerSize: true });
     window.esHls = hls;
     var mine = P.gen;
     hls.loadSource(src);
     hls.attachMedia(video);
     hls.on(window.Hls.Events.MANIFEST_PARSED, function () { P.cloudTries = 0; play(); });
     hls.on(window.Hls.Events.FRAG_LOADED, function () {
-      // Video arrives again after a network hiccup.
-      if (P.state === 'recovering' && mine === P.gen) setState(video.paused ? 'loading' : 'playing');
+      // Video arrives again after a network hiccup. D-097: if the network went while the player was holding (paused by
+      // us to gather a cushion), nothing would ever press play again — the guest saw a frozen picture until a refresh
+      // (found in the browser harness). Play on, unless the guest paused it themselves.
+      if (P.state === 'recovering' && mine === P.gen) {
+        if (video.paused && !userPaused) { setState('loading'); play(); } else setState(video.paused ? 'loading' : 'playing');
+      }
       P.retrying = false;
       setState(P.state);
     });
@@ -269,6 +275,20 @@
   // hand and froze at every chunk (cloud uploads arrive in bursts) until a refresh. Safari's own player already does
   // this. D-071: never pause a hidden page's video: a paused page in the background is one the browser may put to sleep.
   var CUSHION_S = 4, HOLD_MAX_MS = 10000, holdTimer = null;
+  // D-097: a guest whose video keeps running dry (a jittery mobile connection) gets a bigger cushion: from the second
+  // stall within 3 minutes, 2 s more behind live and 1 s more to gather before playing on, at most +4 s (10 s behind the
+  // newest chunk, still within NFR-01's 15 s). For this page load only; a guest who never stalls keeps today's delay.
+  var extraDelay = 0, MAX_EXTRA_S = 4, recentStalls = [];
+  window.esCushion = function () { return extraDelay; }; // read by the test harness
+  function growCushion() {
+    var now = Date.now();
+    recentStalls = recentStalls.filter(function (t) { return now - t < 180000; });
+    recentStalls.push(now);
+    if (recentStalls.length < 2 || extraDelay >= MAX_EXTRA_S) return;
+    extraDelay += 2;
+    recentStalls = [now];
+    if (hls) { hls.config.liveSyncDuration = 6 + extraDelay; hls.config.liveMaxLatencyDuration = 12 + extraDelay; }
+  }
   function bufferedAhead() {
     var b = video.buffered, t = video.currentTime;
     for (var k = 0; k < b.length; k++) if (b.start(k) <= t + 0.3 && b.end(k) > t) return b.end(k) - t;
@@ -284,11 +304,12 @@
   video.addEventListener('waiting', function () {
     if (!useHlsJs || !hls || !P.started || P.state !== 'playing' || video.seeking || !onAir() || document.hidden) return;
     setState('holding');
+    growCushion();
     var since = Date.now();
     video.pause();
     holdTimer = setInterval(function () {
       if (!hls) { endHold(false); return; }
-      if (bufferedAhead() >= CUSHION_S || Date.now() - since > HOLD_MAX_MS) endHold(true);
+      if (bufferedAhead() >= CUSHION_S + extraDelay / 2 || Date.now() - since > HOLD_MAX_MS) endHold(true);
     }, 250);
   });
   video.addEventListener('play', function () { if (P.state === 'holding') endHold(false); }); // the guest pressed play
@@ -398,6 +419,8 @@
       session: M.session, firstFrameMs: M.firstFrameMs, stalls: M.stalls,
       stalledS: Math.round(M.stalledS * 10) / 10, watchedS: Math.round(M.watchedS * 10) / 10,
       source: M.source, player: useHlsJs ? 'hlsjs' : 'native', fallbacks: M.fallbacks, fallbackWhy: M.fallbackWhy,
+      // D-097: the quality the player shows (short side of the picture: 1080, 720, 480), Safari's own player too.
+      quality: Math.min(video.videoWidth, video.videoHeight) || null,
     }).catch(function () { /* the next one carries the totals */ });
   }
   setInterval(function () { if (onAir()) sendStats(); }, 30000);
