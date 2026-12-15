@@ -158,7 +158,9 @@ download from there — any number of guests, about 3 Mbps upload at 720p, about
 While live, the Studio shows "☁️ Guests watch from the cloud" with the last upload time. If it shows "🖥️ Guests
 watch from this PC" instead, the message says why (most often: the box isn't ticked, or Save wasn't pressed). If uploads fail for more than
 about 12 seconds it shows a warning and guests switch to watching from the PC by themselves; when uploads work again
-they switch back to the cloud. Chat, reactions and the event page always come from the PC.
+they switch back to the cloud. Chat, reactions and the event page always come from the PC. If it adds "Lower qualities not available yet",
+the list of qualities couldn't be uploaded yet: guests still watch, but only in the phone's own quality until it
+goes up (it keeps trying).
 
 While live, guests can rewind up to 10 minutes; after **End event** the whole event is available as the replay.
 

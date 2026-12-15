@@ -40,7 +40,27 @@ public sealed class CloudMirrorTests : IDisposable
         // Atomic replace like FFmpeg's: the mirror must never see a half-written playlist (CI caught that race).
         var tmp = Path.Combine(Dir, PipelineBuilder.PlaylistName + ".tmp");
         File.WriteAllText(tmp, pl.ToString());
-        File.Move(tmp, Path.Combine(Dir, PipelineBuilder.PlaylistName), overwrite: true);
+        Replace(tmp, Path.Combine(Dir, PipelineBuilder.PlaylistName));
+    }
+
+    /// <summary>
+    /// Windows refuses to replace a file while the mirror has it open for its (short) read: try again, as the next
+    /// playlist FFmpeg writes would.
+    /// </summary>
+    private static void Replace(string tmp, string target)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                File.Move(tmp, target, overwrite: true);
+                return;
+            }
+            catch (Exception ex) when (ex is UnauthorizedAccessException or IOException && attempt < 50)
+            {
+                Thread.Sleep(10);
+            }
+        }
     }
 
     private static async Task Until(Func<bool> condition)
@@ -259,7 +279,7 @@ public sealed class CloudMirrorTests : IDisposable
             pl.Append("#EXTINF:2.000000,\n").Append(seg).Append('\n');
         }
         File.WriteAllText(Path.Combine(dir, PipelineBuilder.PlaylistName + ".tmp"), pl.ToString());
-        File.Move(Path.Combine(dir, PipelineBuilder.PlaylistName + ".tmp"), Path.Combine(dir, PipelineBuilder.PlaylistName), overwrite: true);
+        Replace(Path.Combine(dir, PipelineBuilder.PlaylistName + ".tmp"), Path.Combine(dir, PipelineBuilder.PlaylistName));
     }
 
     private void WriteMaster() => File.WriteAllText(Path.Combine(Dir, GuestRenditions.MasterName),
@@ -389,6 +409,33 @@ public sealed class CloudMirrorTests : IDisposable
     }
 
     [Fact]
+    public async Task A_failing_master_playlist_is_shown_in_the_studio_while_guests_keep_the_phones_quality()
+    {
+        // D-109: the master playlist has its own health; while it can't go up the Studio says the lower qualities are
+        // not available yet, and guests stay on the phone's own quality in the cloud.
+        using var mirror = NewMirror();
+        mirror.CopyBehindAfter = TimeSpan.FromMilliseconds(300);
+        var masterFolder = CloudMirror.PartKey(MemorySecrets.PathKey, _event, "master");
+        _uploads.FailWhen = path => path.StartsWith($"/{masterFolder}/", StringComparison.Ordinal);
+        WriteSegments(0);
+        WriteMaster();
+        WriteCopy("720p", 0);
+        WriteCopy("480p", 0);
+        mirror.Start(_event);
+
+        await Until(() => mirror.Status.LowerQualitiesMissing);
+        mirror.Status.Healthy.Should().BeTrue("the phone's own quality uploads fine");
+        mirror.Status.LastError.Should().NotBeNull();
+        mirror.PlaylistUrl(_event).Should().NotBeNull().And.NotContain(masterFolder);
+
+        _uploads.FailWhen = null;
+        WriteSegments(0, 1);
+        await Until(() => !mirror.Status.LowerQualitiesMissing && mirror.Status.LastError is null);
+        mirror.PlaylistUrl(_event).Should().Contain(masterFolder);
+        await mirror.StopAsync();
+    }
+
+    [Fact]
     public async Task A_copy_failing_on_its_own_keeps_its_own_failure_streak()
     {
         // D-102: the phone's own quality uploading fine no longer resets the copy's count, so the log shows the streak.
@@ -487,7 +534,10 @@ public sealed class CloudMirrorTests : IDisposable
         WriteCopy("720p", 0);
         WriteCopy("480p", 0);
         mirror.Start(_event);
-        await Until(() => mirror.PlaylistUrl(_event)?.Contains(_uploads.Paths[0].Split('/')[1], StringComparison.Ordinal) == false);
+        // The qualities upload side by side (D-101), so the first upload isn't always the phone's own: wait for the
+        // master playlist's own folder.
+        var masterFolder = CloudMirror.PartKey(MemorySecrets.PathKey, _event, "master");
+        await Until(() => mirror.PlaylistUrl(_event)?.Contains(masterFolder, StringComparison.Ordinal) == true);
         var masterUrl = mirror.PlaylistUrl(_event);
 
         foreach (var pl in new[] { "", "720p", "480p" })

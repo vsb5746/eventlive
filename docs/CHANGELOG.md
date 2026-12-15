@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.18.6 — 2026-12-15 — The Studio says when the lower qualities can't reach the cloud
+
+- **Studio:** if the cloud master playlist (the list of qualities) can't be uploaded for more than 8 s, the Studio's
+  cloud line now says "Lower qualities not available yet — guests get the phone's quality". Before, this showed only
+  in the log. Guests aren't affected: they keep watching the phone's own quality from the cloud.
+- **Tests:** fixed two cloud tests that sometimes failed: one since the qualities upload at the same time (0.18.3), and
+  one on Windows when the test replaced a playlist while the mirror was reading it.
+
 ## 0.18.5 — 2026-12-15 — Review fixes: rehearsals keep the PC on, pinned FFmpeg, simpler cloud upload
 
 - **Auto-off and rehearsals:** the control page's auto-off now also keeps the PC on while a phone camera is connected,

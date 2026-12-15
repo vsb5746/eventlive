@@ -25,6 +25,12 @@ public sealed record CloudMirrorStatus(
 
     /// <summary>D-102: lower copies that fell behind and are left out of the cloud master playlist ("720p, 480p").</summary>
     public string? CopiesBehind { get; init; }
+
+    /// <summary>
+    /// D-109: the lower copies are made but the cloud master playlist that lists them has not gone up (its upload keeps
+    /// failing), so guests get only the phone's quality for now.
+    /// </summary>
+    public bool LowerQualitiesMissing { get; init; }
 }
 
 /// <summary>
@@ -305,12 +311,7 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
         {
             if (!await MirrorMasterAsync(run, master, ct).ConfigureAwait(false)) return;
             bool recovered;
-            lock (_lock)
-            {
-                recovered = run.Master.LastError is not null;
-                run.Master.Failures = 0;
-                run.Master.LastError = null;
-            }
+            lock (_lock) recovered = run.Master.Worked();
             if (recovered) _logger.LogInformation("Cloud delivery: uploads of {Quality} work again", run.Master.Label);
             Uploaded(run);
         }
@@ -400,9 +401,7 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
             track.MirroredStamp = stamp;
             track.UploadedPlaylist = upload;
             track.PendingSince = null;
-            recovered = track.LastError is not null;
-            track.Failures = 0;
-            track.LastError = null;
+            recovered = track.Worked();
         }
         if (recovered) _logger.LogInformation("Cloud delivery: uploads of {Quality} work again", track.Label);
         return true;
@@ -545,15 +544,11 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
         }
     }
 
-    private void Fail(Run run, Track track, Exception ex)
+    private void Fail(Run run, UploadHealth track, Exception ex)
     {
         int failures;
         var message = ex is HttpRequestException h ? h.Message : ex.GetType().Name + ": " + ex.Message;
-        lock (_lock)
-        {
-            failures = ++track.Failures; // D-102: a streak per quality — another quality's success no longer resets it
-            track.LastError = message;
-        }
+        lock (_lock) failures = track.Failed(message, _time.GetUtcNow());
         // Log the first failure of a streak and then every 20th, not one line every 250 ms.
         if (failures == 1 || failures % 20 == 0)
             _logger.LogWarning("Cloud delivery: upload of {Quality} failed ({Count} in a row): {Message}", track.Label, failures, message);
@@ -623,7 +618,11 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
             if (!healthy) run.HealthySince = null;
             else run.HealthySince ??= now;
             if (!healthy && run.Usable) run.MovedToPc = true;
-            s = new CloudMirrorStatus(true, healthy, run.LastUploadAt, run.Segments, run.Bytes, run.Top.LastError ?? run.Master.LastError) { CopiesBehind = copiesBehind };
+            // D-109: the master failing is shown in the Studio, not to guests: they keep watching the phone's quality.
+            var lowerMissing = run.Copies.Count > 0 && !run.MasterUploaded
+                && run.Master.FailingSince is { } failing && now - failing >= CopyBehindAfter;
+            s = new CloudMirrorStatus(true, healthy, run.LastUploadAt, run.Segments, run.Bytes, run.Top.LastError ?? run.Master.LastError)
+            { CopiesBehind = copiesBehind, LowerQualitiesMissing = lowerMissing };
             var usable = run.Ready && healthy && (run.Usable || !run.MovedToPc || now - run.HealthySince >= RecoverAfter);
             usableChanged = usable != run.Usable;
             run.Usable = usable;
@@ -734,11 +733,38 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
 
     public void Dispose() => _ = StopAsync();
 
-    /// <summary>One quality's folder being mirrored: the phone's own, or a lower copy (D-097).</summary>
-    internal sealed class Track(string label, string dir, string key, int lastSegment)
+    /// <summary>
+    /// D-102/D-109: one upload's own health — its failure streak, last error and since when it fails. Each quality has
+    /// one (<see cref="Track"/>), and so does the master playlist. Used under the lock.
+    /// </summary>
+    internal class UploadHealth(string label)
     {
-        /// <summary>For the log: "the phone's own quality", "the 720p copy".</summary>
+        /// <summary>For the log: "the phone's own quality", "the 720p copy", "the master playlist".</summary>
         public string Label { get; } = label;
+        public int Failures { get; private set; }
+        public string? LastError { get; private set; }
+        public DateTimeOffset? FailingSince { get; private set; }
+
+        /// <summary>One more failure in the streak (another upload's success doesn't reset it); returns the streak.</summary>
+        public int Failed(string error, DateTimeOffset now)
+        {
+            LastError = error;
+            FailingSince ??= now;
+            return ++Failures;
+        }
+
+        /// <summary>An upload worked: the streak ends. Returns whether it was failing (to log "works again").</summary>
+        public bool Worked()
+        {
+            var was = LastError is not null;
+            (Failures, LastError, FailingSince) = (0, null, null);
+            return was;
+        }
+    }
+
+    /// <summary>One quality's folder being mirrored: the phone's own, or a lower copy (D-097).</summary>
+    internal sealed class Track(string label, string dir, string key, int lastSegment) : UploadHealth(label)
+    {
         public string Dir { get; } = dir;
         public string Key { get; } = key;
         public int LastSegment { get; set; } = lastSegment;
@@ -747,10 +773,8 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
         public string? UploadedPlaylist { get; set; }
         /// <summary>Time and size of the local playlist when <see cref="SourcePlaylist"/> was read from it.</summary>
         public (DateTime Written, long Length) MirroredStamp { get; set; }
-        /// <summary>D-102: this quality's own health — a new playlist waiting since then, its failure streak and error.</summary>
+        /// <summary>D-102: a new playlist of this quality waiting to go up since then.</summary>
         public DateTimeOffset? PendingSince { get; set; }
-        public int Failures { get; set; }
-        public string? LastError { get; set; }
         /// <summary>D-102: a lower copy left out of the cloud master playlist, and since when it has kept up.</summary>
         public bool Dropped { get; set; }
         public DateTimeOffset? KeptUpSince { get; set; }
@@ -763,8 +787,8 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
         public Guid EventId { get; } = eventId;
         public CloudDeliveryConfig Config { get; } = config;
         public Track Top { get; } = top;
-        /// <summary>The master playlist's own failure count and error (D-102 review: not counted against the phone's quality).</summary>
-        public Track Master { get; } = new("the master playlist", top.Dir, "", -1);
+        /// <summary>The master playlist's own health (D-102 review: not counted against the phone's quality).</summary>
+        public UploadHealth Master { get; } = new("the master playlist");
         /// <summary>D-097: lower copies by folder name, the master playlist last uploaded (as the cloud has it), and whether it is up.</summary>
         public Dictionary<string, Track> Copies { get; } = [];
         /// <summary>D-101: each copy's own upload loop (<see cref="Loop"/> is the phone's own quality's).</summary>
