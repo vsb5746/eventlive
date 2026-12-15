@@ -139,6 +139,24 @@ video { width: 100%; height: 100%; display: block; background: #000; }
 .live .dot { width: 8px; height: 8px; border-radius: 50%; background: #fff; animation: pulse 1.2s ease-in-out infinite; }
 .replay { background: linear-gradient(120deg, var(--violet), var(--cyan)); box-shadow: 0 6px 18px -8px rgba(139, 92, 246, .9); }
 .notice { color: var(--muted); font-size: .82rem; margin: 2px 0 14px; }
+
+/* ---- D-099 quality menu ---- */
+.quality { position: relative; }
+.quality-menu {
+  position: absolute; bottom: calc(100% + 8px); left: 0; z-index: 20; display: flex; flex-direction: column; min-width: 190px;
+  padding: 6px; border-radius: 14px; background: var(--surface2); border: 1px solid var(--stroke);
+  box-shadow: 0 16px 40px -12px rgba(0, 0, 0, .7);
+}
+.quality-menu[hidden] { display: none; }
+.quality-menu button {
+  display: flex; justify-content: space-between; gap: 12px; min-height: 44px; padding: 8px 12px; border: 0; border-radius: 10px;
+  background: none; color: var(--fg); font: inherit; font-size: .92rem; text-align: left; cursor: pointer;
+}
+.quality-menu button:hover, .quality-menu button:focus-visible { background: rgba(255, 255, 255, .08); outline: none; }
+.quality-menu button[aria-checked="true"] { color: var(--cyan); font-weight: 700; }
+.quality-menu button[aria-checked="true"]::after { content: "✓"; }
+.quality-menu .hint { color: var(--muted); font-size: .78rem; padding: 6px 12px 4px; }
+.quality-note { color: var(--amber); font-size: .85rem; margin: 0 0 8px; }
 .viewers {
   color: var(--text2); font-size: .88rem; padding: 4px 12px; border-radius: 999px; background: rgba(255, 255, 255, .06);
   border: 1px solid var(--stroke); font-variant-numeric: tabular-nums;

@@ -93,6 +93,9 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
     /// <summary>How long <see cref="FinishAsync"/> keeps trying to upload the end of the event.</summary>
     public TimeSpan FinishTimeout { get; set; } = TimeSpan.FromSeconds(60);
 
+    /// <summary>D-099: how often the log gets a line about the uploads (how far behind the PC the cloud is).</summary>
+    public TimeSpan StatsEvery { get; set; } = TimeSpan.FromMinutes(1);
+
     /// <summary>Why cloud delivery is off, for the log and the Studio at Go Live (set by the app from Settings).</summary>
     public Func<CloudOffReason?>? OffReason { get; set; }
 
@@ -164,7 +167,7 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
             return;
         }
         var dir = _paths.EventLiveDir(eventId);
-        var run = new Run(eventId, config, new Track(dir, EventKey(eventId), ReadMarker(dir)));
+        var run = new Run(eventId, config, new Track(dir, EventKey(eventId), ReadMarker(dir))) { StatsSince = _time.GetUtcNow() };
         // Health also changes with time alone (a stuck upload): re-check every second, not only after each attempt.
         run.HealthTimer = new Timer(_ => Publish(run), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
         lock (_lock)
@@ -278,6 +281,11 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
         if (run.LastError is not null) _logger.LogInformation("Cloud delivery: uploads work again");
         run.LastError = null;
         Publish(run);
+        if (now - run.StatsSince >= StatsEvery)
+        {
+            if (run.Stats.Take(now - run.StatsSince) is { } line) _logger.LogInformation("Cloud upload last minute: {Stats}", line);
+            run.StatsSince = now;
+        }
     }
 
     /// <summary>Mirrors one quality's folder; true when a new playlist was uploaded.</summary>
@@ -294,10 +302,12 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
         if (text == track.SourcePlaylist) { track.MirroredStamp = stamp; return false; }
         lock (_lock) run.PendingSince ??= _time.GetUtcNow();
 
+        var made = new List<DateTime>();
         foreach (var (name, number) in Segments(text))
         {
             if (number <= track.LastSegment) continue;
             var file = Path.Combine(track.Dir, name);
+            var written = File.GetLastWriteTimeUtc(file);
             var bytes = ReadSharedBytes(file);
             if (bytes is null)
             {
@@ -305,7 +315,8 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
             }
             else
             {
-                await PutAsync(run.Config, $"{track.Key}/{name}", bytes, "video/mp2t", ct).ConfigureAwait(false);
+                await PutAsync(run, $"{track.Key}/{name}", bytes, "video/mp2t", ct).ConfigureAwait(false);
+                made.Add(written);
                 run.Bytes += bytes.Length;
                 if (track == run.Top) run.Segments++;
             }
@@ -314,8 +325,11 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
         }
 
         var upload = text.Contains(HlsPlaylist.EndTag, StringComparison.Ordinal) ? text : EventStudio.Core.Media.LivePlaylist.LiveWindow(text, LiveWindowSegments);
-        await PutAsync(run.Config, $"{track.Key}/{PipelineBuilder.PlaylistName}", Encoding.UTF8.GetBytes(upload), "application/vnd.apple.mpegurl", ct)
+        await PutAsync(run, $"{track.Key}/{PipelineBuilder.PlaylistName}", Encoding.UTF8.GetBytes(upload), "application/vnd.apple.mpegurl", ct)
             .ConfigureAwait(false);
+        // D-099: guests can load a chunk once the playlist listing it is up: that is when it counts as "in the cloud".
+        var listed = _time.GetUtcNow().UtcDateTime;
+        foreach (var w in made) run.Stats.Behind((listed - w).TotalSeconds);
         lock (_lock)
         {
             track.SourcePlaylist = text;
@@ -364,7 +378,7 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
             var key = run.Copies.TryGetValue(name, out var c) ? c.Key : run.Top.Key; // "index.m3u8": the phone's own
             return $"../{key}/{PipelineBuilder.PlaylistName}";
         });
-        await PutAsync(run.Config, $"{PartKey(_pathKey, run.EventId, MasterPart)}/{PipelineBuilder.PlaylistName}",
+        await PutAsync(run, $"{PartKey(_pathKey, run.EventId, MasterPart)}/{PipelineBuilder.PlaylistName}",
             Encoding.UTF8.GetBytes(string.Join('\n', lines)), "application/vnd.apple.mpegurl", ct).ConfigureAwait(false);
         bool first;
         lock (_lock)
@@ -379,6 +393,13 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
             UsableChanged?.Invoke(run.EventId); // new guests get the master playlist; tell those watching to re-check
         }
         return true;
+    }
+
+    private async Task PutAsync(Run run, string objectKey, byte[] body, string contentType, CancellationToken ct)
+    {
+        var started = _time.GetTimestamp();
+        await PutAsync(run.Config, objectKey, body, contentType, ct).ConfigureAwait(false);
+        run.Stats.Upload(body.Length, _time.GetElapsedTime(started).TotalSeconds);
     }
 
     private async Task PutAsync(CloudDeliveryConfig config, string objectKey, byte[] body, string contentType, CancellationToken ct)
@@ -596,6 +617,9 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
         public int Failures { get; set; }
         public int Segments { get; set; }
         public long Bytes { get; set; }
+        /// <summary>D-099: the uploads since <see cref="StatsSince"/>, logged once a minute.</summary>
+        public UploadStats Stats { get; } = new();
+        public DateTimeOffset StatsSince { get; set; }
         public string? LastError { get; set; }
         public Task? Loop { get; set; }
         public CancellationToken Token => _cts.Token;

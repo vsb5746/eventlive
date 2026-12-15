@@ -57,6 +57,12 @@
         <span id="replay-badge" class="replay" hidden>Replay</span>
         <span id="viewers" class="viewers" hidden></span>
         <span class="spacer"></span>
+        <!-- D-099: quality menu (hidden while there is only one quality) -->
+        <span id="quality" class="quality" hidden>
+          <button id="quality-btn" type="button" class="btn small secondary" aria-haspopup="menu" aria-expanded="false"
+                  aria-controls="quality-menu" aria-label="Video quality">⚙️ <span id="quality-label">Auto</span></button>
+          <span id="quality-menu" class="quality-menu" role="menu" aria-label="Video quality" hidden></span>
+        </span>
         <span class="player-actions">
         <button type="button" class="react" data-kind="heart" aria-label="Send a heart">❤️</button>
         <button type="button" class="react" data-kind="party" aria-label="Send a party popper">🎉</button>
@@ -64,6 +70,7 @@
         <button id="go-live" type="button" class="btn small" hidden>Go to live</button>
         </span>
       </div>
+      <p id="quality-note" class="quality-note" role="status" hidden></p>
       <p class="notice">This event is being streamed and recorded. Chat messages are visible to all viewers.</p>
     </section>
 

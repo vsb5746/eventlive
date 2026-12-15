@@ -49,6 +49,8 @@ folders and run `EventStudio.exe` — also no administrator needed, same firewal
    **Also make smaller copies for guests with slow internet** (on by default, underneath it): the PC also makes 720p
    and 480p copies of the phone's picture, and each guest's player picks the best one their internet can carry
    instead of buffering. It uses about half a CPU core. The PC's log says which quality guests ended up watching.
+   Guests can also pick a quality in the player's **⚙️** menu (Auto is the default); a picked quality still drops lower
+   by itself when their internet can't carry it, and comes back when it can.
    If the phone shows **Weak signal**, its own upload is the problem: the phone sends a softer picture so that guests
    don't freeze. Move closer to the Wi-Fi router, or to a spot with better mobile signal.
 7. With the camera on, the phone shows the picture edge to edge, like its own Camera app (the edges of the phone's
