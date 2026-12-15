@@ -317,6 +317,42 @@ public sealed class CloudMirrorTests : IDisposable
     }
 
     [Fact]
+    public async Task One_slow_quality_does_not_hold_back_the_others()
+    {
+        // D-101: the qualities upload at the same time. While the phone's own chunk hangs, the copies' new chunks and
+        // playlists still reach the cloud; the hung one follows when it gets through.
+        using var mirror = NewMirror();
+        WriteSegments(0);
+        WriteMaster();
+        WriteCopy("720p", 0);
+        WriteCopy("480p", 0);
+        mirror.Start(_event);
+        await Until(() => mirror.PlaylistUrl(_event) is { } url && url.Contains("/index.m3u8", StringComparison.Ordinal) && _uploads.Snapshot().Paths.Length >= 7);
+        // The qualities upload side by side, so the phone's own folder is the one with its 100-byte first chunk.
+        var (all, bodies) = _uploads.Snapshot();
+        var top = all.Where((p, k) => p.EndsWith("/seg_00000.ts", StringComparison.Ordinal) && bodies[k].Length == 100).Single().Split('/')[1];
+        mirror.PlaylistUrl(_event).Should().NotContain(top, "guests have the master");
+        var before = all.Length;
+
+        var gate = new TaskCompletionSource();
+        _uploads.Hold = path => path.StartsWith($"/{top}/seg_", StringComparison.Ordinal);
+        _uploads.Gate = gate.Task;
+        WriteSegments(0, 1);
+        WriteCopy("720p", 0, 1);
+        WriteCopy("480p", 0, 1);
+        bool CopiesDone(string[] p) => p.Skip(before).Count(x => !x.Contains(top, StringComparison.Ordinal) && x.EndsWith("/index.m3u8", StringComparison.Ordinal)) == 2;
+        await Until(() => CopiesDone(_uploads.Snapshot().Paths));
+        _uploads.Snapshot().Paths.Skip(before).Should().NotContain(x => x.Contains(top, StringComparison.Ordinal), "the phone's own chunk is still on its way");
+
+        gate.SetResult();
+        await Until(() => _uploads.Snapshot().Paths.Skip(before).Count(x => x.Contains(top, StringComparison.Ordinal)) == 2);
+        var mine = _uploads.Snapshot().Paths.Skip(before).Where(x => x.Contains(top, StringComparison.Ordinal)).ToList();
+        mine[0].Should().EndWith("/seg_00001.ts");
+        mine[1].Should().EndWith("/index.m3u8", "each quality still lists a chunk only after uploading it");
+        await mirror.StopAsync();
+    }
+
+    [Fact]
     public async Task The_replay_with_copies_is_finished_only_when_every_quality_has_ended()
     {
         using var mirror = NewMirror();
@@ -434,7 +470,7 @@ public sealed class CloudMirrorTests : IDisposable
 
         stats.Take(TimeSpan.FromSeconds(30)).Should().Be(
             "4 new chunks were in the cloud 1.1 s after the PC made them (worst 4.2 s); 3 uploads, slowest 3.5 s; " +
-            "sent 1.0 Mbps, busy uploading 14% of the time");
+            "sent 1.0 Mbps, upload time 4 s");
         stats.Take(TimeSpan.FromSeconds(30)).Should().BeNull("it starts over");
     }
 
@@ -479,6 +515,9 @@ public sealed class CloudMirrorTests : IDisposable
         public List<string?> Auth { get; } = [];
         public List<string?> Types { get; } = [];
         public HttpStatusCode? Fail { get; set; }
+        /// <summary>Uploads to paths this matches wait for <see cref="Gate"/> (a slow connection for one quality).</summary>
+        public Func<string, bool>? Hold { get; set; }
+        public Task Gate { get; set; } = Task.CompletedTask;
 
         public (string[] Paths, string[] Bodies) Snapshot()
         {
@@ -495,6 +534,7 @@ public sealed class CloudMirrorTests : IDisposable
                 return new HttpResponseMessage(HttpStatusCode.OK);
             }
             request.Method.Should().Be(HttpMethod.Put);
+            if (Hold?.Invoke(request.RequestUri.AbsolutePath) == true) await Gate.WaitAsync(ct);
             var body = await request.Content!.ReadAsStringAsync(ct);
             lock (_lock)
             {

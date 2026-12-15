@@ -196,7 +196,7 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
         {
             try
             {
-                await PassAsync(run, CancellationToken.None).ConfigureAwait(false);
+                await PassAsync(run, CancellationToken.None, copiesToo: true).ConfigureAwait(false);
                 done = run.Tracks().All(t => t.UploadedPlaylist?.Contains(HlsPlaylist.EndTag, StringComparison.Ordinal) == true);
             }
             catch (Exception ex) when (ex is HttpRequestException or IOException or TaskCanceledException)
@@ -263,13 +263,27 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
     }
 
     /// <summary>
-    /// One pass: for the phone's own quality and then each lower copy (D-097), new chunks first, then the playlist that
-    /// lists them; the master playlist once every quality it lists is in the cloud.
+    /// One pass of the main loop: the phone's own quality (new chunks first, then the playlist that lists them), and the
+    /// master playlist once every quality it lists is in the cloud. D-101: each lower copy (D-097) uploads in its own
+    /// loop (<see cref="CopyLoopAsync"/>), so a slow upload of one quality never holds back another (the 15 Dec log, one
+    /// upload at a time: some chunks were in the cloud 7.6–10.5 s after the PC made them, and the guest stalled).
+    /// <paramref name="copiesToo"/>: the end of the event, after the loops stopped — every quality, at the same time.
     /// </summary>
-    internal async Task PassAsync(Run run, CancellationToken ct)
+    internal async Task PassAsync(Run run, CancellationToken ct, bool copiesToo = false)
     {
-        var uploaded = await MirrorAsync(run, run.Top, ct).ConfigureAwait(false);
-        uploaded |= await MirrorCopiesAsync(run, ct).ConfigureAwait(false);
+        FindCopies(run, out var master, startLoops: !copiesToo);
+        bool uploaded;
+        if (copiesToo)
+        {
+            List<Track> tracks;
+            lock (_lock) tracks = [.. run.Tracks()];
+            uploaded = (await Task.WhenAll(tracks.Select(t => MirrorAsync(run, t, ct))).ConfigureAwait(false)).Any(r => r);
+        }
+        else
+        {
+            uploaded = await MirrorAsync(run, run.Top, ct).ConfigureAwait(false);
+        }
+        uploaded |= await MirrorMasterAsync(run, master, ct).ConfigureAwait(false);
         if (!uploaded) return;
 
         var now = _time.GetUtcNow();
@@ -302,7 +316,7 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
         var text = ReadShared(playlistPath);
         if (text is null) return false;
         if (text == track.SourcePlaylist) { track.MirroredStamp = stamp; return false; }
-        lock (_lock) run.PendingSince ??= _time.GetUtcNow();
+        if (track == run.Top) lock (_lock) run.PendingSince ??= _time.GetUtcNow(); // health follows the phone's own
 
         var made = new List<DateTime>();
         foreach (var (name, number) in Segments(text))
@@ -319,7 +333,7 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
             {
                 await PutAsync(run, $"{track.Key}/{name}", bytes, "video/mp2t", ct).ConfigureAwait(false);
                 made.Add(written);
-                run.Bytes += bytes.Length;
+                Interlocked.Add(ref run.Bytes, bytes.Length);
                 if (track == run.Top) run.Segments++;
             }
             track.LastSegment = number;
@@ -342,36 +356,81 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
     }
 
     /// <summary>
-    /// D-097: the lower copies the live folder's master playlist lists, then the master itself — in the cloud it points
-    /// to each quality's own folder. Without a master (no copies, or they were turned off) guests get the phone's own
-    /// playlist again.
+    /// D-097: the lower copies the live folder's master playlist lists (each becomes a track to mirror). Without a master
+    /// (no copies, or they were turned off) guests get the phone's own playlist again.
     /// </summary>
-    private async Task<bool> MirrorCopiesAsync(Run run, CancellationToken ct)
+    private void FindCopies(Run run, out string? master, bool startLoops)
     {
-        var master = ReadShared(Path.Combine(run.Top.Dir, GuestRenditions.MasterName));
+        master = ReadShared(Path.Combine(run.Top.Dir, GuestRenditions.MasterName));
         if (master is null)
         {
-            if (run.Copies.Count == 0 && !run.MasterUploaded) return false;
+            if (run.Copies.Count == 0 && !run.MasterUploaded) return;
             lock (_lock)
             {
                 run.Copies.Clear();
                 run.MasterUploaded = false;
                 run.MasterSource = null;
             }
-            return false;
+            return;
         }
-
-        var uploaded = false;
         foreach (var uri in GuestRenditions.Uris(master))
         {
             var name = uri.Split('/')[0];
             if (!GuestRenditions.AllNames.Contains(name) || run.Copies.ContainsKey(name)) continue;
             var dir = Path.Combine(run.Top.Dir, name);
-            lock (_lock) run.Copies[name] = new Track(dir, PartKey(_pathKey, run.EventId, name), ReadMarker(dir));
+            var track = new Track(dir, PartKey(_pathKey, run.EventId, name), ReadMarker(dir));
+            lock (_lock)
+            {
+                run.Copies[name] = track;
+                if (startLoops && !run.Stopping)
+                {
+                    lock (run.CopyLoops) run.CopyLoops.Add(Task.Run(() => CopyLoopAsync(run, track)));
+                }
+            }
         }
-        foreach (var copy in run.Copies.Values) uploaded |= await MirrorAsync(run, copy, ct).ConfigureAwait(false);
+    }
 
-        if (master == run.MasterSource || run.Copies.Values.Any(c => c.UploadedPlaylist is null) || run.Top.UploadedPlaylist is null) return uploaded;
+    /// <summary>D-101: one lower copy's uploads, on their own; ends when the copy is no longer listed (copies off).</summary>
+    private async Task CopyLoopAsync(Run run, Track track)
+    {
+        while (!run.Token.IsCancellationRequested && !run.Stopping)
+        {
+            lock (_lock)
+            {
+                if (!run.Copies.ContainsValue(track)) return;
+            }
+            try
+            {
+                await MirrorAsync(run, track, run.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (run.Token.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception ex) when (ex is HttpRequestException or IOException or TaskCanceledException)
+            {
+                Fail(run, ex);
+            }
+            if (run.Stopping) return;
+            try
+            {
+                await Task.Delay(PollInterval, _time, run.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+        }
+    }
+
+    /// <summary>
+    /// D-097: the master playlist, once every quality it lists is in the cloud; there it points to each quality's own
+    /// folder. True when it was uploaded.
+    /// </summary>
+    private async Task<bool> MirrorMasterAsync(Run run, string? master, CancellationToken ct)
+    {
+        if (master is null || master == run.MasterSource || run.Copies.Values.Any(c => c.UploadedPlaylist is null) || run.Top.UploadedPlaylist is null)
+            return false;
         var lines = master.Split('\n').Select(l =>
         {
             var line = l.Trim();
@@ -605,6 +664,8 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
         public Track Top { get; } = top;
         /// <summary>D-097: lower copies by folder name, the local master playlist last uploaded, and whether it is up.</summary>
         public Dictionary<string, Track> Copies { get; } = [];
+        /// <summary>D-101: each copy's own upload loop.</summary>
+        public List<Task> CopyLoops { get; } = [];
         public string? MasterSource { get; set; }
         public bool MasterUploaded { get; set; }
         public IEnumerable<Track> Tracks() => Copies.Values.Prepend(Top);
@@ -618,7 +679,7 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
         public bool Ready { get; set; }
         public int Failures { get; set; }
         public int Segments { get; set; }
-        public long Bytes { get; set; }
+        public long Bytes; // D-101: added to by the qualities' uploads at the same time (Interlocked)
         /// <summary>D-099: the uploads since <see cref="StatsSince"/>, logged once a minute.</summary>
         public UploadStats Stats { get; } = new();
         public DateTimeOffset StatsSince { get; set; }
@@ -633,6 +694,7 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
         {
             Stopping = true;
             if (Loop is { } loop) await Task.WhenAny(loop, Task.Delay(max)).ConfigureAwait(false);
+            await Task.WhenAny(Task.WhenAll(CopyLoopsNow()), Task.Delay(max)).ConfigureAwait(false);
             await CancelAsync().ConfigureAwait(false);
         }
 
@@ -645,6 +707,17 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
                 try { await loop.ConfigureAwait(false); }
                 catch (OperationCanceledException) { }
             }
+            // The main loop starts the copies' loops, so once it has ended none is added.
+            foreach (var copy in CopyLoopsNow())
+            {
+                try { await copy.ConfigureAwait(false); }
+                catch (OperationCanceledException) { }
+            }
+        }
+
+        private Task[] CopyLoopsNow()
+        {
+            lock (CopyLoops) return [.. CopyLoops];
         }
     }
 }

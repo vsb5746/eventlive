@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.18.3 — 2026-12-15 — Fewer guest stalls: the qualities upload to the cloud at the same time
+
+- **Guest stalls from the cloud upload:** the 15 Dec test's new log lines showed that the PC uploaded one file at a
+  time. With three qualities, one slow upload (up to 4 s) held back all the others, and some chunks reached the cloud
+  only 7.6–10.5 s after the PC made them. Guests keep about 6 s in hand, so they stalled at those moments. The
+  qualities now upload at the same time, each on its own, so a slow upload for one quality no longer delays the
+  others.
+- **Log:** "Cloud upload last minute" now ends with the total upload time in seconds instead of "busy uploading N% of
+  the time" (with uploads running side by side, a percentage of the minute no longer applies). Watch the "worst" delay:
+  it should now stay well under 6 s.
+
 ## 0.18.2 — 2026-12-15 — The phone's own picture no longer freezes
 
 - **Phone preview:** on the iPhone the camera page's own picture could stand still right after **Start camera**,
