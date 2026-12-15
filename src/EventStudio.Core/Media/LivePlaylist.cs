@@ -1,10 +1,34 @@
+using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace EventStudio.Core.Media;
 
-/// <summary>Sliding-window view of the live playlist, shared by the cloud mirror and the guest web server (D-066, D-072).</summary>
-public static class LivePlaylist
+/// <summary>
+/// Sliding-window view of the live playlist, shared by the cloud mirror and the guest web server (D-066, D-072), and the
+/// chunks a playlist lists (D-110: one parser for the cloud mirror and the live session).
+/// </summary>
+public static partial class LivePlaylist
 {
+    [GeneratedRegex(@"^seg_(\d{5,9})\.ts$")]
+    private static partial Regex SegmentName();
+
+    /// <summary>Chunk file names the playlist lists, in order, with their numbers.</summary>
+    public static IEnumerable<(string Name, int Number)> Segments(string playlist)
+    {
+        foreach (var raw in playlist.Split('\n'))
+        {
+            var line = raw.Trim();
+            if (line.Length == 0 || line[0] == '#') continue;
+            var m = SegmentName().Match(line);
+            if (m.Success) yield return (line, int.Parse(m.Groups[1].ValueSpan, CultureInfo.InvariantCulture));
+        }
+    }
+
+    /// <summary>Number of the newest chunk listed (-1: none, or no playlist).</summary>
+    public static int NewestSegment(string? playlist) =>
+        playlist is null ? -1 : Segments(playlist).Select(s => s.Number).DefaultIfEmpty(-1).Last();
+
     /// <summary>Marks a finished playlist (the replay).</summary>
     public const string EndTag = "#EXT-X-ENDLIST";
 

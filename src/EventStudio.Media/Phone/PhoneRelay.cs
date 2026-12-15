@@ -131,7 +131,8 @@ public sealed class PhoneRelay : IPhoneRelay, IAsyncDisposable
     public MediaMtxOptions Options => _options;
 
     /// <summary>Where FFmpeg reads the phone's video (local only).</summary>
-    public string ReadUrl => $"rtsp://127.0.0.1:{_options.RtspPort}/{MediaMtxConfig.PathName}";
+    /// <remarks>D-110: SRT (MPEG-TS) keeps sound and picture on one clock; 50 ms latency is plenty on this PC.</remarks>
+    public string ReadUrl => $"srt://127.0.0.1:{_options.SrtPort}?streamid=read:{MediaMtxConfig.PathName}&latency=50000";
 
     /// <summary>Local publish address with the relay's credentials — for tests and diagnostics, never shown to phones.</summary>
     public string LocalPublishUrl => $"rtsp://{MediaMtxConfig.PublishUser}:{_password}@127.0.0.1:{_options.RtspPort}/{MediaMtxConfig.PathName}";
@@ -223,7 +224,7 @@ public sealed class PhoneRelay : IPhoneRelay, IAsyncDisposable
                 _logger.LogWarning(ex, "Phone relay (MediaMTX) failed to start");
             }
             SetUnavailable("The phone camera relay stopped — restarting. If this repeats, another program may be using port " +
-                           $"{_options.MediaPort}, {_options.RtspPort}, {_options.WebRtcHttpPort} or {_options.ApiPort}.");
+                           $"{_options.MediaPort}, {_options.RtspPort}, {_options.SrtPort}, {_options.WebRtcHttpPort} or {_options.ApiPort}.");
             failures = DateTime.UtcNow - started > TimeSpan.FromMinutes(1) ? 1 : failures + 1;
             try { await Task.Delay(Backoff[Math.Min(failures - 1, Backoff.Length - 1)], ct).ConfigureAwait(false); }
             catch (OperationCanceledException) { break; }

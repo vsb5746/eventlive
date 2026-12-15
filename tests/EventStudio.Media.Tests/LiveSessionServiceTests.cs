@@ -126,6 +126,56 @@ public class LiveSessionServiceTests
     }
 
     [Fact]
+    public async Task A_failed_state_change_does_not_stop_self_healing()
+    {
+        // D-110: showing guests "We'll be right back" after repeated failures could throw a database error; that ended
+        // the background task before its restart, so the stream never came back.
+        Assert.SkipWhen(Locator.FindFfmpeg() is null, "FFmpeg not installed");
+        var ct = TestContext.Current.CancellationToken;
+        var paths = new AppPaths(Directory.CreateTempSubdirectory("es-dbfail").FullName);
+        var store = new FakeStore();
+        var ev = store.Add(new LiveEvent { Title = "DbFail", State = EventState.Scheduled });
+        await using var runner = new LivePipelineRunner(Locator, paths, NullLoggerFactory.Instance);
+        var live = new LiveSessionService(store, runner, Locator, paths, NullLogger<LiveSessionService>.Instance) { Notifier = new RecordingNotifier() };
+        var healing = 0;
+        live.Healing += (_, _, _, _) => Interlocked.Increment(ref healing);
+
+        await live.GoLiveAsync(ev.Id, Profile, ct);
+        store.FailSetState = to => to == EventState.Paused ? new IOException("database is locked") : null;
+        for (var i = 1; i <= 2; i++)                    // two quick failures: the second tries to pause guests (and fails)
+        {
+            await WaitForAsync(() => runner.IsRunning, ct, seconds: 10);
+            System.Diagnostics.Process.GetProcessById(GetPid(runner)).Kill();
+            await WaitForAsync(() => Volatile.Read(ref healing) == i, ct);
+        }
+        await WaitForAsync(() => runner.IsRunning, ct, seconds: 10); // restarted all the same
+        store.FailSetState = null;
+        await (await live.EndAsync(ct)).WaitAsync(TimeSpan.FromSeconds(60), ct);
+    }
+
+    [Fact]
+    public async Task A_recording_that_cannot_be_finished_is_reported()
+    {
+        // D-110: a failure while finishing the recording used to end the background task silently: the Studio never
+        // heard "recording ready" or "failed".
+        Assert.SkipWhen(Locator.FindFfmpeg() is null, "FFmpeg not installed");
+        var ct = TestContext.Current.CancellationToken;
+        var paths = new AppPaths(Directory.CreateTempSubdirectory("es-finfail").FullName);
+        var store = new FakeStore();
+        var ev = store.Add(new LiveEvent { Title = "FinFail", State = EventState.Scheduled });
+        await using var runner = new LivePipelineRunner(Locator, paths, NullLoggerFactory.Instance);
+        var live = new LiveSessionService(store, runner, Locator, paths, NullLogger<LiveSessionService>.Instance) { Notifier = new RecordingNotifier() };
+        bool? finalised = null;
+        live.MasterFinalised += (_, ok) => finalised = ok;
+
+        await live.GoLiveAsync(ev.Id, Profile, ct);
+        await WaitForAsync(() => Directory.Exists(paths.EventMasterDir(ev.Id)), ct, seconds: 10);
+        store.FailRecordings = new IOException("database is locked");
+        await (await live.EndAsync(ct)).WaitAsync(TimeSpan.FromSeconds(60), ct); // completes, doesn't throw
+        finalised.Should().BeFalse("the Studio is told the recording could not be finished");
+    }
+
+    [Fact]
     public async Task A_new_source_session_ends_the_back_off_and_starts_counting_again()
     {
         // D-082 (review 0.13.0 item 3): the phone reconnected at 09:28:42.7 but the restart waited for the back-off
@@ -218,14 +268,19 @@ public class LiveSessionServiceTests
         var stalled = new List<SourceKind>();
         var warmFlags = new List<bool>();
         live.SourceStalled += (_, kind, warm) => { lock (stalled) { stalled.Add(kind); warmFlags.Add(warm); } };
+        var reasons = new List<string>();
+        live.PipelineFailed += (_, reason) => { lock (reasons) reasons.Add(reason); };
         var silent = Profile with { Source = new SourceSpec { Kind = SourceKind.Network, Url = "srt://127.0.0.1:39001?mode=listener" } };
         await live.GoLiveAsync(ev.Id, silent, ct);
         await WaitForAsync(() => { lock (stalled) return stalled.Count > 0; }, ct, seconds: 20);
+        await WaitForAsync(() => { lock (reasons) return reasons.Count > 0; }, ct, seconds: 20);
         lock (stalled)
         {
             stalled[0].Should().Be(SourceKind.Network);
             warmFlags[0].Should().BeFalse("no SourceWarm: a cold start keeps the D-067 handling");
         }
+        // D-110: the log and the incident name the real reason, not FFmpeg's last (often unrelated) line.
+        lock (reasons) reasons[0].Should().StartWith("no new video for ");
         await (await live.EndAsync(ct)).WaitAsync(TimeSpan.FromSeconds(60), ct);
     }
 
@@ -412,12 +467,18 @@ public class LiveSessionServiceTests
         public List<Incident> Incidents { get; } = [];
         public List<Recording> Recordings { get; } = [];
 
+        /// <summary>Makes a state change fail as a database error would (D-110 tests).</summary>
+        public Func<EventState, Exception?>? FailSetState { get; set; }
+        /// <summary>Makes reading the recordings fail (D-110 tests).</summary>
+        public Exception? FailRecordings { get; set; }
+
         public LiveEvent Add(LiveEvent e) { Events[e.Id] = e; return e; }
         public Task<LiveEvent?> GetAsync(Guid id, CancellationToken ct = default) => Task.FromResult(Events.GetValueOrDefault(id));
         public Task<LiveEvent?> GetOnAirAsync(CancellationToken ct = default) =>
             Task.FromResult(Events.Values.FirstOrDefault(e => EventStateMachine.IsOnAir(e.State)));
         public Task<LiveEvent> SetStateAsync(Guid id, EventState state, string actor, CancellationToken ct = default)
         {
+            if (FailSetState?.Invoke(state) is { } fail) throw fail;
             var e = Events[id];
             e.State = EventStateMachine.Transition(e.State, state);
             return Task.FromResult(e);
@@ -431,7 +492,8 @@ public class LiveSessionServiceTests
             return Task.CompletedTask;
         }
         public Task<IReadOnlyList<Recording>> GetRecordingsAsync(Guid id, CancellationToken ct = default) =>
-            Task.FromResult<IReadOnlyList<Recording>>(Recordings.Where(r => r.EventId == id).ToList());
+            FailRecordings is { } fail ? Task.FromException<IReadOnlyList<Recording>>(fail)
+                : Task.FromResult<IReadOnlyList<Recording>>(Recordings.Where(r => r.EventId == id).ToList());
     }
 }
 

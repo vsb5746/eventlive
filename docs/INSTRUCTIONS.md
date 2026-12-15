@@ -162,7 +162,7 @@ Lines that look bad but are normal:
 
 | Line | Meaning |
 |---|---|
-| `Failed reading RTSP data: Error number -10053` right after `video connection closed by the phone: Stop camera pressed` | Someone pressed Stop camera; the PC waits for the phone and restarts by itself |
+| `Failed reading RTSP data: Error number -10053` (before 0.18.7) or `Error during demuxing: Input/output error` (0.18.7+, D-110) right after `video connection closed by the phone: Stop camera pressed` | Someone pressed Stop camera; the PC waits for the phone and restarts by itself |
 | `Phone page reported: info: browser-internal script error (details hidden by Safari…)` | Safari's own scripts, not ours (D-059) |
 | `[hls @ …] packet … has duration 0. The segment duration may not be precise.` | Burst at stream start, harmless |
 | `100 buffers queued … something may be wrong` right after a restart | Start-up burst, clears in a second |
@@ -173,6 +173,8 @@ Worth acting on:
 - `Could not write header`
 - `Server returned 404 Not Found` while live
 - repeated `Self-healing attempt` with no `Stream healed`
+- `Non-monotonic DTS` from 0.18.7 on (sound and picture should no longer be re-timed, D-110)
+- `… failed` lines from background work (`Stall check failed`, `Self-healing restart failed`, `Finishing the recording of … failed`, D-110)
 - `Guest playback … stalled` above about 10% in several minutes in a row
 
 ## 8. Talking with the owner

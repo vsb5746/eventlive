@@ -225,15 +225,24 @@ public static class PipelineBuilder
             : ["-hide_banner", "-loglevel", "warning", "-y", "-i", source, "-map", "0", "-c", "copy", target],
         null, target, false);
 
+    private static bool IsRelayUrl(string url) => url.StartsWith("srt://127.0.0.1:", StringComparison.Ordinal);
+
+    /// <summary>
+    /// D-110: reading the phone from the local relay. Over SRT the stream is MPEG-TS, which FFmpeg probes for 5 s by
+    /// default before its first frame; 3 s still covers one 2-s keyframe interval (a 1-s probe missed the picture size 7
+    /// times in 10, 2.5 s never did in 10), so the first frame comes ~3 s after start (RTSP: 1.4–2.8 s, measured).
+    /// </summary>
+    private static string[] RelayInput(string url) => ["-analyzeduration", "3000000", "-i", url];
+
     /// <summary>
     /// Studio preview of the phone before going live (FR-PHONE-04, D-051): a small, low-rate MJPEG picture on stdout,
     /// read from the local WebRTC relay. No audio, no files; stopped at Go Live (the live pipeline previews then).
     /// </summary>
     public static FfmpegCommand BuildPhonePreview(string relayUrl, int width = 640, int fps = 5)
     {
-        if (!relayUrl.StartsWith("rtsp://127.0.0.1:", StringComparison.Ordinal)) throw new ArgumentException("The phone preview reads the relay on this PC only.");
+        if (!IsRelayUrl(relayUrl)) throw new ArgumentException("The phone preview reads the relay on this PC only.");
         return new FfmpegCommand(
-            ["-hide_banner", "-loglevel", "warning", "-rtsp_transport", "tcp", "-i", relayUrl, "-an",
+            ["-hide_banner", "-loglevel", "warning", .. RelayInput(relayUrl), "-an",
              "-vf", $"fps={I(fps)},scale={I(width)}:-2,format=yuvj420p", "-c:v", "mjpeg", "-q:v", "6", "-f", "mjpeg", "pipe:1"],
             null, null, PreviewOnStdout: true);
     }
@@ -299,11 +308,11 @@ public static class PipelineBuilder
             case SourceKind.Phone:
             {
                 // FR-PHONE-03 / D-050: the phone publishes over WebRTC to the bundled MediaMTX; FFmpeg reads it locally
-                // over RTSP/TCP (H.264 + Opus). MediaMTX asks the phone for a keyframe every 2 s, so FFmpeg can join
-                // at any time (measured: first HLS segment ~3 s after start, FFmpeg 9.1).
-                if (string.IsNullOrWhiteSpace(src.Url) || !src.Url.StartsWith("rtsp://127.0.0.1:", StringComparison.Ordinal))
+                // (H.264 + Opus) over SRT since D-110. MediaMTX asks the phone for a keyframe every 2 s, so FFmpeg can
+                // join at any time.
+                if (string.IsNullOrWhiteSpace(src.Url) || !IsRelayUrl(src.Url))
                     throw new ArgumentException("The phone camera relay address is missing.");
-                args.AddRange(["-rtsp_transport", "tcp", "-i", src.Url]);
+                args.AddRange(RelayInput(src.Url));
                 if (src.NetworkHasAudio) return ("0:v", "0:a");
                 AddSilence(args);
                 return ("0:v", "1:a");
@@ -337,12 +346,14 @@ public static class PipelineBuilder
     /// <summary>
     /// A lower copy of the phone's video for guests (D-097). Keyframes exactly where the phone's are ("source"), and no
     /// others: every quality's chunks then start at the same moments, so a player can switch between them at any chunk.
-    /// The phone's timing is kept (no fixed frame rate), as in the copied top quality.
+    /// The phone's timing is kept (no fixed frame rate), as in the copied top quality. D-110: said explicitly
+    /// (<c>-fps_mode vfr</c>): left to FFmpeg, the HLS output gets a fixed rate guessed from the input, and from the relay's
+    /// MPEG-TS that guess is 90000 fps, so FFmpeg made duplicate frames without end.
     /// </summary>
     public static IReadOnlyList<string> RenditionEncoderArgs(EncoderKind encoder, int kbps)
     {
         var args = EncoderArgs(encoder, kbps, live: true);
-        args.AddRange(["-g", "600", "-force_key_frames", "source"]);
+        args.AddRange(["-g", "600", "-force_key_frames", "source", "-fps_mode", "vfr"]);
         return args;
     }
 

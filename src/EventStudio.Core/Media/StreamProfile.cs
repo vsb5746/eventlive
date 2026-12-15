@@ -10,7 +10,7 @@ public enum SourceKind
     TestPattern,
     /// <summary>
     /// Phone camera page: the phone's browser sends H.264 + Opus over WebRTC to the bundled MediaMTX relay, and FFmpeg
-    /// reads it locally over RTSP (<see cref="SourceSpec.Url"/>; FR-PHONE-03, D-050).
+    /// reads it locally over SRT (<see cref="SourceSpec.Url"/>; FR-PHONE-03, D-050, D-110).
     /// </summary>
     Phone,
 }

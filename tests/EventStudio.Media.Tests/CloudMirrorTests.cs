@@ -186,12 +186,12 @@ public sealed class CloudMirrorTests : IDisposable
         await Until(() => mirror.IsReady(_event));
         _uploads.Paths.Count(p => p.EndsWith(".ts", StringComparison.Ordinal)).Should().Be(4, "every chunk is uploaded");
         var live = _uploads.Bodies[^1];
-        CloudMirror.Segments(live).Select(x => x.Number).Should().Equal(2, 3);
+        EventStudio.Core.Media.LivePlaylist.Segments(live).Select(x => x.Number).Should().Equal(2, 3);
         live.Should().Contain("#EXT-X-MEDIA-SEQUENCE:2");
 
         await HlsPlaylist.EnsureEndedAsync(Path.Combine(Dir, PipelineBuilder.PlaylistName), TestContext.Current.CancellationToken);
         await mirror.FinishAsync(_event);
-        CloudMirror.Segments(_uploads.Bodies[^1]).Select(x => x.Number).Should().Equal(0, 1, 2, 3);
+        EventStudio.Core.Media.LivePlaylist.Segments(_uploads.Bodies[^1]).Select(x => x.Number).Should().Equal(0, 1, 2, 3);
         _uploads.Bodies[^1].Should().Contain(HlsPlaylist.EndTag);
     }
 
@@ -627,7 +627,7 @@ public sealed class CloudMirrorTests : IDisposable
     public void Reads_chunk_names_from_the_playlist()
     {
         const string pl = "#EXTM3U\n#EXT-X-DISCONTINUITY\n#EXTINF:2,\nseg_00007.ts\r\n#EXTINF:2,\nseg_000010.ts\nother.ts\n#EXT-X-ENDLIST\n";
-        CloudMirror.Segments(pl).Should().Equal(("seg_00007.ts", 7), ("seg_000010.ts", 10));
+        EventStudio.Core.Media.LivePlaylist.Segments(pl).Should().Equal(("seg_00007.ts", 7), ("seg_000010.ts", 10));
     }
 
     [Fact]

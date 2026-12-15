@@ -162,7 +162,7 @@ internal static partial class GuestEndpoints
             // the file open. Results.File kept it open for as long as the guest took to download it; read it in one go.
             // D-072: while live, guests get the newest 5 minutes (as from the cloud), read from disk once per change.
             // The master playlist (D-097) lists the qualities, not chunks: as written.
-            var bytes = file == GuestRenditions.MasterName ? await ReadSharedAsync(path, ct) : await PlaylistCache.GetAsync(path, ct);
+            var bytes = file == GuestRenditions.MasterName ? await SharedFile.ReadAllBytesAsync(path, ct) : await PlaylistCache.GetAsync(path, ct);
             return bytes is null ? Results.NotFound() : Results.Bytes(bytes, "application/vnd.apple.mpegurl");
         }
 
@@ -187,22 +187,6 @@ internal static partial class GuestEndpoints
         app.MapGet("/", NotFoundPage);
     }
 
-    /// <summary>Reads a file FFmpeg may be replacing, holding it open as briefly as possible (D-069).</summary>
-    internal static async Task<byte[]?> ReadSharedAsync(string path, CancellationToken ct)
-    {
-        try
-        {
-            await using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            using var ms = new MemoryStream();
-            await fs.CopyToAsync(ms, ct);
-            return ms.ToArray();
-        }
-        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
-        {
-            return null;
-        }
-    }
-
     /// <summary>
     /// The guests' view of each live playlist (<see cref="LivePlaylist.ForGuests"/>), rebuilt only when the file's time
     /// or size changes: a hundred guests reloading every 2 s cost one disk read per new chunk, not a hundred (D-072).
@@ -217,7 +201,7 @@ internal static partial class GuestEndpoints
             var info = new FileInfo(path);
             if (!info.Exists) return null;
             if (Entries.TryGetValue(path, out var e) && e.Written == info.LastWriteTimeUtc && e.Length == info.Length) return e.Bytes;
-            var raw = await ReadSharedAsync(path, ct);
+            var raw = await SharedFile.ReadAllBytesAsync(path, ct);
             if (raw is null) return null;
             var bytes = System.Text.Encoding.UTF8.GetBytes(LivePlaylist.ForGuests(System.Text.Encoding.UTF8.GetString(raw)));
             // The time/size seen before reading: if FFmpeg replaced the file meanwhile, the next request reads it again.

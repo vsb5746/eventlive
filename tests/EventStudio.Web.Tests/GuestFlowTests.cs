@@ -129,11 +129,11 @@ public sealed class GuestFlowTests : IAsyncLifetime
         var playlist = Path.Combine(dir, "index.m3u8");
         File.WriteAllText(playlist, "#EXTM3U\nold\n");
         File.WriteAllText(playlist + ".tmp", "#EXTM3U\nnew\n");
-        var read = await EventStudio.Web.Guest.GuestEndpoints.ReadSharedAsync(playlist, TestContext.Current.CancellationToken);
+        var read = await EventStudio.Core.SharedFile.ReadAllBytesAsync(playlist, TestContext.Current.CancellationToken);
         System.Text.Encoding.UTF8.GetString(read!).Should().Contain("old");
         File.Move(playlist + ".tmp", playlist, overwrite: true);
         File.ReadAllText(playlist).Should().Contain("new");
-        (await EventStudio.Web.Guest.GuestEndpoints.ReadSharedAsync(Path.Combine(dir, "gone.m3u8"), TestContext.Current.CancellationToken)).Should().BeNull();
+        (await EventStudio.Core.SharedFile.ReadAllBytesAsync(Path.Combine(dir, "gone.m3u8"), TestContext.Current.CancellationToken)).Should().BeNull();
         Directory.Delete(dir, recursive: true);
     }
 
