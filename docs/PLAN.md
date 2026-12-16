@@ -3,7 +3,7 @@
 Update this file at the end of every piece of work, so the next chat knows where things stand. Newest state first.
 Rules: `docs/INSTRUCTIONS.md`. Reasons: `docs/DECISIONS.md`.
 
-_Last updated: 2026-12-16: 0.19.0 (guest site on Cloudflare, D-117) on a PR, not deployed; 0.18.9 (review batch 3, D-112–D-116) on a PR; 0.18.8 merged._
+_Last updated: 2026-12-16: 0.19.0 (guest site on Cloudflare, D-117) on a PR, Worker deployed; 0.18.9 (review batch 3, D-112–D-116) on a PR; 0.18.8 merged._
 
 ## Where things stand
 
@@ -21,11 +21,11 @@ _Last updated: 2026-12-16: 0.19.0 (guest site on Cloudflare, D-117) on a PR, not
 
 ## Waiting on the owner
 
-- [ ] **Guest site (0.19.0, D-117):** code and tests done; nothing created on Cloudflare yet. To switch it on (each step
-      with the owner's go-ahead, tools/cloudflare/README.md "Guest site"): create KV `eventstudio-guest` and the Worker
-      `eventstudio-guest` (Durable Object `EventRoom`) on `watch.pureheartevents.com.au`; the owner adds the secret
-      `PC_KEY` (= upload key); add the CORS origin `https://watch.pureheartevents.com.au` to bucket `eventstudio-live`
-      (an existing resource); install 0.19.0 and set Settings → Guest site address. Then test: a link with the PC off
+- [ ] **Guest site (0.19.0, D-117):** code and tests done. Deployed on 16 Dec with the owner's go-ahead: KV
+      `eventstudio-guest` (id `4bc71998f08445eca055346770ff1258`), Worker `eventstudio-guest` (Durable Object
+      `EventRoom`, built with `--fetch-hls` from 14df68c) on `watch.pureheartevents.com.au`. Left: the owner adds the
+      secret `PC_KEY` (= upload key); the CORS origin `https://watch.pureheartevents.com.au` on bucket `eventstudio-live`
+      (an existing resource: only with the owner's approval); install 0.19.0 and set Settings → Guest site address. Then test: a link with the PC off
       (countdown), a PIN, chat from two phones with moderation from the Studio, the health light and the report.
 
 - [ ] **Auto-off (0.18.4, D-103):** the new control Worker and its Cron Trigger (`*/15 * * * *`) were deployed on
@@ -110,7 +110,7 @@ See `docs/CHANGELOG.md`. Recent:
 | 0.18.2 | Phone preview shown again when it freezes |
 | 0.18.7 | Phone read over SRT (sound in step); clear restart reasons; review batch 1 |
 | 0.18.8 | One Go live/pause/End service for Studio and phone; session lock; review batch 2 |
-| 0.19.0 | Guest site on Cloudflare: pages, links, PINs, chat, viewers (D-117); not deployed yet |
+| 0.19.0 | Guest site on Cloudflare: pages, links, PINs, chat, viewers (D-117); Worker deployed 16 Dec |
 | 0.18.3 | Qualities upload to the cloud at the same time |
 | 0.18.4 | Review fixes: per-quality cloud health, quicker retries, control-page auto-off |
 | 0.18.5 | Review round 2: rehearsal-safe auto-off, pinned FFmpeg, simpler cloud upload, 480p from 720p |
