@@ -1,0 +1,12 @@
+// D-131 (review 2026-12-16, D8): the eventstudio-upload Worker as it is deployed (read from the account, 16 Dec 2026).
+// Deploy: npx wrangler deploy -c tools/cloudflare/wrangler/upload.jsonc
+// UPLOAD_KEY is not here (it is a key): it stays as set in the dashboard. keep_vars keeps dashboard variables on deploy.
+{
+  "$schema": "https://unpkg.com/wrangler/config-schema.json",
+  "name": "eventstudio-upload",
+  "main": "../upload-worker.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "keep_vars": true,
+  "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "eventstudio-live" }]
+}

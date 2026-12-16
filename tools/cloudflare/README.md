@@ -99,3 +99,31 @@ with the owner's go-ahead):
 
 To switch it off, empty the address in Settings: links point to the PC again (links sent with the new address stop
 working while it is off). Redeploying the code keeps the secret (`keep_bindings: ["secret_text"]`).
+
+## Deploying with Wrangler (D-131, 16 Dec 2026)
+
+Each Worker's settings are in `tools/cloudflare/wrangler/` (`upload.jsonc`, `logs.jsonc`, `control.jsonc`,
+`guest.jsonc`): the code file, compatibility date, bindings with their ids, the custom domains, the control page's
+schedule and its Durable Object migration. They match what is on the account. Secrets and the variables added in the
+dashboard (`UPLOAD_KEY`, `LOG_KEY`, `PC_KEY`, `CONTROL_KEY`, the `AZURE_*` values) are **not** in these files:
+`keep_vars: true` keeps the dashboard's variables on deploy, and Wrangler never removes secrets.
+
+From the repository folder, signed in with `npx wrangler login` (check first with `--dry-run`, which changes nothing):
+
+```
+npx wrangler deploy -c tools/cloudflare/wrangler/upload.jsonc
+npx wrangler deploy -c tools/cloudflare/wrangler/logs.jsonc
+npx wrangler deploy -c tools/cloudflare/wrangler/control.jsonc
+node tools/cloudflare/build-guest-worker.mjs --fetch-hls && npx wrangler deploy -c tools/cloudflare/wrangler/guest.jsonc
+```
+
+The control page's first deploy with this file adds the Durable Object `SignInGuard` (bound as `SIGN_IN`, migration
+`v1`) that counts wrong PINs exactly (D-125); until then the Worker counts them in KV as before.
+
+Checked on 16 Dec 2026 (read only): on the account, `UPLOAD_KEY` (`eventstudio-upload`) and `LOG_KEY`
+(`eventstudio-logs`) are stored as **plain text** variables, not secrets, so their values show in the dashboard. The
+owner should change each to type **Secret** (Settings → Variables and Secrets → edit → type Secret, same value).
+
+The Workers runtime check `tools/cloudflare/workerd-check/run.mjs` runs the guest room (SQL index, follow, retention
+alarm, PIN change) and the control page's `SignInGuard` (50 wrong PINs at once) in workerd itself; how to run it is at
+the top of that file.

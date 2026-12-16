@@ -1,0 +1,17 @@
+// D-131: the eventstudio-guest Worker (guest site, D-117) as it is deployed (read from the account, 16 Dec 2026).
+// Build first, then deploy:
+//   node tools/cloudflare/build-guest-worker.mjs --fetch-hls
+//   npx wrangler deploy -c tools/cloudflare/wrangler/guest.jsonc
+// PC_KEY is not here (it is a key): it stays as set in the dashboard.
+{
+  "$schema": "https://unpkg.com/wrangler/config-schema.json",
+  "name": "eventstudio-guest",
+  "main": "../dist/guest-worker.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "keep_vars": true,
+  "routes": [{ "pattern": "watch.pureheartevents.com.au", "custom_domain": true }],
+  "kv_namespaces": [{ "binding": "GUEST", "id": "4bc71998f08445eca055346770ff1258" }],
+  "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "EventRoom" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["EventRoom"] }]
+}
