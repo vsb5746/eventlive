@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.19.1 — 2026-12-16 — Guest links open on the guest site; the phone's preview no longer freezes after Go live
+
+- **Guest site (D-118):** every guest link showed "Something went wrong" in the first real test. The Worker followed
+  its event room's redirect (link → event page) itself, in a loop, instead of sending it to the guest. Fixed and
+  redeployed on 16 Dec (Cloudflare only: no need to reinstall for this part). The uploaded file also exports only what
+  the Workers runtime accepts.
+- **Phone camera (D-119):** the iPhone's own preview stood still right after "Go live now?" (four tests on 15–16 Dec)
+  while the video went on to the PC and guests. After each of the page's pop-ups the preview now gets its camera again.
+- **Tests:** the Worker tests' event room behaves like the real one (redirects are followed unless asked not to), a
+  check of what the uploaded file exports, and the phone E2E checks the preview after the consent pop-up. The fixed
+  Worker was also run in Cloudflare's own runtime (workerd): link, page, info, chat socket, the PC's room view, .ics.
+
 ## 0.19.0 — 2026-12-16 — Guest site on Cloudflare (off until switched on)
 
 - **Guest site (D-117):** guest pages, private links, PINs, chat, reactions and the viewer count can now run on

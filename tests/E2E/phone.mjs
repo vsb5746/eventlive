@@ -81,8 +81,12 @@ try {
   await phone.waitForFunction(() => document.querySelector('#preflight-go').textContent === 'Go live', null, { timeout: 25_000 });
   result.preflight = await phone.$$eval('.preflight-list li', lis => lis.map(li => li.className + ': ' + li.querySelector('.val').textContent));
   await phone.screenshot({ path: join(outDir, 'phone-preflight.png') });
+  const shownBefore = await phone.evaluate(() => window.esPreviewShown());
   await tap(phone, '#preflight-go');
   await waitPill('Live', 45_000);
+  // The consent pop-up froze the iPhone's preview (15/16 Dec tests): after it the preview gets its stream again.
+  result.previewAfterDialog = await phone.waitForFunction((n) => window.esPreviewShown() > n && !document.getElementById('preview').paused, shownBefore, { timeout: 5_000 })
+    .then(() => true, () => false);
   flag('phone-live.flag');
   await phone.waitForFunction(() => document.querySelector('#pc-status').textContent.includes('receiving'), null, { timeout: 20_000 })
     .then(() => { result.pcReceiving = true; }, () => { result.pcReceiving = false; });
@@ -179,7 +183,7 @@ try {
       && c(F, 2.8e6, S(8, { avail: 3e6 })) === 3.5e6                     // then a quarter up
       && c(F, 2.8e6, S(10, { avail: 3e6 }), 16) === 2.8e6;               // longer wait after a step up was taken back
   });
-  result.ok = Boolean(result.previewRecovered && result.weakSignalRules && result.preflightSideways && result.fullscreenOk && result.pcSeesCamera && result.pcReceiving && result.cameraOffAfterEnd && result.health && result.preflight?.length === 4);
+  result.ok = Boolean(result.previewRecovered && result.previewAfterDialog && result.weakSignalRules && result.preflightSideways && result.fullscreenOk && result.pcSeesCamera && result.pcReceiving && result.cameraOffAfterEnd && result.health && result.preflight?.length === 4);
 } catch (e) {
   result.error = String(e && e.message || e).split('\n')[0];
 } finally {

@@ -157,7 +157,9 @@ function internal(request, action, extra = {}, body) {
   const headers = new Headers(request.headers);
   headers.set('X-Room-Action', action);
   for (const [k, v] of Object.entries(extra)) headers.set('X-Room-' + k, v);
-  const init = { method: body !== undefined ? 'POST' : request.method, headers };
+  // redirect 'manual': the room's own redirect (a link → /e/{slug}) goes back to the guest; by default the stub's fetch
+  // follows it itself, back into the room, until "Too many redirects" (found in the first real test, 16 Dec).
+  const init = { method: body !== undefined ? 'POST' : request.method, headers, redirect: 'manual' };
   if (body !== undefined) init.body = body;
   return new Request(request.url, init);
 }

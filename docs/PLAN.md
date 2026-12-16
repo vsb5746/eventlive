@@ -3,7 +3,7 @@
 Update this file at the end of every piece of work, so the next chat knows where things stand. Newest state first.
 Rules: `docs/INSTRUCTIONS.md`. Reasons: `docs/DECISIONS.md`.
 
-_Last updated: 2026-12-16: 0.19.0 (guest site on Cloudflare, D-117) on a PR, Worker deployed; 0.18.9 (review batch 3, D-112–D-116) on a PR; 0.18.8 merged._
+_Last updated: 2026-12-16: 0.19.1 (guest links fixed and redeployed D-118; phone preview after Go live D-119) on a PR; 0.19.0 (guest site, D-117) merged, Worker deployed; 0.18.9 (review batch 3, D-112–D-116) on a PR; 0.18.8 merged._
 
 ## Where things stand
 
@@ -110,6 +110,7 @@ See `docs/CHANGELOG.md`. Recent:
 | 0.18.2 | Phone preview shown again when it freezes |
 | 0.18.7 | Phone read over SRT (sound in step); clear restart reasons; review batch 1 |
 | 0.18.8 | One Go live/pause/End service for Studio and phone; session lock; review batch 2 |
+| 0.19.1 | Guest links work on the guest site (Worker redeployed); phone preview after Go live (D-118, D-119) |
 | 0.19.0 | Guest site on Cloudflare: pages, links, PINs, chat, viewers (D-117); Worker deployed 16 Dec |
 | 0.18.3 | Qualities upload to the cloud at the same time |
 | 0.18.4 | Review fixes: per-quality cloud health, quicker retries, control-page auto-off |
