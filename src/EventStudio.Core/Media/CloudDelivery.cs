@@ -62,6 +62,9 @@ public interface ICloudMedia
 
     /// <summary>The cloud playlist for this event, or null when guests should use the PC (off, not ready, or failing).</summary>
     string? PlaylistUrl(Guid eventId);
+
+    /// <summary>D-117: until when a finished event's cloud copy may be used (it is deleted after that); null: unknown.</summary>
+    DateTime? CopyUntil(Guid eventId) => null;
 }
 
 /// <summary>Cloud delivery is off.</summary>

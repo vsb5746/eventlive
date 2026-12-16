@@ -677,11 +677,16 @@
   }
 
   function connect() {
-    if (connection || !window.signalR || !info || info.state === 'pin' || info.state === 'gone') return;
-    var c = new window.signalR.HubConnectionBuilder()
-      .withUrl('/hubs/guest')
-      .withAutomaticReconnect([0, 2000, 5000, 10000, 20000, 30000])
-      .build();
+    if (connection || !info || info.state === 'pin' || info.state === 'gone') return;
+    // D-117: on the guest site the event's room is a Durable Object (info.room); on the PC it's the SignalR hub.
+    var c;
+    if (info.room && window.EsRoomSocket) c = new window.EsRoomSocket(info.room);
+    else if (window.signalR) {
+      c = new window.signalR.HubConnectionBuilder()
+        .withUrl('/hubs/guest')
+        .withAutomaticReconnect([0, 2000, 5000, 10000, 20000, 30000])
+        .build();
+    } else return;
     c.on('State', function () { refresh(); });
     c.on('Chat', addMessage);
     c.on('ChatDeleted', function (id) {

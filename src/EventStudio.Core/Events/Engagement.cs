@@ -31,6 +31,8 @@ public sealed class ChatMessage
     public DateTime? DeletedAtUtc { get; set; }
     public bool IsHost { get; set; }
     public bool IsPinned { get; set; }
+    /// <summary>D-117: the message's number in the event's room on the guest site; null for messages only on this PC.</summary>
+    public long? CloudId { get; set; }
 }
 
 /// <summary>FR-EVT-09 post-event report.</summary>

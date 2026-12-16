@@ -58,6 +58,9 @@ namespace EventStudio.Data.Migrations
                         .HasMaxLength(40)
                         .HasColumnType("TEXT");
 
+                    b.Property<long?>("CloudId")
+                        .HasColumnType("INTEGER");
+
                     b.Property<DateTime?>("DeletedAtUtc")
                         .HasColumnType("TEXT");
 
@@ -83,6 +86,8 @@ namespace EventStudio.Data.Migrations
                         .HasColumnType("TEXT");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("EventId", "CloudId");
 
                     b.HasIndex("EventId", "Id");
 

@@ -181,6 +181,26 @@ public partial class App : Application
         builder.Services.AddSingleton<EventStudio.Web.Engagement.ViewerTracker>();
         builder.Services.AddSingleton<EventStudio.Web.Engagement.GuestPlaybackTracker>(); // D-086/D-088, shared with the Studio
         builder.Services.AddSingleton<WebHostController>();
+        // D-117: the guest site on Cloudflare, kept in step with this PC.
+        builder.Services.AddSingleton(sp =>
+        {
+            var secrets = sp.GetRequiredService<ISecretStore>();
+            var links = sp.GetRequiredService<LinkService>();
+            return new EventStudio.Web.GuestSite.GuestSiteSync(
+                new EventStudio.Web.GuestSite.GuestSiteClient(new HttpClient { Timeout = TimeSpan.FromSeconds(15) }),
+                sp.GetRequiredService<EventService>(), sp.GetRequiredService<EngagementStore>(),
+                sp.GetRequiredService<EventStudio.Web.Engagement.ChatService>(), sp.GetRequiredService<EventStudio.Web.Engagement.ViewerTracker>(),
+                sp.GetRequiredService<EventStudio.Web.Engagement.GuestPlaybackTracker>(), sp.GetRequiredService<EventStudio.Media.Cloud.CloudMirror>(),
+                paths, TimeProvider.System, sp.GetRequiredService<ILogger<EventStudio.Web.GuestSite.GuestSiteSync>>(),
+                new EventStudio.Web.GuestSite.GuestSiteSettings
+                {
+                    Target = () => GuestSite(settings, secrets),
+                    PcOrigin = () => links.PublicOrigin,
+                    BusinessName = () => settings.BusinessName,
+                    LogoPath = () => settings.LogoFile is { } logo ? Path.Combine(paths.DataRoot, "assets", logo) : null,
+                    Words = () => settings.ChatWordFilter,
+                });
+        });
         builder.Services.AddSingleton<DiagnosticsBundle>();
         builder.Services.AddSingleton<ModerationViewModel>();
         builder.Services.AddSingleton<LinkService>();
@@ -238,6 +258,7 @@ public partial class App : Application
             cloud.UsableChanged += id => _ = live.Notifier.EventStateChangedAsync(id, EventStudio.Core.Events.EventState.Live);
         }
         _host.Services.GetRequiredService<EventStudio.Media.Cloud.LogShipper>().Start(); // D-079
+        _host.Services.GetRequiredService<EventStudio.Web.GuestSite.GuestSiteSync>().Start(); // D-117
         _ = RunRetentionLoopAsync(_host.Services.GetRequiredService<RetentionService>());
 
         var window = _host.Services.GetRequiredService<MainWindow>();
@@ -306,6 +327,10 @@ public partial class App : Application
         EventStudio.Core.Media.CloudDeliveryConfig.TryHttps(settings.CloudLogsUrl, out var url) && CloudKey(secrets) is { Length: > 0 } key
             ? new EventStudio.Media.Cloud.LogShipTarget(url, key)
             : null;
+
+    /// <summary>D-117: the guest site, or null while its address or the upload key is missing.</summary>
+    internal static EventStudio.Web.GuestSite.GuestSiteTarget? GuestSite(AppSettings settings, ISecretStore secrets) =>
+        EventStudio.Web.GuestSite.GuestSiteTarget.From(settings.GuestSiteUrl, CloudKey(secrets));
 
     private static string CloudKey(ISecretStore secrets) =>
         System.Text.Encoding.UTF8.GetString(secrets.GetOrCreate(EventStudio.Media.Cloud.CloudMirror.UploadKeySecret, () => []));

@@ -58,6 +58,13 @@ public sealed partial class GuestPlaybackTracker(TimeProvider time)
     private sealed record Measured(Guid EventId, PlaybackBeacon Beacon, DateTimeOffset At);
     private readonly ConcurrentDictionary<string, Report> _reports = new();
     private readonly ConcurrentDictionary<(Guid, string), Measured> _sessions = new();
+    private readonly ConcurrentDictionary<Guid, (GuestPlayback Now, DateTimeOffset At)> _room = new();
+
+    /// <summary>D-117: a room's report older than this is ignored (the PC lost touch with the guest site).</summary>
+    public static readonly TimeSpan RoomReportLifetime = TimeSpan.FromSeconds(15);
+
+    /// <summary>D-117: guests watching and buffering in the event's room on the guest site (it applies the same rules).</summary>
+    public void SetRoom(Guid eventId, GuestPlayback now) => _room[eventId] = (now, time.GetUtcNow());
 
     public bool Set(string connectionId, Guid eventId, string? state)
     {
@@ -78,6 +85,11 @@ public sealed partial class GuestPlaybackTracker(TimeProvider time)
             if (r.EventId != eventId || r.State == "away") continue;
             watching++;
             if (r.State is "holding" or "recovering" or "fallback" || r.State == "loading" && now - r.At > SlowLoading) buffering++;
+        }
+        if (_room.TryGetValue(eventId, out var room) && now - room.At <= RoomReportLifetime)
+        {
+            watching += room.Now.Watching;
+            buffering += room.Now.Buffering;
         }
         return new GuestPlayback(watching, buffering);
     }

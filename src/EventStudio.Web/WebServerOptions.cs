@@ -31,6 +31,12 @@ public sealed class WebServerOptions
     /// </summary>
     public Func<string?> ControlKey { get; set; } = () => null;
 
+    /// <summary>
+    /// D-117: the guest site (pages, links, chat on Cloudflare). When set, guest pages here send guests there, and
+    /// this PC's video is also served to guests from there (with its ticket). Read per request.
+    /// </summary>
+    public Func<GuestSite.GuestSiteTarget?> GuestSite { get; set; } = () => null;
+
     /// <summary>Static guest assets; defaults to <c>wwwroot</c> next to the app.</summary>
     public string WebRoot { get; set; } = Path.Combine(AppContext.BaseDirectory, "wwwroot");
 

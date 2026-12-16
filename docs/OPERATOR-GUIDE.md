@@ -161,7 +161,7 @@ download from there — any number of guests, about 3 Mbps upload at 720p, about
 While live, the Studio shows "☁️ Guests watch from the cloud" with the last upload time. If it shows "🖥️ Guests
 watch from this PC" instead, the message says why (most often: the box isn't ticked, or Save wasn't pressed). If uploads fail for more than
 about 12 seconds it shows a warning and guests switch to watching from the PC by themselves; when uploads work again
-they switch back to the cloud. Chat, reactions and the event page always come from the PC. If it adds "Lower qualities not available yet",
+they switch back to the cloud. Chat, reactions and the event page come from the PC, or from the guest site (below). If it adds "Lower qualities not available yet",
 the list of qualities couldn't be uploaded yet: guests still watch, but only in the phone's own quality until it
 goes up (it keeps trying).
 
@@ -174,6 +174,25 @@ and PIN check is given.
 
 Cost: free for normal use. Cloudflare's free tier covers about 10 million guest downloads a month (a 3-hour event with
 200 guests is about 2.2 million). If you go beyond that, it is $0.36 per million.
+
+## Guest site: guest pages that work while the PC is off (optional)
+
+With the guest site, guests' pages, links, PINs, chat, reactions and the viewer count run on Cloudflare instead of
+this PC. Guests can open their link, see the countdown and add the event to their calendar while the PC is off, and
+the page doesn't go down if the PC restarts. The video still comes from the cloud copy (above) or from this PC, so
+**live video still needs the PC on**, and a replay older than the cloud's 7 days plays only while the PC is on.
+
+1. **Settings → Cloud delivery → Guest site address**: `https://watch.pureheartevents.com.au`.
+2. Press **Test guest site** (should say ✅; it uses the upload key above), then **Save settings**.
+3. New links and invites now start with the guest site's address. Links sent before still work while this PC is on
+   (the PC sends guests to the guest site).
+
+Chat, moderation, the viewer count, the phone's health light and the event report work in the Studio as before; the
+PC reads them from the guest site every 2 seconds while the event is on (and for 15 minutes after). If the PC can't
+reach the guest site, the log says so and it keeps trying; guests' chat keeps working there meanwhile.
+
+To go back, empty the address and save: links point to this PC again (links sent with the guest site's address then
+stop working).
 
 ## Create an event and send the invite
 

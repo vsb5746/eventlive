@@ -77,6 +77,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         CloudMediaUrl = settings.CloudMediaUrl ?? "";
         CloudLogsUrl = settings.CloudLogsUrl ?? "";
         ControlPageUrl = settings.ControlPageUrl ?? "";
+        GuestSiteUrl = settings.GuestSiteUrl ?? "";
         UpdateCloudKeyText();
         UpdateLogo();
         HttpPort = settings.HttpPort;
@@ -261,6 +262,8 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] public partial string CloudTestResult { get; set; } = "";
     /// <summary>D-079: the logs Worker; empty: no log copies in the cloud.</summary>
     [ObservableProperty] public partial string CloudLogsUrl { get; set; } = "";
+    [ObservableProperty] public partial string GuestSiteUrl { get; set; } = "";
+    [ObservableProperty] public partial string? GuestSiteTestResult { get; set; }
     [ObservableProperty] public partial string LogsTestResult { get; set; } = "";
 
     partial void OnCloudDeliveryChanged(bool value) => UpdateCapacity();
@@ -294,6 +297,32 @@ public sealed partial class SettingsViewModel : ObservableObject
         {
             _logger.LogWarning(ex, "Log copies test failed");
             LogsTestResult = "❌ Could not reach the address: " + ex.Message;
+        }
+    }
+
+    /// <summary>D-117: checks the guest site's Worker accepts the cloud upload key (nothing is changed).</summary>
+    [RelayCommand]
+    private async Task TestGuestSiteAsync()
+    {
+        var key = string.IsNullOrWhiteSpace(CloudKey) ? SavedCloudKey : CloudKey.Trim();
+        if (EventStudio.Web.GuestSite.GuestSiteTarget.From(GuestSiteUrl, "x") is not { } site) { GuestSiteTestResult = "❌ The address must start with https://"; return; }
+        if (key.Length == 0) { GuestSiteTestResult = "❌ Paste the upload key above first."; return; }
+        GuestSiteTestResult = "Testing…";
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, new Uri(site.SiteUrl, "/pc/check"));
+            req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", key);
+            using var r = await http.SendAsync(req);
+            GuestSiteTestResult = r.StatusCode == System.Net.HttpStatusCode.Unauthorized
+                ? "❌ The guest site refused the key: set its PC_KEY secret to the same value as the upload key."
+                : r.IsSuccessStatusCode ? "✅ Key accepted. Press Save settings: events are published within seconds and new links point there."
+                : $"❌ The guest site answered {(int)r.StatusCode}. Check the address.";
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            _logger.LogWarning(ex, "Guest site test failed");
+            GuestSiteTestResult = "❌ Could not reach the address: " + ex.Message;
         }
     }
 
@@ -432,6 +461,11 @@ public sealed partial class SettingsViewModel : ObservableObject
             ErrorMessage = "Log copies: the address must start with https://";
             return;
         }
+        if (!string.IsNullOrWhiteSpace(GuestSiteUrl) && !Core.Media.CloudDeliveryConfig.TryHttps(GuestSiteUrl, out _))
+        {
+            ErrorMessage = "Guest site: the address must start with https://";
+            return;
+        }
         if (!string.IsNullOrWhiteSpace(ControlPageUrl) && !Core.Media.CloudDeliveryConfig.TryHttps(ControlPageUrl, out _))
         {
             ErrorMessage = "Control page: the address must start with https://";
@@ -456,6 +490,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         _settings.CloudMediaUrl = string.IsNullOrWhiteSpace(CloudMediaUrl) ? null : CloudMediaUrl.Trim();
         _settings.CloudLogsUrl = string.IsNullOrWhiteSpace(CloudLogsUrl) ? null : CloudLogsUrl.Trim();
         _settings.ControlPageUrl = string.IsNullOrWhiteSpace(ControlPageUrl) ? null : ControlPageUrl.Trim();
+        _settings.GuestSiteUrl = string.IsNullOrWhiteSpace(GuestSiteUrl) ? null : GuestSiteUrl.Trim();
         if (!string.IsNullOrWhiteSpace(CloudKey))
         {
             _secrets.Set(EventStudio.Media.Cloud.CloudMirror.UploadKeySecret, System.Text.Encoding.UTF8.GetBytes(CloudKey.Trim()));
@@ -581,7 +616,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     private void UpdateCertificateText()
     {
         var s = _certificates.Status;
-        LinkBaseText = "Guest links start with: " + _links.BaseUrl;
+        LinkBaseText = "Guest links start with: " + _links.GuestBaseUrl;
         if (string.IsNullOrWhiteSpace(_settings.Domain))
         {
             CertificateText = "No domain set — no certificate needed yet.";

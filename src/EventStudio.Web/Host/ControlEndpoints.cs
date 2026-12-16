@@ -94,7 +94,7 @@ public static class ControlEndpoints
             foreach (var e in (await events.ListAsync(EventFilter.All, null, ct))
                          .Where(e => e.State is not (EventState.Ended or EventState.Archived))
                          .OrderBy(e => e.State is EventState.Live or EventState.Paused ? 0 : 1).ThenBy(e => e.StartsAtUtc).Take(50))
-                list.Add(await EventJson(ctx, events, e, ct));
+                list.Add(await EventJson(ctx, events, e, options, ct));
             return Results.Json(new { events = list });
         });
 
@@ -113,7 +113,7 @@ public static class ControlEndpoints
                     DurationMin = Math.Clamp(req.DurationMin ?? 180, 15, 24 * 60),
                 }, pin, ct);
                 log.LogInformation("Control page created event {EventId}", e.Id);
-                return Results.Json(await EventJson(ctx, events, e, ct), statusCode: StatusCodes.Status201Created);
+                return Results.Json(await EventJson(ctx, events, e, options, ct), statusCode: StatusCodes.Status201Created);
             }
             catch (ArgumentException ex)
             {
@@ -134,7 +134,7 @@ public static class ControlEndpoints
             catch (ArgumentException ex) { return Results.Json(new { error = ex.Message }, statusCode: StatusCodes.Status400BadRequest); }
             catch (KeyNotFoundException) { return Results.Json(new { error = "This event has no guest link." }, statusCode: StatusCodes.Status409Conflict); }
             log.LogInformation("Control page {Change} the guest link PIN of {EventId}", pin is null ? "removed" : "changed", e.Id);
-            return Results.Json(await EventJson(ctx, events, e, ct));
+            return Results.Json(await EventJson(ctx, events, e, options, ct));
         });
 
         // A camera pairing link (FR-PHONE-01), the same single-use link and QR as the Studio's: for this phone (the control
@@ -159,10 +159,10 @@ public static class ControlEndpoints
 
     private static IResult Ended() => Results.Json(new { error = "This event has ended." }, statusCode: StatusCodes.Status404NotFound);
 
-    private static async Task<object> EventJson(HttpContext ctx, EventService events, LiveEvent e, CancellationToken ct)
+    private static async Task<object> EventJson(HttpContext ctx, EventService events, LiveEvent e, WebServerOptions options, CancellationToken ct)
     {
         var access = await events.GetActiveAccessAsync(e.Id, AccessKind.View, ct);
-        var baseUrl = $"https://{ctx.Request.Host}";
+        var baseUrl = options.GuestSite()?.Origin ?? $"https://{ctx.Request.Host}"; // D-117: links point to the guest site
         return new
         {
             id = e.Id,

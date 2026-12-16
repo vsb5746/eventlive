@@ -14,6 +14,7 @@ public sealed class ViewerTracker(EngagementStore store, EventService events, Ti
     private sealed record Conn(Guid EventId, string ViewerId, DateTimeOffset Since);
 
     private readonly ConcurrentDictionary<string, Conn> _connections = new();
+    private readonly ConcurrentDictionary<Guid, int> _room = new(); // D-117: guests in the event's room on the guest site
     private readonly object _gate = new();
 
     public IGuestBroadcaster Broadcaster { get; set; } = NullBroadcaster.Instance;
@@ -21,7 +22,21 @@ public sealed class ViewerTracker(EngagementStore store, EventService events, Ti
     /// <summary>Desktop status panel: (eventId, current viewers).</summary>
     public event Action<Guid, int>? CountChanged;
 
-    public int Count(Guid eventId) => _connections.Values.Where(c => c.EventId == eventId).Select(c => c.ViewerId).Distinct().Count();
+    public int Count(Guid eventId) =>
+        _connections.Values.Where(c => c.EventId == eventId).Select(c => c.ViewerId).Distinct().Count() + _room.GetValueOrDefault(eventId);
+
+    /// <summary>
+    /// D-117: how many watch in the event's room on the guest site, and the most at once there (the room applies the
+    /// viewer cap and keeps watch time itself).
+    /// </summary>
+    public async Task SetRoomCountAsync(Guid eventId, int count, int peak)
+    {
+        var old = _room.GetValueOrDefault(eventId);
+        if (count == 0) _room.TryRemove(eventId, out _); else _room[eventId] = count;
+        if (old != count) CountChanged?.Invoke(eventId, Count(eventId));
+        try { await store.RecordPeakAsync(eventId, Math.Max(peak, Count(eventId))); }
+        catch (Exception) { /* best effort */ }
+    }
 
     /// <summary>Admits the connection unless the cap is reached (a viewer already watching in another tab is always admitted).</summary>
     public async Task<JoinOutcome> JoinAsync(string connectionId, Guid eventId, string viewerId, CancellationToken ct = default)

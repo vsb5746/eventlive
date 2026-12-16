@@ -94,7 +94,7 @@ public sealed partial class EventsViewModel(
         var access = await events.GetActiveAccessAsync(e.Id);
         if (access is not null)
         {
-            LinkUrl = events.LinkUrl(links.BaseUrl, e, access);
+            LinkUrl = events.LinkUrl(links.GuestBaseUrl, e, access);
             QrImage = ToImage(EventService.QrPng(LinkUrl, 8));
             var pin = events.PinFor(access);
             PinText = pin ?? "";
@@ -210,7 +210,7 @@ public sealed partial class EventsViewModel(
         if (SelectedRow?.Event is not { } e) return;
         var access = await events.GetActiveAccessAsync(e.Id);
         if (access is null) return;
-        Clipboard.SetText(events.InviteText(e, access, links.BaseUrl, settings.BusinessName));
+        Clipboard.SetText(events.InviteText(e, access, links.GuestBaseUrl, settings.BusinessName));
         Message = "Invite copied — paste it into WhatsApp, SMS or email.";
     }
 

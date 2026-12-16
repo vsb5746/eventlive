@@ -3,7 +3,7 @@
 Update this file at the end of every piece of work, so the next chat knows where things stand. Newest state first.
 Rules: `docs/INSTRUCTIONS.md`. Reasons: `docs/DECISIONS.md`.
 
-_Last updated: 2026-12-16: 0.18.9 (review batch 3: copies' H.264 level, FFmpeg check, one playlist reader, page logic tests, D-112–D-116) on a PR; 0.18.8 merged._
+_Last updated: 2026-12-16: 0.19.0 (guest site on Cloudflare, D-117) on a PR, not deployed; 0.18.9 (review batch 3, D-112–D-116) on a PR; 0.18.8 merged._
 
 ## Where things stand
 
@@ -20,6 +20,13 @@ _Last updated: 2026-12-16: 0.18.9 (review batch 3: copies' H.264 level, FFmpeg c
 | Cloudflare | Everything in the new account and zone `pureheartevents.com.au` since 8 Dec (D-094). Addresses: `docs/INSTRUCTIONS.md` §1 |
 
 ## Waiting on the owner
+
+- [ ] **Guest site (0.19.0, D-117):** code and tests done; nothing created on Cloudflare yet. To switch it on (each step
+      with the owner's go-ahead, tools/cloudflare/README.md "Guest site"): create KV `eventstudio-guest` and the Worker
+      `eventstudio-guest` (Durable Object `EventRoom`) on `watch.pureheartevents.com.au`; the owner adds the secret
+      `PC_KEY` (= upload key); add the CORS origin `https://watch.pureheartevents.com.au` to bucket `eventstudio-live`
+      (an existing resource); install 0.19.0 and set Settings → Guest site address. Then test: a link with the PC off
+      (countdown), a PIN, chat from two phones with moderation from the Studio, the health light and the report.
 
 - [ ] **Auto-off (0.18.4, D-103):** the new control Worker and its Cron Trigger (`*/15 * * * *`) were deployed on
       15 Dec with the owner's approval. Left for the owner: turn Azure's daily auto-shutdown **off** (CONTROL-PAGE-SETUP
@@ -73,11 +80,9 @@ _Last updated: 2026-12-16: 0.18.9 (review batch 3: copies' H.264 level, FFmpeg c
 3. Turn the `-10053` warning after "Stop camera pressed" into an information line, so the logs show only real
    problems.
 4. Real code-signing certificate (D-063: self-signed for now).
-5. **Guest pages from Cloudflare (proposed, D-105/D-108; owner to decide):** today the guest page, invite countdown
-   and replay page come from the PC, so with auto-off they don't open after an event. Serve the page and its files
-   from Cloudflare, with the PC uploading a small event info file at each state change (as it does playlists) and a
-   Worker checking the guest PIN; the PC is then needed only while live (chat and the PC fallback stay on it).
-   A medium-sized change to how guests get in; needs a short design first.
+5. **Guest pages from Cloudflare:** built in 0.19.0 (D-117), with chat and viewers there too; waiting to be deployed
+   (see "Waiting on the owner"). Still on the PC after it: the video's fallback and replays older than the cloud's
+   7 days.
 6. Later option (review, D-104): run the Studio's media part (FFmpeg, MediaMTX, web server) as a Windows service so a
    UI crash or a Windows sign-out can't stop a live event. A large change; only if that is ever seen.
 
@@ -105,6 +110,7 @@ See `docs/CHANGELOG.md`. Recent:
 | 0.18.2 | Phone preview shown again when it freezes |
 | 0.18.7 | Phone read over SRT (sound in step); clear restart reasons; review batch 1 |
 | 0.18.8 | One Go live/pause/End service for Studio and phone; session lock; review batch 2 |
+| 0.19.0 | Guest site on Cloudflare: pages, links, PINs, chat, viewers (D-117); not deployed yet |
 | 0.18.3 | Qualities upload to the cloud at the same time |
 | 0.18.4 | Review fixes: per-quality cloud health, quicker retries, control-page auto-off |
 | 0.18.5 | Review round 2: rehearsal-safe auto-off, pinned FFmpeg, simpler cloud upload, 480p from 720p |

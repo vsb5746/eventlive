@@ -4,6 +4,7 @@ using EventStudio.Core.Events;
 using EventStudio.Core.Media;
 using EventStudio.Core.Security;
 using EventStudio.Data;
+using EventStudio.Web.GuestSite;
 
 namespace EventStudio.Web.Guest;
 
@@ -57,6 +58,8 @@ internal static partial class GuestEndpoints
         app.MapGet("/e/{key}", async (string key, HttpContext ctx, EventService events, GuestAccessService access, CancellationToken ct) =>
         {
             ctx.Response.Headers.CacheControl = "no-store";
+            // D-117: guest pages are on the guest site now; links sent before still work (while this PC is on).
+            if (options.GuestSite() is { } site) return Results.Redirect(new Uri(site.SiteUrl, "/e/" + Uri.EscapeDataString(key)).AbsoluteUri);
             if (Tokens.TrySplitLink(key, out var slug, out var token))
             {
                 var g = await events.ResolveLinkAsync(slug, token, AccessKind.View, ct);
@@ -144,13 +147,37 @@ internal static partial class GuestEndpoints
             AppPaths paths, TimeProvider time, CancellationToken ct) =>
             IsAllowedCopyFile(copy, file) ? MediaFile(eventId, copy, file, ctx, access, paths, time, ct) : Task.FromResult(Results.NotFound()));
 
+        // D-117: the same files for guests on the guest site, who carry its ticket instead of this PC's cookie. Chunks are
+        // listed relative to their playlist, so they carry it too.
+        app.MapGet("/media/{eventId}/t/{ticket}/live/{file}", (string eventId, string ticket, string file, HttpContext ctx,
+            GuestAccessService access, EventService events, AppPaths paths, TimeProvider time, CancellationToken ct) =>
+            AllowedMediaFile().IsMatch(file) ? TicketMediaFile(eventId, ticket, null, file, ctx, access, events, paths, time, ct) : Task.FromResult(Results.NotFound()));
+        app.MapGet("/media/{eventId}/t/{ticket}/live/{copy}/{file}", (string eventId, string ticket, string copy, string file, HttpContext ctx,
+            GuestAccessService access, EventService events, AppPaths paths, TimeProvider time, CancellationToken ct) =>
+            IsAllowedCopyFile(copy, file) ? TicketMediaFile(eventId, ticket, copy, file, ctx, access, events, paths, time, ct) : Task.FromResult(Results.NotFound()));
+
+        async Task<IResult> TicketMediaFile(string eventId, string ticket, string? copy, string file, HttpContext ctx,
+            GuestAccessService access, EventService events, AppPaths paths, TimeProvider time, CancellationToken ct)
+        {
+            if (options.GuestSite() is not { } site || !Guid.TryParseExact(eventId, "N", out var id)
+                || !GuestSiteKeys.Verify(site.Key, ticket, id, time.GetUtcNow()))
+                return Results.NotFound();
+            ctx.Response.Headers.AccessControlAllowOrigin = site.Origin; // the player there reads these with fetch (CORS)
+            ctx.Response.Headers.Vary = "Origin";
+            return await MediaFile(eventId, copy, file, ctx, access, paths, time, ct, await events.GetAsync(id, ct));
+        }
+
         static async Task<IResult> MediaFile(string eventId, string? copy, string file, HttpContext ctx, GuestAccessService access,
-            AppPaths paths, TimeProvider time, CancellationToken ct)
+            AppPaths paths, TimeProvider time, CancellationToken ct, LiveEvent? ticketed = null)
         {
             if (!Guid.TryParseExact(eventId, "N", out var id)) return Results.NotFound();
-            var r = await access.CheckAsync(ctx, id, ct);
-            if (r.Decision != AccessDecision.Granted || r.Event is null || !GuestAccessService.MediaAllowed(r.Event, time.GetUtcNow().UtcDateTime))
-                return Results.NotFound();
+            var e = ticketed;
+            if (e is null)
+            {
+                var r = await access.CheckAsync(ctx, id, ct);
+                e = r.Decision == AccessDecision.Granted ? r.Event : null;
+            }
+            if (e is null || !GuestAccessService.MediaAllowed(e, time.GetUtcNow().UtcDateTime)) return Results.NotFound();
 
             var dir = copy is null ? paths.EventLiveDir(id) : Path.Combine(paths.EventLiveDir(id), copy);
             var path = Path.Combine(dir, file);

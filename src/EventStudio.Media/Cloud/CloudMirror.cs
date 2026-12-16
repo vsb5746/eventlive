@@ -157,6 +157,11 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
         return $"{c.MediaUrl.AbsoluteUri.TrimEnd('/')}/{folder}/{PipelineBuilder.PlaylistName}";
     }
 
+    public DateTime? CopyUntil(Guid eventId)
+    {
+        lock (_lock) return _complete.TryGetValue(eventId, out var done) ? (done.At + ReplayLifetime).UtcDateTime : null;
+    }
+
     public bool IsActive(Guid eventId)
     {
         lock (_lock) return _run?.EventId == eventId;

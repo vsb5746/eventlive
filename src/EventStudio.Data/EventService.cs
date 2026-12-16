@@ -196,6 +196,13 @@ public sealed class EventService(
             .FirstOrDefaultAsync(ct);
     }
 
+    /// <summary>D-117: every link of an event that works now (for the guest site).</summary>
+    public async Task<IReadOnlyList<EventAccess>> ListActiveAccessAsync(Guid eventId, CancellationToken ct = default)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        return await db.EventAccess.AsNoTracking().Where(a => a.EventId == eventId && a.RevokedAtUtc == null).ToListAsync(ct);
+    }
+
     public string TokenFor(EventAccess access) => Tokens.Derive(LinkKey, access.Kind.ToString().ToLowerInvariant(), access.Id);
 
     /// <summary><c>{base}/e/{slug}-{token}</c> (FR-EVT-03).</summary>
