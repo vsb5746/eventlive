@@ -29,6 +29,9 @@ const MAX_TEXT = 300, MAX_NAME = 40, MIN_POST_MS = 2000, RECENT = 200, REACTION_
 const REACTIONS = ['heart', 'party', 'clap'];
 const PLAYER_STATES = ['loading', 'playing', 'holding', 'recovering', 'fallback', 'away'];
 const SLOW_LOADING_MS = 8000, MAX_SESSIONS = 5000, MAX_COVER = 5 * 1024 * 1024;
+// D-129: guests' data is kept as on the PC (RetentionService): chat, viewers and players' reports until the replay expires
+// (PRIV-03), the address hash of a viewer 30 days after they were last seen (PRIV-01). Checked once a day by each room.
+const RETENTION_CHECK_MS = 24 * 3600000, IP_DAYS = 30;
 const TOKEN_LEN = 22;
 const HEX32 = /^[0-9a-f]{32}$/;
 
@@ -475,6 +478,9 @@ function uaFamily(ua) {
  *   v:<viewer id>      viewers {id, name, muted, first, last, watchS, ip, ua, lastPost, updated}
  *   b:<session>        players' measurements {beacon, updated} (D-088)
  *   p:<ip hash>        wrong PINs {fails: [ms], lockedUntil}
+ *   bcount             how many b: there are (D-129: counted, not listed, when a new player reports)
+ *   SQL table changed  (key, updated) of every v: and b:, indexed by updated: the PC's follow reads only what changed
+ *                      (D-129); an alarm once a day removes what the retention rules say (PRIV-01/03).
  * Guests' pages connect with a WebSocket (hibernation: the room sleeps between messages). Each socket's attachment:
  *   {viewer, access, ip, ua, joined, full, since, name, state, stateAt, lastReaction}
  */
@@ -603,6 +609,7 @@ export class EventRoom {
       rec.fails.push(now);
       if (rec.fails.length >= PIN_FAILS) { rec.lockedUntil = now + PIN_LOCK_MS; rec.fails = []; }
       await this.storage.put(key, rec);
+      await this.ensureAlarm();
       return Response.json({ ok: false, locked: false }, { status: 401 });
     }
     await this.storage.delete(key);
@@ -728,7 +735,7 @@ export class EventRoom {
     if (v.lastPost && now - v.lastPost < interval) {
       return { ok: false, error: `Slow mode — you can send another message in ${Math.ceil((interval - (now - v.lastPost)) / 1000)} s.` };
     }
-    await this.storage.put('v:' + att.viewer, { ...v, lastPost: now });
+    await this.storage.put('v:' + att.viewer, { ...v, lastPost: now }); // 'updated' unchanged: nothing for the PC
     const m = await this.addMessage({ viewer: att.viewer, author: name, text: mask(body, s.words), host: false });
     return { ok: true, error: null, message: dto(m) };
   }
@@ -753,14 +760,16 @@ export class EventRoom {
     if (!att.joined || !validBeacon(beacon)) return null;
     const key = 'b:' + beacon.session;
     if (!(await this.storage.get(key))) {
-      const all = await this.storage.list({ prefix: 'b:' });
-      if (all.size >= MAX_SESSIONS) {
-        let oldest = null;
-        for (const [k, v] of all) if (!oldest || v.updated < oldest[1].updated) oldest = [k, v];
-        await this.storage.delete(oldest[0]);
+      // D-129: counted, not listed (a list read every report, up to 5,000 rows, each time a new player reported).
+      let n = await this.storage.get('bcount');
+      if (n === undefined) n = (await this.storage.list({ prefix: 'b:' })).size; // a room from before: counted once
+      if (n >= MAX_SESSIONS) {
+        await this.dropOldestReport();
+        n--;
       }
+      await this.storage.put('bcount', n + 1);
     }
-    await this.storage.put(key, { beacon, updated: this.now() });
+    await this.putTracked(key, { beacon, updated: this.now() });
     return null;
   }
 
@@ -769,7 +778,7 @@ export class EventRoom {
     if (!att || !att.joined) return;
     ws.serializeAttachment({ ...att, joined: false });
     const v = await this.storage.get('v:' + att.viewer);
-    if (v) await this.storage.put('v:' + att.viewer, { ...v, watchS: (v.watchS || 0) + Math.max(0, Math.round((this.now() - att.since) / 1000)), updated: this.now() });
+    if (v) await this.putTracked('v:' + att.viewer, { ...v, watchS: (v.watchS || 0) + Math.max(0, Math.round((this.now() - att.since) / 1000)), updated: this.now() });
     await this.countChanged();
   }
 
@@ -782,7 +791,7 @@ export class EventRoom {
   async touchViewer(id, name, ip, ua) {
     const now = this.now(), v = (await this.storage.get('v:' + id)) || { id, first: now, watchS: 0, muted: false };
     const next = { ...v, name: name || v.name || null, last: now, ip: ip || v.ip || null, ua: ua || v.ua || null, updated: now };
-    await this.storage.put('v:' + id, next);
+    await this.putTracked('v:' + id, next);
     return next;
   }
 
@@ -790,6 +799,7 @@ export class EventRoom {
     const id = ((await this.storage.get('seq')) || 0) + 1;
     const stored = { id, viewer: m.viewer || null, author: m.author, text: m.text, at: new Date(this.now()).toISOString(), host: !!m.host, deleted: false };
     await this.storage.put({ seq: id, ['m:' + String(id).padStart(12, '0')]: stored });
+    await this.ensureAlarm();
     this.broadcast('Chat', dto(stored));
     return stored;
   }
@@ -826,8 +836,11 @@ export class EventRoom {
       case 'pc-put': return this.publish(arg, s);
       case 'pc-delete': {
         for (const w of this.sockets()) w.close(4000, 'Event deleted');
+        if (this.storage.deleteAlarm) await this.storage.deleteAlarm();
         await this.storage.deleteAll();
         this._snap = null;
+        this._sql = null;
+        this._alarmChecked = false;
         return Response.json({ slug: s && s.slug || null });
       }
       case 'pc-room': return this.follow(new URL(request.url).searchParams);
@@ -856,7 +869,7 @@ export class EventRoom {
       case 'pc-mute': {
         const key = 'v:' + String(arg.viewer || ''), v = await this.storage.get(key);
         if (!v) return Response.json({ ok: false }, { status: 404 });
-        await this.storage.put(key, { ...v, muted: !!arg.muted, updated: this.now() });
+        await this.putTracked(key, { ...v, muted: !!arg.muted, updated: this.now() });
         return Response.json({ ok: true });
       }
       default: return new Response('Not found', { status: 404 });
@@ -886,6 +899,85 @@ export class EventRoom {
     return Response.json({ oldSlug: old ? old.slug : null });
   }
 
+  // ---- D-129: the index of changes, and retention
+
+  /** The SQL index (SQLite-backed rooms; null where there is no SQL, e.g. the unit tests' stand-in without it). */
+  sqlIndex() {
+    const sql = this.storage.sql;
+    if (!sql) return null;
+    if (!this._sql) {
+      sql.exec('CREATE TABLE IF NOT EXISTS changed (key TEXT PRIMARY KEY, updated INTEGER NOT NULL)');
+      sql.exec('CREATE INDEX IF NOT EXISTS changed_updated ON changed (updated)');
+      this._sql = sql;
+    }
+    return this._sql;
+  }
+
+  /** A viewer or a player's report: stored, and noted in the index with its time. */
+  async putTracked(key, value) {
+    await this.storage.put(key, value);
+    const sql = this.sqlIndex();
+    if (sql) sql.exec('INSERT INTO changed (key, updated) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET updated = excluded.updated', key, value.updated);
+    await this.ensureAlarm();
+  }
+
+  async getMany(keys) {
+    const out = new Map();
+    for (let i = 0; i < keys.length; i += 128) for (const [k, v] of await this.storage.get(keys.slice(i, i + 128))) out.set(k, v);
+    return out;
+  }
+
+  async dropOldestReport() {
+    const sql = this.sqlIndex();
+    let oldest = sql ? (sql.exec("SELECT key FROM changed WHERE key >= 'b:' AND key < 'b;' ORDER BY updated LIMIT 1").toArray()[0] || {}).key : null;
+    if (!oldest) {
+      let best = null;
+      for (const [k, v] of await this.storage.list({ prefix: 'b:' })) if (!best || v.updated < best[1]) best = [k, v.updated];
+      oldest = best && best[0];
+    }
+    if (!oldest) return;
+    await this.storage.delete(oldest);
+    if (sql) sql.exec('DELETE FROM changed WHERE key = ?', oldest);
+  }
+
+  /** The daily retention check is set once the room holds guests' data. */
+  async ensureAlarm() {
+    if (this._alarmChecked || !this.storage.getAlarm) return;
+    this._alarmChecked = true;
+    if ((await this.storage.getAlarm()) == null) await this.storage.setAlarm(this.now() + RETENTION_CHECK_MS);
+  }
+
+  /**
+   * D-129, as RetentionService on the PC: once the event's replay has expired, its chat, viewers, players' reports and
+   * wrong-PIN records go (PRIV-03; the event itself stays, so its page says it has ended, until the PC deletes it).
+   * Before that, viewers' address hashes go 30 days after they were last seen (PRIV-01), and wrong-PIN records once
+   * they no longer lock anyone out. Runs again a day later while any of that is left.
+   */
+  async alarm() {
+    const now = this.now(), s = await this.snap();
+    const until = s && (s.state === 'Ended' || s.state === 'Archived') ? s.dataUntil || (s.replayUntil && !s.replayUntil.startsWith('9999') ? s.replayUntil : null) : null;
+    if (until && Date.parse(until) <= now) {
+      for (const prefix of ['m:', 'v:', 'b:', 'p:']) {
+        const keys = [...(await this.storage.list({ prefix })).keys()];
+        for (let i = 0; i < keys.length; i += 128) await this.storage.delete(keys.slice(i, i + 128));
+      }
+      await this.storage.delete(['seq', 'peak', 'pinned', 'bcount']);
+      const sql = this.sqlIndex();
+      if (sql) sql.exec('DELETE FROM changed');
+      console.log('room retention: guest data removed', s.id);
+      return; // nothing left to check
+    }
+    for (const [k, v] of await this.storage.list({ prefix: 'v:' })) {
+      if (v.ip && now - (v.last || v.first || 0) > IP_DAYS * 86400000) await this.storage.put(k, { ...v, ip: null });
+    }
+    for (const [k, rec] of await this.storage.list({ prefix: 'p:' })) {
+      if (!(rec.lockedUntil > now) && !(rec.fails || []).some((t) => now - t <= PIN_WINDOW_MS)) await this.storage.delete(k);
+    }
+    let left = false;
+    for (const prefix of ['m:', 'v:', 'b:', 'p:']) if ((await this.storage.list({ prefix, limit: 1 })).size) left = true;
+    if (left) await this.storage.setAlarm(now + RETENTION_CHECK_MS);
+  }
+
   /**
    * What the PC follows every couple of seconds while the event is on (D-117): viewers now and at most, the guests'
    * players, chat after `after`, and the viewers and players changed since `since` (ms).
@@ -900,11 +992,25 @@ export class EventRoom {
       open.set(a.viewer, (open.get(a.viewer) || 0) + Math.max(0, Math.round((now - a.since) / 1000)));
     }
     const viewers = [], beacons = [];
-    for (const v of (await this.storage.list({ prefix: 'v:' })).values()) {
+    // D-129: after the first call (since 0: everything), only the records changed since then, from the index; this runs
+    // every 2 s while an event is on, and reading every viewer and report each time ran into the free plan's row limit.
+    const sql = since > 0 ? this.sqlIndex() : null;
+    let vs, bs;
+    if (sql) {
+      const keys = new Set(sql.exec('SELECT key FROM changed WHERE updated > ?', since).toArray().map((r) => r.key));
+      for (const id of open.keys()) keys.add('v:' + id);
+      const got = await this.getMany([...keys]);
+      vs = [...got].filter(([k]) => k.startsWith('v:')).map(([, v]) => v);
+      bs = [...got].filter(([k]) => k.startsWith('b:')).map(([, b]) => b);
+    } else {
+      vs = (await this.storage.list({ prefix: 'v:' })).values();
+      bs = (await this.storage.list({ prefix: 'b:' })).values();
+    }
+    for (const v of vs) {
       if (v.updated > since || open.has(v.id)) viewers.push({ id: v.id, name: v.name, muted: !!v.muted, firstSeenUtc: new Date(v.first).toISOString(),
         lastSeenUtc: new Date(open.has(v.id) ? now : v.last).toISOString(), watchS: (v.watchS || 0) + (open.get(v.id) || 0), ipHash: v.ip, ua: v.ua });
     }
-    for (const b of (await this.storage.list({ prefix: 'b:' })).values()) if (b.updated > since) beacons.push(b.beacon);
+    for (const b of bs) if (b.updated > since) beacons.push(b.beacon);
     return Response.json({
       now, viewerCount: this.count(), peak: (await this.storage.get('peak')) || 0, playback: this.playback(),
       messages: [...msgs.values()].map((m) => ({ ...dto(m), viewer: m.viewer, deleted: !!m.deleted })), viewers, beacons,

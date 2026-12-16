@@ -159,6 +159,9 @@ public sealed class GuestSiteTests : IAsyncLifetime
         s.State.Should().Be("Ended");
         s.ReplayUntil.Should().Be(ended.ReplayExpiresAtUtc ?? new DateTime(9999, 12, 31, 0, 0, 0, DateTimeKind.Utc));
         s.PcMediaUrl.Should().BeNull("no public address: no fallback to this PC");
+        s.DataUntil.Should().Be(ended.ReplayExpiresAtUtc, "D-129: the guest site removes chat and viewers then, as the PC does");
+        s.ToJson().Should().Contain("\"dataUntil\"");
+        GuestSnapshot.Build(e, [], null, "/media/x", null, null, []).DataUntil.Should().BeNull("not ended yet");
     }
 
     [Fact]
