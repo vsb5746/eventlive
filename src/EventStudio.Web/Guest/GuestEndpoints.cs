@@ -66,8 +66,10 @@ internal static partial class GuestEndpoints
                 if (g is not null)
                 {
                     var existing = access.Cookie.Unprotect(ctx.Request.Cookies[AccessCookie.Name(g.Event.Id)], g.Event.Id);
-                    var pinOk = !g.Access.HasPin || (existing is not null && existing.AccessId == g.Access.Id && existing.PinOk);
-                    access.Cookie.Write(ctx, g.Event.Id, g.Access.Id, pinOk);
+                    // Opening the link again keeps the PIN the guest entered, if it is still this link's PIN (D-124).
+                    var entered = existing is not null && existing.AccessId == g.Access.Id && existing.PinMatches(g.Access.PinHash, access.Cookie)
+                        ? g.Access.PinHash : null;
+                    access.Cookie.Write(ctx, g.Event.Id, g.Access.Id, entered);
                     EnsureViewerCookie(ctx, g.Event.Id);
                     return Results.Redirect($"/e/{g.Event.Slug}");
                 }
@@ -134,7 +136,7 @@ internal static partial class GuestEndpoints
                 return Results.Json(new { ok = false, locked = false }, statusCode: StatusCodes.Status401Unauthorized);
             }
             limiter.RecordSuccess(ip, r.Event.Id);
-            access.Cookie.Write(ctx, r.Event.Id, r.Access.Id, pinOk: true);
+            access.Cookie.Write(ctx, r.Event.Id, r.Access.Id, r.Access.PinHash);
             return Results.Ok(new { ok = true });
         });
 

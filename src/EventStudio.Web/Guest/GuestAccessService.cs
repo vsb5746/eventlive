@@ -58,7 +58,8 @@ public sealed class GuestAccessService
         var e = await GetEventAsync(eventId, ct);
         if (e is null || e.State == EventState.Deleted) return new(AccessDecision.None, null, null);
 
-        if (access.HasPin && !ticket.PinOk) return new(AccessDecision.NeedsPin, e, access);
+        // D-124: the PIN the guest entered must be the link's PIN now (a PIN added or changed later asks again).
+        if (access.HasPin && !ticket.PinMatches(access.PinHash, Cookie)) return new(AccessDecision.NeedsPin, e, access);
         return new(AccessDecision.Granted, e, access);
     }
 

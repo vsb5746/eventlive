@@ -335,6 +335,64 @@ public sealed class GuestFlowTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task D124_a_PIN_added_later_asks_guests_already_in_for_it()
+    {
+        await _events.SetStateAsync(_event.Id, EventState.Live, "test");
+        var c = await SignedInGuestAsync();
+        (await c.GetAsync("/e/nana-s-90th/info")).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        await _events.SetPinAsync(_event.Id, "2468");
+        (await c.GetAsync("/e/nana-s-90th/info")).StatusCode.Should().Be(HttpStatusCode.Unauthorized, "FR-EVT-04: the new PIN applies to guests already in");
+        (await c.GetAsync(Media("index.m3u8"))).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await c.PostAsJsonAsync("/e/nana-s-90th/pin", new PinRequest("2468"))).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await c.GetAsync("/e/nana-s-90th/info")).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task D124_a_changed_PIN_asks_again_and_opening_the_link_keeps_a_PIN_still_valid()
+    {
+        await _events.SetPinAsync(_event.Id, "2468");
+        await _events.SetStateAsync(_event.Id, EventState.Live, "test");
+        var c = await SignedInGuestAsync();
+        (await c.PostAsJsonAsync("/e/nana-s-90th/pin", new PinRequest("2468"))).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await c.GetAsync(_link)).StatusCode.Should().Be(HttpStatusCode.Redirect);
+        (await c.GetAsync("/e/nana-s-90th/info")).StatusCode.Should().Be(HttpStatusCode.OK, "opening the link again keeps the PIN entered");
+
+        await _events.SetPinAsync(_event.Id, "2468"); // same digits, new PIN
+        (await c.GetAsync("/e/nana-s-90th/info")).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        (await c.GetAsync(_link)).StatusCode.Should().Be(HttpStatusCode.Redirect);
+        (await c.GetAsync("/e/nana-s-90th/info")).StatusCode.Should().Be(HttpStatusCode.Unauthorized, "the link doesn't bring back an old PIN");
+
+        await _events.SetPinAsync(_event.Id, null);
+        (await c.GetAsync("/e/nana-s-90th/info")).StatusCode.Should().Be(HttpStatusCode.OK, "PIN removed");
+    }
+
+    [Fact]
+    public async Task D124_a_cookie_from_before_still_opens_an_event_without_a_PIN_but_its_PIN_ok_is_not_trusted()
+    {
+        await _events.SetStateAsync(_event.Id, EventState.Live, "test");
+        var c = await SignedInGuestAsync();
+        var accessId = (await _events.ListActiveAccessAsync(_event.Id)).Single(a => a.Kind == AccessKind.View).Id;
+        var legacy = LegacyCookie(_events.CookieKey, _event.Id, accessId, pinOk: true, _time.GetUtcNow().AddDays(1));
+        var g = new HttpClient(_app.GetTestServer().CreateHandler()) { BaseAddress = new Uri("http://localhost") };
+        g.DefaultRequestHeaders.Add("Cookie", $"{AccessCookie.Name(_event.Id)}={legacy}");
+        (await g.GetAsync("/e/nana-s-90th/info")).StatusCode.Should().Be(HttpStatusCode.OK);
+        await _events.SetPinAsync(_event.Id, "2468");
+        (await g.GetAsync("/e/nana-s-90th/info")).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    private static string LegacyCookie(byte[] key, Guid eventId, Guid accessId, bool pinOk, DateTimeOffset expires)
+    {
+        var buf = new byte[57];
+        eventId.TryWriteBytes(buf.AsSpan(0, 16));
+        accessId.TryWriteBytes(buf.AsSpan(16, 16));
+        buf[32] = (byte)(pinOk ? 1 : 0);
+        System.Buffers.Binary.BinaryPrimitives.WriteInt64BigEndian(buf.AsSpan(33, 8), expires.ToUnixTimeSeconds());
+        System.Security.Cryptography.HMACSHA256.HashData(key, buf.AsSpan(0, 41)).AsSpan(0, 16).CopyTo(buf.AsSpan(41));
+        return EventStudio.Core.Security.Tokens.Base64Url(buf);
+    }
+
+    [Fact]
     public async Task Cover_and_static_assets()
     {
         var img = Path.Combine(Directory.CreateTempSubdirectory().FullName, "c.jpg");

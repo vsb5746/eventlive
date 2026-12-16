@@ -230,7 +230,7 @@ test('a cookie made with another key or for another event is refused', async () 
   await publish(t.env);
   const good = await guestCookie(t.env);
   const value = good.split(';')[0].split('=')[1];
-  const forged = await W.protectCookie(new TextEncoder().encode('other'), ID, ACCESS, true, Date.now() + 86400000);
+  const forged = await W.protectCookie(new TextEncoder().encode('other'), ID, ACCESS, null, Date.now() + 86400000);
   assert.equal((await call(t.env, '/e/sam-and-alex/info', { headers: { Cookie: `es_${ID}=${forged}` } })).status, 404);
   const tampered = value.slice(0, -2) + (value.endsWith('AA') ? 'BB' : 'AA');
   assert.equal((await call(t.env, '/e/sam-and-alex/info', { headers: { Cookie: `es_${ID}=${tampered}` } })).status, 404);
@@ -266,6 +266,69 @@ test('PIN: the right one opens the event; 5 wrong ones lock that address for 10 
   // The address is never stored, only a keyed hash of it (PRIV-01).
   assert.ok([...t.room().ctx.storage.map.keys()].every((k) => !k.includes('198.51')));
 });
+
+test('D-124: a PIN added or changed later asks guests already in for it; their chat socket is closed', async () => {
+  const t = setup();
+  await publish(t.env);
+  const cookie = await guestCookie(t.env);
+  assert.equal((await call(t.env, '/e/sam-and-alex/info', { headers: { Cookie: cookie } })).status, 200);
+  const ws = await connect(t, cookie);
+  await ws.call('Join', 'sam-and-alex', 'Ann');
+  // A PIN is added: the old cookie no longer opens the event, the open socket is closed.
+  const first = await pinHash('4821');
+  await publish(t.env, { access: [{ ...snapshot().access[0], pinHash: first }] });
+  assert.equal(ws.closed, 4003);
+  const info = await call(t.env, '/e/sam-and-alex/info', { headers: { Cookie: cookie } });
+  assert.equal(info.status, 401);
+  assert.equal((await info.json()).state, 'pin');
+  const tryPin = (c, pin) => call(t.env, '/e/sam-and-alex/pin', {
+    method: 'POST', headers: { Cookie: c, 'CF-Connecting-IP': '198.51.100.9', 'Content-Type': 'application/json' }, body: JSON.stringify({ pin }),
+  });
+  const ok = await tryPin(cookie, '4821');
+  assert.equal(ok.status, 200);
+  const withPin = cookieFrom(ok);
+  assert.equal((await call(t.env, '/e/sam-and-alex/info', { headers: { Cookie: withPin } })).status, 200);
+  // Opening the link again keeps the PIN entered.
+  const again = cookieFrom(await call(t.env, '/e/sam-and-alex-' + TOKEN, { redirect: 'manual', headers: { Cookie: withPin } }));
+  assert.equal((await call(t.env, '/e/sam-and-alex/info', { headers: { Cookie: again } })).status, 200);
+  const ws2 = await connect(t, withPin);
+  await ws2.call('Join', 'sam-and-alex', 'Ann');
+  // The PIN changes (same digits: a new hash): asked again, socket closed.
+  await publish(t.env, { access: [{ ...snapshot().access[0], pinHash: await pinHash('4821') }] });
+  assert.equal(ws2.closed, 4003);
+  assert.equal((await call(t.env, '/e/sam-and-alex/info', { headers: { Cookie: withPin } })).status, 401);
+  // Publishing the same PIN again closes nothing.
+  const now = cookieFrom(await tryPin(withPin, '4821'));
+  const ws3 = await connect(t, now);
+  await ws3.call('Join', 'sam-and-alex', 'Ann');
+  const snap = t.room().room._snap;
+  await publish(t.env, { access: snap.access, title: 'Sam & Alex (renamed)' });
+  assert.equal(ws3.closed, null);
+  // PIN removed: everyone in.
+  await publish(t.env);
+  assert.equal((await call(t.env, '/e/sam-and-alex/info', { headers: { Cookie: cookie } })).status, 200);
+});
+
+test('D-124: a cookie from before (PIN ok byte, no stamp) still opens an event without a PIN, and asks for the PIN otherwise', async () => {
+  const t = setup();
+  await publish(t.env);
+  const key = await W.purposeKey(PC_KEY, 'guest-cookie');
+  const legacy = await legacyCookie(key, true);
+  assert.equal((await call(t.env, '/e/sam-and-alex/info', { headers: { Cookie: `es_${ID}=${legacy}` } })).status, 200);
+  await publish(t.env, { access: [{ ...snapshot().access[0], pinHash: await pinHash('4821') }] });
+  assert.equal((await call(t.env, '/e/sam-and-alex/info', { headers: { Cookie: `es_${ID}=${legacy}` } })).status, 401);
+});
+
+async function legacyCookie(key, pinOk) {
+  const buf = new Uint8Array(57);
+  buf.set(Buffer.from(ID, 'hex'), 0);
+  buf.set(Buffer.from(ACCESS, 'hex'), 16);
+  buf[32] = pinOk ? 1 : 0;
+  new DataView(buf.buffer).setBigInt64(33, BigInt(Math.floor(Date.parse('2027-01-01T00:00:00Z') / 1000)));
+  const k = await webcrypto.subtle.importKey('raw', key, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  buf.set(new Uint8Array(await webcrypto.subtle.sign('HMAC', k, buf.subarray(0, 41))).subarray(0, 16), 41);
+  return Buffer.from(buf).toString('base64url');
+}
 
 test('the calendar file and the privacy page', async () => {
   const t = setup();

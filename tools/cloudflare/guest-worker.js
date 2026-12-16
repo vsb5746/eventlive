@@ -370,26 +370,46 @@ export async function verifyPin(pin, stored) {
   return sameBytes(bits, expected);
 }
 
-/** The guest's access cookie: event, link, PIN ok, expiry, HMAC (as AccessCookie on the PC, D-018). */
-export async function protectCookie(key, eventId, accessId, pinOk, expiresMs) {
-  const buf = new Uint8Array(16 + 16 + 1 + 8 + 16);
+/**
+ * The guest's access cookie (as AccessCookie on the PC, D-018, D-124): event, link, version 2, expiry, PIN stamp (8 bytes,
+ * all zero when no PIN was entered), HMAC. Cookies from before D-124 (57 bytes, a "PIN ok" byte) are still read, but
+ * their "PIN ok" can't say which PIN, so a link with a PIN asks again.
+ */
+export async function protectCookie(key, eventId, accessId, pinStamp, expiresMs) {
+  const buf = new Uint8Array(16 + 16 + 1 + 8 + 8 + 16);
   buf.set(hexBytes(eventId), 0);
   buf.set(hexBytes(accessId), 16);
-  buf[32] = pinOk ? 1 : 0;
+  buf[32] = 2;
   new DataView(buf.buffer).setBigInt64(33, BigInt(Math.floor(expiresMs / 1000)));
-  buf.set((await hmac(key, buf.subarray(0, 41))).subarray(0, 16), 41);
+  if (pinStamp && pinStamp.length === 8) buf.set(pinStamp, 41);
+  buf.set((await hmac(key, buf.subarray(0, 49))).subarray(0, 16), 49);
   return b64url(buf);
 }
 export async function unprotectCookie(key, value, eventId, now) {
   if (!value || value.length > 100) return null;
   let buf;
   try { buf = fromB64url(value); } catch { return null; }
-  if (buf.length !== 57) return null;
-  const mac = (await hmac(key, buf.subarray(0, 41))).subarray(0, 16);
-  if (!sameBytes(mac, buf.subarray(41))) return null;
+  const length = buf.length - 16;
+  if (length !== 49 && length !== 41) return null;
+  const mac = (await hmac(key, buf.subarray(0, length))).subarray(0, 16);
+  if (!sameBytes(mac, buf.subarray(length))) return null;
+  if (length === 49 && buf[32] !== 2) return null;
   const expires = Number(new DataView(buf.buffer, buf.byteOffset).getBigInt64(33)) * 1000;
   if (toHex(buf.subarray(0, 16)) !== eventId || expires < now) return null;
-  return { accessId: toHex(buf.subarray(16, 32)), pinOk: buf[32] === 1 };
+  const stamp = length === 49 && buf.subarray(41, 49).some((b) => b !== 0) ? buf.slice(41, 49) : null;
+  return { accessId: toHex(buf.subarray(16, 32)), pinStamp: stamp };
+}
+
+/** D-124: which PIN a guest entered: HMAC-SHA256(cookie key, "pin|" + the PIN's stored hash), first 8 bytes, never all zero. */
+export async function pinStamp(key, pinHash) {
+  const stamp = (await hmac(key, enc.encode('pin|' + pinHash))).slice(0, 8);
+  if (stamp.every((b) => b === 0)) stamp[0] = 1;
+  return stamp;
+}
+
+/** D-124: the cookie's PIN is the link's PIN now (a PIN added or changed later doesn't match). */
+export async function pinMatches(key, cookie, pinHash) {
+  return !!(cookie && cookie.pinStamp && pinHash && sameBytes(cookie.pinStamp, await pinStamp(key, pinHash)));
 }
 
 /**
@@ -476,16 +496,19 @@ export class EventRoom {
 
   /** Granted / NeedsPin / None for this request's cookie, with the link it came from. */
   async access(request, s) {
-    const c = await unprotectCookie(await this.key('guest-cookie'), cookies(request)['es_' + s.id], s.id, this.now());
+    const key = await this.key('guest-cookie');
+    const c = await unprotectCookie(key, cookies(request)['es_' + s.id], s.id, this.now());
     if (!c) return { decision: 'none' };
     const a = s.access.find((x) => x.id === c.accessId && !x.revoked && (x.kind || 'View') === 'View');
     if (!a) return { decision: 'none' };
-    return { decision: a.pinHash && !c.pinOk ? 'pin' : 'granted', access: a };
+    // D-124: the PIN the guest entered must be the link's PIN now.
+    return { decision: a.pinHash && !(await pinMatches(key, c, a.pinHash)) ? 'pin' : 'granted', access: a };
   }
 
-  async setCookie(headers, s, accessId, pinOk) {
-    const expires = this.now() + COOKIE_DAYS * 86400000;
-    const value = await protectCookie(await this.key('guest-cookie'), s.id, accessId, pinOk, expires);
+  /** `pinHash`: the PIN the guest entered (null: none). */
+  async setCookie(headers, s, accessId, pinHash) {
+    const expires = this.now() + COOKIE_DAYS * 86400000, key = await this.key('guest-cookie');
+    const value = await protectCookie(key, s.id, accessId, pinHash ? await pinStamp(key, pinHash) : null, expires);
     headers.append('Set-Cookie', `es_${s.id}=${value}; Path=/; Expires=${new Date(expires).toUTCString()}; HttpOnly; Secure; SameSite=Lax`);
   }
   viewerCookie(headers, request, s) {
@@ -499,9 +522,10 @@ export class EventRoom {
     const a = s.access.find((x) => !x.revoked && (x.kind || 'View') === 'View' && sameBytes(enc.encode(x.tokenHash), enc.encode(hash)));
     if (!a) return this.page(request, s); // not a valid link: as /e/{slug} (the cookie may still be good)
     const existing = await this.access(request, s);
-    const pinOk = !a.pinHash || (existing.access && existing.access.id === a.id && existing.decision === 'granted');
+    // Opening the link again keeps the PIN the guest entered, if it is still this link's PIN (D-124).
+    const entered = a.pinHash && existing.access && existing.access.id === a.id && existing.decision === 'granted' ? a.pinHash : null;
     const headers = new Headers({ Location: '/e/' + s.slug, 'Cache-Control': 'no-store' });
-    await this.setCookie(headers, s, a.id, pinOk);
+    await this.setCookie(headers, s, a.id, entered);
     this.viewerCookie(headers, request, s);
     return new Response(null, { status: 302, headers });
   }
@@ -563,7 +587,7 @@ export class EventRoom {
     }
     await this.storage.delete(key);
     const headers = new Headers();
-    await this.setCookie(headers, s, a.access.id, true);
+    await this.setCookie(headers, s, a.access.id, a.access.pinHash);
     return Response.json({ ok: true }, { headers });
   }
 
@@ -601,6 +625,7 @@ export class EventRoom {
     this.accept(pair[1], {
       viewer: /^[A-Za-z0-9_-]{16,32}$/.test(viewer || '') ? viewer : b64url(crypto.getRandomValues(new Uint8Array(12))),
       access: a.access.id, ip: await this.ipHash(request), ua: uaFamily(request.headers.get('User-Agent') || ''),
+      pin: a.access.pinHash || null, // D-124: the PIN this guest got in with (a later PIN closes the socket)
     });
     return new Response(null, { status: 101, webSocket: pair[0] });
   }
@@ -829,8 +854,13 @@ export class EventRoom {
       if (guestState(old, now) !== guestState(next, now) || mediaKey(old) !== mediaKey(next)) this.broadcast('State', guestState(next, now));
       const a = chatSettings(old), b = chatSettings(next);
       if (a.enabled !== b.enabled || a.slowModeSec !== b.slowModeSec) this.broadcast('ChatSettings', b);
-      const live = new Set(next.access.filter((x) => !x.revoked).map((x) => x.id));
-      for (const w of this.sockets()) if (!live.has(w.deserializeAttachment().access)) w.close(4003, 'Access revoked');
+      // D-124: a PIN added or changed closes the sockets of guests who got in without it; the page then asks for it.
+      const live = new Map(next.access.filter((x) => !x.revoked).map((x) => [x.id, x.pinHash || null]));
+      for (const w of this.sockets()) {
+        const att = w.deserializeAttachment();
+        if (!live.has(att.access)) w.close(4003, 'Access revoked');
+        else if (live.get(att.access) && live.get(att.access) !== (att.pin || null)) w.close(4003, 'PIN changed');
+      }
       if (next.state === 'Deleted') for (const w of this.sockets()) w.close(4000, 'Event deleted');
     }
     return Response.json({ oldSlug: old ? old.slug : null });
