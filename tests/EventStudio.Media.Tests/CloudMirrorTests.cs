@@ -79,8 +79,8 @@ public sealed class CloudMirrorTests : IDisposable
         await Until(() => mirror.IsReady(_event));
 
         _uploads.Paths.Should().HaveCount(3);
-        _uploads.Paths[0].Should().EndWith("/seg_00000.ts");
-        _uploads.Paths[1].Should().EndWith("/seg_00001.ts");
+        // D-130: chunks go up together (either may finish first), the playlist after both.
+        _uploads.Paths.Take(2).Select(p => p.Split('/')[^1]).Should().BeEquivalentTo("seg_00000.ts", "seg_00001.ts");
         _uploads.Paths[2].Should().EndWith("/index.m3u8");
         _uploads.Auth.Should().AllBe("Bearer k3y");
         _uploads.Types.Should().Equal("video/mp2t", "video/mp2t", "application/vnd.apple.mpegurl");
@@ -96,6 +96,51 @@ public sealed class CloudMirrorTests : IDisposable
         _uploads.Paths[4].Should().EndWith("/index.m3u8");
         await Task.Delay(150, TestContext.Current.CancellationToken);
         _uploads.Paths.Should().HaveCount(5, "an unchanged playlist is not uploaded again");
+        await mirror.StopAsync();
+    }
+
+    [Fact]
+    public async Task D130_waiting_chunks_catch_up_three_at_a_time_and_the_playlist_goes_last()
+    {
+        using var mirror = NewMirror();
+        var gate = new TaskCompletionSource();
+        _uploads.Hold = p => p.EndsWith(".ts", StringComparison.Ordinal);
+        _uploads.Gate = gate.Task;
+        WriteSegments(0, 1, 2, 3, 4, 5, 6, 7, 8); // as after a break in the connection
+        mirror.Start(_event);
+        await Until(() => _uploads.MaxChunksInFlight == 3);
+        await Task.Delay(100, TestContext.Current.CancellationToken);
+        _uploads.MaxChunksInFlight.Should().Be(3, "no more than three at once");
+        gate.SetResult();
+        await Until(() => mirror.IsReady(_event));
+
+        var names = _uploads.Snapshot().Paths.Select(p => p.Split('/')[^1]).ToList();
+        names.Should().HaveCount(10);
+        names[^1].Should().Be("index.m3u8", "the playlist only once every chunk it lists is up");
+        names.Take(9).Should().BeEquivalentTo(Enumerable.Range(0, 9).Select(n => $"seg_{n:00000}.ts"));
+        File.ReadAllText(Path.Combine(Dir, CloudMirror.MarkerFile)).Should().Be("8");
+        await mirror.StopAsync();
+    }
+
+    [Fact]
+    public async Task D130_a_chunk_failing_in_a_group_keeps_the_marker_before_it_and_is_sent_again()
+    {
+        using var mirror = NewMirror();
+        var failing = true;
+        _uploads.FailWhen = p => failing && p.EndsWith("/seg_00004.ts", StringComparison.Ordinal);
+        WriteSegments(0, 1, 2, 3, 4, 5);
+        mirror.Start(_event);
+        await Until(() => mirror.Status.LastError is not null);
+        File.ReadAllText(Path.Combine(Dir, CloudMirror.MarkerFile)).Should().Be("3", "3 is the last of an unbroken run that is up");
+        mirror.IsReady(_event).Should().BeFalse("no playlist lists a chunk that isn't there");
+
+        failing = false;
+        await Until(() => mirror.IsReady(_event));
+        File.ReadAllText(Path.Combine(Dir, CloudMirror.MarkerFile)).Should().Be("5");
+        var names = _uploads.Snapshot().Paths.Select(p => p.Split('/')[^1]).ToList();
+        names.Should().Contain("seg_00004.ts").And.Contain("seg_00005.ts");
+        names[^1].Should().Be("index.m3u8");
+        names.Take(names.Count - 1).Should().NotContain("index.m3u8");
         await mirror.StopAsync();
     }
 
@@ -695,6 +740,9 @@ public sealed class CloudMirrorTests : IDisposable
         /// <summary>Uploads to paths this matches wait for <see cref="Gate"/> (a slow connection for one quality).</summary>
         public Func<string, bool>? Hold { get; set; }
         public Task Gate { get; set; } = Task.CompletedTask;
+        /// <summary>D-130: most chunk uploads in flight at once.</summary>
+        public int MaxChunksInFlight { get; private set; }
+        private int _chunksInFlight;
 
         public (string[] Paths, string[] Bodies) Snapshot()
         {
@@ -712,7 +760,16 @@ public sealed class CloudMirrorTests : IDisposable
                 return new HttpResponseMessage(HttpStatusCode.OK);
             }
             request.Method.Should().Be(HttpMethod.Put);
-            if (Hold?.Invoke(request.RequestUri.AbsolutePath) == true) await Gate.WaitAsync(ct);
+            var chunk = request.RequestUri.AbsolutePath.EndsWith(".ts", StringComparison.Ordinal);
+            if (chunk) lock (_lock) MaxChunksInFlight = Math.Max(MaxChunksInFlight, ++_chunksInFlight);
+            try
+            {
+                if (Hold?.Invoke(request.RequestUri.AbsolutePath) == true) await Gate.WaitAsync(ct);
+            }
+            finally
+            {
+                if (chunk) lock (_lock) _chunksInFlight--;
+            }
             var body = await request.Content!.ReadAsStringAsync(ct);
             lock (_lock)
             {

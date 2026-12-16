@@ -372,25 +372,29 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
         lock (_lock) track.PendingSince ??= _time.GetUtcNow(); // D-102: each quality's own health
 
         var made = new List<DateTime>();
-        foreach (var (name, number) in EventStudio.Core.Media.LivePlaylist.Segments(text))
+        // D-130 (review 2026-12-16, D7): new chunks go up in order, up to ParallelChunks at a time, so after a break in
+        // the connection the waiting chunks catch up sooner (one at a time, 15 chunks took 15 round trips). While live
+        // there is usually one new chunk per pass, as before. The marker moves only over chunks that are all up, so a
+        // failure in a group leaves nothing behind it marked as done.
+        var pending = EventStudio.Core.Media.LivePlaylist.Segments(text).Where(sg => sg.Number > track.LastSegment).ToList();
+        for (var i = 0; i < pending.Count; i += Math.Max(1, ParallelChunks))
         {
-            if (number <= track.LastSegment) continue;
-            var file = Path.Combine(track.Dir, name);
-            var written = File.GetLastWriteTimeUtc(file);
-            var bytes = SharedFile.ReadAllBytes(file);
-            if (bytes is null)
+            var group = pending.Skip(i).Take(Math.Max(1, ParallelChunks)).ToList();
+            var results = await Task.WhenAll(group.Select(sg => UploadChunkAsync(run, track, sg.Name, ct))).ConfigureAwait(false);
+            for (var k = 0; k < group.Count; k++)
             {
-                _logger.LogWarning("Cloud delivery: {File} is listed but missing; skipped", Path.GetRelativePath(run.Top.Dir, file));
+                // The first failure, as it was thrown (the loop's retry and health handling see the same as before); it
+                // and the chunks after it go again on the next pass (a chunk that did go up is simply sent again).
+                if (results[k].Error is { } error) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
+                if (results[k].Bytes > 0)
+                {
+                    made.Add(results[k].Written);
+                    Interlocked.Add(ref run.Bytes, results[k].Bytes);
+                    if (track == run.Top) run.Segments++;
+                }
+                track.LastSegment = group[k].Number;
+                WriteMarker(track.Dir, group[k].Number);
             }
-            else
-            {
-                await PutAsync(run, $"{track.Key}/{name}", bytes, "video/mp2t", ct).ConfigureAwait(false);
-                made.Add(written);
-                Interlocked.Add(ref run.Bytes, bytes.Length);
-                if (track == run.Top) run.Segments++;
-            }
-            track.LastSegment = number;
-            WriteMarker(track.Dir, number);
         }
 
         var upload = text.Contains(HlsPlaylist.EndTag, StringComparison.Ordinal) ? text : EventStudio.Core.Media.LivePlaylist.LiveWindow(text, LiveWindowSegments);
@@ -410,6 +414,33 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
         }
         if (recovered) _logger.LogInformation("Cloud delivery: uploads of {Quality} work again", track.Label);
         return true;
+    }
+
+    /// <summary>D-130: how many chunks of one quality go up at once while catching up.</summary>
+    public int ParallelChunks { get; set; } = 3;
+
+    private sealed record ChunkResult(long Bytes, DateTime Written, Exception? Error);
+
+    /// <summary>One chunk; its failure is returned (not thrown) so the chunks before it in the group still count.</summary>
+    private async Task<ChunkResult> UploadChunkAsync(Run run, Track track, string name, CancellationToken ct)
+    {
+        var file = Path.Combine(track.Dir, name);
+        var written = File.GetLastWriteTimeUtc(file);
+        var bytes = SharedFile.ReadAllBytes(file);
+        if (bytes is null)
+        {
+            _logger.LogWarning("Cloud delivery: {File} is listed but missing; skipped", Path.GetRelativePath(run.Top.Dir, file));
+            return new(0, written, null);
+        }
+        try
+        {
+            await PutAsync(run, $"{track.Key}/{name}", bytes, "video/mp2t", ct).ConfigureAwait(false);
+            return new(bytes.Length, written, null);
+        }
+        catch (Exception ex)
+        {
+            return new(0, written, ex);
+        }
     }
 
     /// <summary>
