@@ -14,14 +14,15 @@ export const FILES = [
   'assets/guest.css', 'assets/guest.js', 'assets/guest-logic.js', 'assets/room-socket.js',
   'vendor/hls.js/hls.light.min.js',
 ];
-const SIGNALR_TAG = '  <script src="/vendor/signalr/signalr.min.js"></script>\n';
+// Any line ending: a Windows checkout has CRLF.
+const SIGNALR_TAG = /^[ \t]*<script src="\/vendor\/signalr\/signalr\.min\.js"><\/script>\r?\n/m;
 
 export function assets() {
   const out = {};
   for (const f of FILES) {
     let text = readFileSync(join(web, f), 'utf8');
     if (f === 'guest/event.html') {
-      if (!text.includes(SIGNALR_TAG)) throw new Error('event.html: the SignalR script tag moved; update build-guest-worker.mjs');
+      if (!SIGNALR_TAG.test(text)) throw new Error('event.html: the SignalR script tag moved; update build-guest-worker.mjs');
       text = text.replace(SIGNALR_TAG, ''); // the room is a WebSocket here (room-socket.js)
     }
     out[f] = { text };
