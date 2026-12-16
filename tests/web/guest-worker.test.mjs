@@ -61,6 +61,12 @@ class FakeKV {
   async getWithMetadata(k) { const v = this.map.get(k); return v ? { value: v.value, metadata: v.metadata } : { value: null, metadata: null }; }
   async put(k, value, opts) { this.map.set(k, { value, metadata: opts && opts.metadata }); }
   async delete(k) { this.map.delete(k); }
+  // As KV: pages of keys (2 per page here, so paging is tested), sorted.
+  async list({ prefix = '', cursor } = {}) {
+    const all = [...this.map.keys()].filter((k) => k.startsWith(prefix)).sort();
+    const from = cursor ? Number(cursor) : 0, keys = all.slice(from, from + 2).map((name) => ({ name }));
+    return from + 2 >= all.length ? { keys, list_complete: true } : { keys, list_complete: false, cursor: String(from + 2) };
+  }
 }
 
 const PC_KEY = 'test-upload-key-0123456789';
@@ -160,6 +166,21 @@ test('publishing maps the address to the event; a new address drops the old one;
 });
 
 // ---- guests: links, cookies, PIN (SEC-03/04/05, D-018)
+
+test('D-127: the PC can ask which events the site holds (all pages of KV), and only with the key', async () => {
+  const t = setup();
+  assert.equal((await call(t.env, '/pc/events')).status, 401);
+  const ids = ['0123456789abcdef0123456789abcdef', '11111111111111111111111111111111', '22222222222222222222222222222222'];
+  for (const [n, id] of ids.entries()) {
+    assert.equal((await pc(t.env, '/pc/events/' + id, 'PUT', snapshot({ id, slug: 'event-' + n }))).status, 204);
+  }
+  t.env.GUEST.map.set('cover:33333333333333333333333333333333', { value: 'x' }); // a cover left without an address
+  const r = await pc(t.env, '/pc/events');
+  assert.equal(r.status, 200);
+  assert.deepEqual((await r.json()).ids, [...ids, '33333333333333333333333333333333']);
+  assert.equal((await pc(t.env, '/pc/events/' + ids[1], 'DELETE')).status, 204);
+  assert.deepEqual((await (await pc(t.env, '/pc/events')).json()).ids, [ids[0], ids[2], '33333333333333333333333333333333']);
+});
 
 test('a private link sets the cookie and opens the page; without it the page is "not found"', async () => {
   const t = setup();

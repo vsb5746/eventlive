@@ -229,6 +229,127 @@ public sealed class GuestSiteTests : IAsyncLifetime
         (await _store.GetMessageAsync(host.Id))!.CloudId.Should().Be(41);
     }
 
+    private GuestSiteSync NewSync() => new(new GuestSiteClient(new HttpClient(_site)), _events, _store, _chat, _viewers, _playback,
+        NoCloudMedia.Instance, _paths, _time, NullLogger<GuestSiteSync>.Instance, new GuestSiteSettings
+        {
+            Target = () => _target,
+            PcOrigin = () => "https://live.example.com",
+            BusinessName = () => "Sparkle Events",
+            Words = () => ["darn"],
+        });
+
+    [Fact]
+    public async Task D127_an_event_deleted_while_the_guest_site_was_off_is_deleted_there_once_it_is_on_again()
+    {
+        var keep = await NewEventAsync("Keep");
+        var gone = await NewEventAsync("Gone");
+        await _sync.PassAsync(default);
+        _site.Held.Should().BeEquivalentTo([keep.Id, gone.Id]);
+
+        _target = null; // switched off
+        await _sync.PassAsync(default);
+        await _events.DeleteAsync(gone.Id, deleteRecordings: true);
+        _target = Site;
+        await _sync.PassAsync(default);
+        _site.Held.Should().BeEquivalentTo([keep.Id], "review item 5: the site no longer shows a deleted event");
+    }
+
+    [Fact]
+    public async Task D127_an_event_deleted_while_the_site_could_not_be_reached_is_deleted_there_after_a_restart()
+    {
+        var gone = await NewEventAsync("Gone");
+        await _sync.PassAsync(default);
+        _site.Held.Should().Contain(gone.Id);
+        _site.FailNext = 100;
+        await _events.DeleteAsync(gone.Id, deleteRecordings: true);
+        await _sync.PassAsync(default).ContinueWith(_ => { });
+        await _sync.DisposeAsync(); // EventStudio closes; the next start knows nothing of what it had sent
+
+        _site.FailNext = 0;
+        await using var restarted = NewSync();
+        await restarted.PassAsync(default);
+        _site.Held.Should().NotContain(gone.Id);
+        _site.Requests.Should().Contain(r => r.Method == "DELETE" && r.Path == $"/pc/events/{gone.Id:N}");
+
+        // Then only every hour (listing costs against the free plan's daily limit).
+        _site.Requests.Clear();
+        _time.Advance(GuestSiteSync.PublishEvery);
+        await restarted.PassAsync(default);
+        _site.Requests.Should().NotContain(r => r.Method == "GET" && r.Path == "/pc/events");
+        _time.Advance(GuestSiteSync.SweepEvery);
+        await restarted.PassAsync(default);
+        _site.Requests.Should().Contain(r => r.Method == "GET" && r.Path == "/pc/events");
+    }
+
+    [Fact]
+    public async Task D127_with_a_guest_site_that_cant_list_its_events_nothing_breaks()
+    {
+        _site.CanList = false;
+        var e = await NewEventAsync();
+        await _sync.PassAsync(default);
+        _sync.Problem.Should().BeNull();
+        _site.Held.Should().Contain(e.Id);
+    }
+
+    [Fact]
+    public async Task D127_host_actions_waiting_for_the_site_survive_a_restart_and_go_out_in_order()
+    {
+        var e = await NewEventAsync();
+        await _events.SetStateAsync(e.Id, EventState.Live, "test");
+        await _sync.PassAsync(default);
+        _site.PostedId = 41;
+        var host = (await _chat.PostHostAsync(e.Id, "Sam", "Thanks all")).Message!;
+        await _sync.PassAsync(default); // posted: number 41 there
+        _site.FailNext = 100; // the site can't be reached
+        await _chat.DeleteAsync(e.Id, host.Id);
+        await _chat.MuteAsync(e.Id, "abcdefghijklmnop", true);
+        await _sync.PassAsync(default).ContinueWith(_ => { });
+        _sync.Waiting.Should().Be(2);
+        await _sync.DisposeAsync(); // the PC turns off
+
+        _site.FailNext = 0;
+        _site.Requests.Clear();
+        await using var restarted = NewSync();
+        restarted.Waiting.Should().Be(2);
+        await restarted.PassAsync(default);
+        _site.Requests.Where(r => r.Method == "POST").Select(r => (r.Path.Split('/')[^1], r.Body)).Should().Equal(
+            ("delete", """{"id":41}"""),
+            ("mute", """{"viewer":"abcdefghijklmnop","muted":true}"""));
+        restarted.Waiting.Should().Be(0);
+        File.Exists(Path.Combine(_paths.DataRoot, "guest-site-outbox.json")).Should().BeFalse("nothing left to send");
+    }
+
+    [Fact]
+    public async Task D127_an_action_the_site_will_never_take_is_dropped_instead_of_holding_up_the_rest()
+    {
+        var e = await NewEventAsync();
+        await _events.SetStateAsync(e.Id, EventState.Live, "test");
+        await _chat.MuteAsync(e.Id, "abcdefghijklmnop", true);
+        _site.PostAnswer = HttpStatusCode.BadRequest;
+        await _sync.PassAsync(default);
+        _sync.Waiting.Should().Be(0);
+
+        _site.PostAnswer = HttpStatusCode.TooManyRequests; // try again later
+        await _chat.MuteAsync(e.Id, "abcdefghijklmnop", false);
+        await _sync.PassAsync(default).ContinueWith(_ => { });
+        _sync.Waiting.Should().Be(1);
+        _site.PostAnswer = null;
+        await _sync.PassAsync(default);
+        _sync.Waiting.Should().Be(0);
+    }
+
+    [Fact]
+    public void D127_a_damaged_waiting_list_is_set_aside_and_the_queue_starts_empty()
+    {
+        var file = Path.Combine(_paths.DataRoot, "outbox-test.json");
+        File.WriteAllText(file, "{ not json");
+        var box = new GuestSiteOutbox(file, NullLogger.Instance);
+        box.Count.Should().Be(0);
+        File.Exists(file + ".bad").Should().BeTrue();
+        box.Enqueue(new GuestSiteOp(Guid.NewGuid(), "pin", 3));
+        new GuestSiteOutbox(file, NullLogger.Instance).Count.Should().Be(1);
+    }
+
     [Fact]
     public async Task A_failed_request_is_tried_again_on_the_next_pass()
     {
@@ -307,6 +428,11 @@ public sealed class GuestSiteTests : IAsyncLifetime
         public object Room { get; set; } = new { now = 0L, viewerCount = 0, peak = 0, playback = new { watching = 0, buffering = 0 }, messages = Array.Empty<object>(), viewers = Array.Empty<object>(), beacons = Array.Empty<object>() };
         public long PostedId { get; set; } = 1;
         public int FailNext { get; set; }
+        /// <summary>D-127: the events the site holds (PUT adds, DELETE removes); false: an older Worker (GET /pc/events → 404).</summary>
+        public HashSet<Guid> Held { get; } = [];
+        public bool CanList { get; set; } = true;
+        /// <summary>Answer this status to POSTs (moderation) instead of the usual one.</summary>
+        public HttpStatusCode? PostAnswer { get; set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
@@ -316,6 +442,20 @@ public sealed class GuestSiteTests : IAsyncLifetime
                 request.Headers.Authorization?.ToString()));
             if (FailNext > 0) { FailNext--; return new HttpResponseMessage(HttpStatusCode.BadGateway); }
             var path = request.RequestUri.AbsolutePath;
+            if (PostAnswer is { } answer && request.Method == HttpMethod.Post) return new HttpResponseMessage(answer);
+            if (path == "/pc/events" && request.Method == HttpMethod.Get)
+            {
+                if (!CanList) return new HttpResponseMessage(HttpStatusCode.NotFound);
+                lock (Held) return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(new { ids = Held.Select(g => g.ToString("N")) }), Encoding.UTF8, "application/json") };
+            }
+            if (System.Text.RegularExpressions.Regex.Match(path, "^/pc/events/([0-9a-f]{32})$") is { Success: true } one)
+            {
+                lock (Held)
+                {
+                    if (request.Method == HttpMethod.Put) Held.Add(Guid.ParseExact(one.Groups[1].Value, "N"));
+                    else if (request.Method == HttpMethod.Delete) Held.Remove(Guid.ParseExact(one.Groups[1].Value, "N"));
+                }
+            }
             string? json = null;
             if (path.EndsWith("/room", StringComparison.Ordinal)) json = JsonSerializer.Serialize(Room);
             else if (path.EndsWith("/chat", StringComparison.Ordinal)) json = "{\"ok\":true,\"message\":{\"id\":" + PostedId + "}}";

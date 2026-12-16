@@ -105,6 +105,9 @@ async function pcApi(request, env, path) {
     await env.GUEST.put('brand', JSON.stringify(brand));
     return new Response(null, { status: 204 });
   }
+  // D-127 (review 2026-12-16, D4): the events this site holds, so the PC can delete those it no longer has (also after a
+  // restart, or while the guest site was off). From KV: the address of each event, and covers.
+  if (method === 'GET' && path === '/pc/events') return Response.json({ ids: await publishedIds(env) });
   const m = /^\/pc\/events\/([0-9a-f]{32})(?:\/(cover|room|chat|delete|pin|mute))?$/.exec(path);
   if (!m) return new Response('Not found', { status: 404 });
   const id = m[1], part = m[2];
@@ -144,6 +147,23 @@ async function pcApi(request, env, path) {
     return room.fetch(internal(request, part === 'delete' ? 'pc-remove' : 'pc-' + part, {}, await request.text()));
   }
   return new Response('Not found', { status: 404 });
+}
+
+/** D-127: ids of the events with an address (slug) or a cover in KV. */
+async function publishedIds(env) {
+  const ids = new Set();
+  for (const prefix of ['slug:', 'cover:']) {
+    let cursor;
+    do {
+      const page = await env.GUEST.list({ prefix, cursor });
+      for (const k of page.keys) {
+        const id = prefix === 'cover:' ? k.name.slice(prefix.length) : await env.GUEST.get(k.name);
+        if (id && HEX32.test(id)) ids.add(id);
+      }
+      cursor = page.list_complete ? undefined : page.cursor;
+    } while (cursor);
+  }
+  return [...ids].sort();
 }
 
 async function roomBySlug(env, slug) {
