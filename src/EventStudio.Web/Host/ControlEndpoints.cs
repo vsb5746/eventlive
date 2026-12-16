@@ -84,7 +84,8 @@ public static class ControlEndpoints
                 nextStartsAt = waiting.Where(e => e.StartsAtUtc.AddMinutes(e.DurationMin) > DateTime.UtcNow)
                     .Select(e => (DateTime?)DateTime.SpecifyKind(e.StartsAtUtc, DateTimeKind.Utc)).Min(),
                 // D-105: a phone camera is connected (a rehearsal or camera test): auto-off leaves the PC on.
-                cameraConnected = services.GetService<EventStudio.Core.Phone.IPhoneRelay>()?.Status.Connected == true,
+                cameraConnected = services.GetService<EventStudio.Core.Phone.IPhoneRelay>()?.Feeds is { } f
+                    && (f.Main.Connected || f.Backup.Connected), // D-121: either phone
             });
         });
 

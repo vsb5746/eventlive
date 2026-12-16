@@ -230,6 +230,27 @@ public sealed class EventService(
         return fresh;
     }
 
+    /// <summary>
+    /// D-121: a new access of <paramref name="kind"/> next to the existing ones (a main and a backup phone camera):
+    /// <paramref name="replacing"/> (the same device pairing again) and all but the newest <paramref name="keep"/> − 1
+    /// others are revoked.
+    /// </summary>
+    public async Task<EventAccess> AddAccessAsync(Guid eventId, AccessKind kind, Guid? replacing, int keep, CancellationToken ct = default)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var active = await db.EventAccess.Where(a => a.EventId == eventId && a.Kind == kind && a.RevokedAtUtc == null).ToListAsync(ct);
+        var others = active.Where(a => a.Id != replacing).OrderByDescending(a => a.CreatedAtUtc).ToList();
+        var revoked = active.Where(a => a.Id == replacing).Concat(others.Skip(Math.Max(0, keep - 1))).ToList();
+        foreach (var a in revoked) a.RevokedAtUtc = Now;
+        var fresh = NewAccess(eventId, kind, null);
+        db.EventAccess.Add(fresh);
+        Audit(db, "AccessAdded", eventId, kind.ToString());
+        await db.SaveChangesAsync(ct);
+        foreach (var a in revoked) AccessRevoked?.Invoke(a.Id);
+        EventChanged?.Invoke(eventId);
+        return fresh;
+    }
+
     /// <summary>Revokes every active access of one kind (e.g. "Disconnect phone", FR-PHONE-06). Returns how many.</summary>
     public async Task<int> RevokeAccessAsync(Guid eventId, AccessKind kind, CancellationToken ct = default)
     {

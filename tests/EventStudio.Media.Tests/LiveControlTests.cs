@@ -138,12 +138,13 @@ public class LiveControlTests
         public string? UnavailableReason => null;
         public PhoneLimits? Limits { get; private set; }
         public void SetLimits(PhoneLimits? limits) => Limits = limits;
+        public PhoneFeeds Feeds => new(Status, PhoneFeedStatus.None, CameraRole.Main);
         public string ReadUrl => "srt://127.0.0.1:9?streamid=read:phone";
         public event Action? StatusChanged { add { } remove { } }
-        public event Action? CameraRestartRequested { add { } remove { } }
+        public event Action<CameraRole>? CameraRestartRequested { add { } remove { } }
         public event Action? LimitsChanged { add { } remove { } }
-        public Task<WhipResult> PublishAsync(string offerSdp, string? userAgent, CancellationToken ct = default) => throw new NotSupportedException();
-        public Task EndPublishAsync(string sessionId, CancellationToken ct = default) => Task.CompletedTask;
+        public Task<WhipResult> PublishAsync(string offerSdp, string? userAgent, CameraRole role, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task EndPublishAsync(string sessionId, CameraRole role, CancellationToken ct = default) => Task.CompletedTask;
         public Task DisconnectAsync(CancellationToken ct = default) => Task.CompletedTask;
     }
 }

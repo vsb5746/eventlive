@@ -74,6 +74,13 @@ public sealed class LiveSessionService
     /// </summary>
     public Func<SourceKind, bool>? SourceWarm { get; set; }
 
+    /// <summary>
+    /// D-121: the source as it is at each (re)start — for the phone camera, the phone on air (main or backup). Null: the
+    /// profile's own source.
+    /// </summary>
+    public Func<SourceSpec, SourceSpec>? ResolveSource { get; set; }
+    private string? _runningUrl; // the source address the running pipeline reads (D-121)
+
     /// <summary>How often a waiting session checks whether the source is back.</summary>
     public TimeSpan SourceWaitInterval { get; set; } = TimeSpan.FromSeconds(2);
 
@@ -216,6 +223,8 @@ public sealed class LiveSessionService
         var profile = _profile!;
         if (RestartProfileOverride is { } o && _attempt > 0) profile = o(profile);
         if (_masterStopped) profile = profile with { RecordMaster = false };
+        if (ResolveSource is { } resolve) profile = profile with { Source = resolve(profile.Source) };
+        _runningUrl = profile.Source.Url;
         var cmd = _runner.Start(AppPaths.Folder(eventId), profile, freshPlaylist: false, continuePlaylist: true);
         _startedAt = _time.GetUtcNow();
         _lastFrame = 0;
@@ -397,6 +406,30 @@ public sealed class LiveSessionService
             _logger.LogWarning("Low disk space: stopping the master recording for {EventId}; live stream continues", eventId);
             await AddIncidentAsync(IncidentType.DiskLow, "Master recording stopped: less than 2 GB free");
             // The playlist stays open and the new FFmpeg continues it, so the cloud upload (D-065) keeps running.
+            await _runner.StopAsync(endPlaylist: false);
+            StartPipeline(eventId);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// D-121: the source to read changed (the backup phone went on air, or the main phone came back). A running pipeline
+    /// restarts on the new one at once, continuing the same playlist (as for low disk); guests' players carry on after a
+    /// short gap. A pipeline that already stopped needs nothing: its restart reads the new source.
+    /// </summary>
+    public void SourceSwitched() => InBackground(SwitchSourceAsync, "Switching camera");
+
+    private async Task SwitchSourceAsync()
+    {
+        await _gate.WaitAsync();
+        try
+        {
+            if (LiveEventId is not { } eventId || !_runner.IsRunning || _profile is not { } profile || ResolveSource is not { } resolve) return;
+            if (resolve(profile.Source).Url == _runningUrl) return;
+            _logger.LogInformation("Switching {EventId} to the other phone camera", eventId);
             await _runner.StopAsync(endPlaylist: false);
             StartPipeline(eventId);
         }

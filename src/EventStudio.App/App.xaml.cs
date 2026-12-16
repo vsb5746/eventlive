@@ -243,6 +243,9 @@ public partial class App : Application
             {
                 if (kind == EventStudio.Core.Media.SourceKind.Phone) relay.OnPipelineStalled(warmStartFailed);
             };
+            // D-121: every (re)start reads the phone on air; when that changes, a running pipeline moves to it.
+            live.ResolveSource = s => s.Kind == EventStudio.Core.Media.SourceKind.Phone ? s with { Url = relay.ReadUrl } : s;
+            relay.ActiveChanged += live.SourceSwitched;
             var phoneSession = relay.Status.ConnectedAt;
             relay.StatusChanged += () =>
             {

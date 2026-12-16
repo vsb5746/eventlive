@@ -214,13 +214,14 @@ public sealed class ControlPageTests : IAsyncLifetime
         public string? UnavailableReason => null;
         public EventStudio.Core.Phone.PhoneLimits? Limits => null;
         public event Action? StatusChanged { add { } remove { } }
-        public event Action? CameraRestartRequested { add { } remove { } }
+        public event Action<EventStudio.Core.Phone.CameraRole>? CameraRestartRequested { add { } remove { } }
         public event Action? LimitsChanged { add { } remove { } }
         public void SetLimits(EventStudio.Core.Phone.PhoneLimits? limits) { }
+        public EventStudio.Core.Phone.PhoneFeeds Feeds => new(Status, EventStudio.Core.Phone.PhoneFeedStatus.None, EventStudio.Core.Phone.CameraRole.Main);
         public string ReadUrl => "srt://127.0.0.1:1";
-        public Task<EventStudio.Core.Phone.WhipResult> PublishAsync(string offerSdp, string? userAgent, CancellationToken ct = default) =>
+        public Task<EventStudio.Core.Phone.WhipResult> PublishAsync(string offerSdp, string? userAgent, EventStudio.Core.Phone.CameraRole role, CancellationToken ct = default) =>
             throw new NotSupportedException();
-        public Task EndPublishAsync(string sessionId, CancellationToken ct = default) => Task.CompletedTask;
+        public Task EndPublishAsync(string sessionId, EventStudio.Core.Phone.CameraRole role, CancellationToken ct = default) => Task.CompletedTask;
         public Task DisconnectAsync(CancellationToken ct = default) => Task.CompletedTask;
     }
 }

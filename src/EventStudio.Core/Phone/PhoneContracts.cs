@@ -22,9 +22,25 @@ public sealed record PhoneFeedStatus(
     public bool IsSendingVideo(DateTimeOffset now) =>
         Connected && HasVideoTrack(MimeType) && LastDataAt is { } t && now - t <= SendingWithin;
 
+    /// <summary>No phone on this path.</summary>
+    public static readonly PhoneFeedStatus None = new(false, null, null, null, 0, false);
+
     public static bool HasVideoTrack(string? tracks) =>
         tracks is not null && tracks.Split('+', StringSplitOptions.TrimEntries)
             .Any(x => x is "H264" or "H265" or "VP8" or "VP9" or "AV1");
+}
+
+/// <summary>
+/// D-121: which camera a phone is. The main phone is the one guests normally see; a backup phone stands by and is put
+/// on air automatically while the main phone sends no video, until the main phone has sent steadily again.
+/// </summary>
+[System.Text.Json.Serialization.JsonConverter(typeof(System.Text.Json.Serialization.JsonStringEnumConverter<CameraRole>))]
+public enum CameraRole { Main, Backup }
+
+/// <summary>D-121: both phones' connections and which one is on air (for the phone pages).</summary>
+public sealed record PhoneFeeds(PhoneFeedStatus Main, PhoneFeedStatus Backup, CameraRole Active)
+{
+    public PhoneFeedStatus Of(CameraRole role) => role == CameraRole.Backup ? Backup : Main;
 }
 
 /// <summary>
@@ -47,30 +63,37 @@ public sealed record WhipResult(int StatusCode, string? AnswerSdp, string? Sessi
 /// </summary>
 public interface IPhoneRelay
 {
+    /// <summary>The camera on air (<see cref="Active"/>): what FFmpeg reads.</summary>
     PhoneFeedStatus Status { get; }
     event Action? StatusChanged;
+
+    /// <summary>D-121: both phones and which one is on air.</summary>
+    PhoneFeeds Feeds { get; }
 
     /// <summary>Null when the relay is running; otherwise why the phone camera can't be used now.</summary>
     string? UnavailableReason { get; }
 
-    /// <summary>WHIP publish: the phone's SDP offer in, the relay's answer out. A new phone replaces the previous one.</summary>
-    Task<WhipResult> PublishAsync(string offerSdp, string? userAgent, CancellationToken ct = default);
+    /// <summary>
+    /// WHIP publish: the phone's SDP offer in, the relay's answer out. A new phone in the same role replaces the previous
+    /// one (D-121: main and backup are separate).
+    /// </summary>
+    Task<WhipResult> PublishAsync(string offerSdp, string? userAgent, CameraRole role, CancellationToken ct = default);
 
     /// <summary>WHIP session end (the phone stopped the camera).</summary>
-    Task EndPublishAsync(string sessionId, CancellationToken ct = default);
+    Task EndPublishAsync(string sessionId, CameraRole role, CancellationToken ct = default);
 
-    /// <summary>Drops the phone's video at once (FR-PHONE-06 Disconnect phone, event ended).</summary>
+    /// <summary>Drops both phones' video at once (FR-PHONE-06 Disconnect phone, event ended).</summary>
     Task DisconnectAsync(CancellationToken ct = default);
 
-    /// <summary>The PC gets no video from a connected phone: the phone page should restart its camera (D-056).</summary>
-    event Action? CameraRestartRequested;
+    /// <summary>The PC gets no video from a connected phone: that phone's page should restart its camera (D-056).</summary>
+    event Action<CameraRole>? CameraRestartRequested;
 
     /// <summary>Limits the phone must keep to (pass-through, D-061); null: the phone's own quality choice applies.</summary>
     PhoneLimits? Limits { get; }
     event Action? LimitsChanged;
     void SetLimits(PhoneLimits? limits);
 
-    /// <summary>Where FFmpeg reads the phone's video on this PC (D-110).</summary>
+    /// <summary>Where FFmpeg reads the phone on air on this PC (D-110, D-121).</summary>
     string ReadUrl { get; }
 }
 

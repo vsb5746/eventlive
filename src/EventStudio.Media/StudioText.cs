@@ -33,6 +33,19 @@ public static class StudioText
         : $"📱 Phone sending video{(s.MimeType is null ? "" : $" ({s.MimeType})")}, {s.BytesReceived / 1_000_000.0:0} MB received" +
           (s.FeedingPipeline && live ? " — on air" : "");
 
+    /// <summary>
+    /// D-121: the phone line with a backup phone: which phone is on air, and how the other one is doing.
+    /// </summary>
+    public static string Phones(PhoneFeeds f, string? unavailable, bool live)
+    {
+        var line = Phone(f.Of(f.Active), unavailable, live);
+        if (unavailable is not null) return line;
+        if (f.Active == CameraRole.Backup && f.Backup.Connected)
+            return line.Replace("📱 Phone", "📱 Backup phone", StringComparison.Ordinal) +
+                   (f.Main.Connected ? " · main phone back, returns when it has sent steadily" : " · main phone not connected");
+        return f.Backup.Connected ? line + " · backup phone ready" : line;
+    }
+
     /// <summary>The encoder line while live; the outgoing rate is measured from the chunks written (D-011).</summary>
     public static string Stats(FfmpegProgress? p, string? rate) => p is null
         ? "Starting…"

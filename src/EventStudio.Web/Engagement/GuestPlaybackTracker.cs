@@ -18,8 +18,12 @@ namespace EventStudio.Web.Engagement;
 /// <param name="Player">"native" (Safari's own player: iPhone, iPad, Mac Safari) or "hlsjs".</param>
 /// <param name="Fallbacks">D-089: times this page's player gave up on the cloud and moved to the PC.</param>
 /// <param name="FallbackWhy">D-089: what the player reported the last time, e.g. "networkError:fragLoadError".</param>
+/// <param name="BehindS">D-123: how far behind live the guest watched since the page's last report (median, seconds):
+/// the clock time FFmpeg wrote into the playlist for the picture on screen, against the page's clock corrected by the
+/// server's. Null for replays and until measured.</param>
 public sealed record PlaybackBeacon(string? Session, double? FirstFrameMs, int Stalls, double StalledS, double WatchedS,
-    string? Source, string? Player, int Fallbacks = 0, string? FallbackWhy = null, int? Quality = null, int? Picked = null);
+    string? Source, string? Player, int Fallbacks = 0, string? FallbackWhy = null, int? Quality = null, int? Picked = null,
+    double? BehindS = null);
 // Quality (D-097): the short side of the picture the guest's player showed last (1080, 720, 480…): which quality it chose.
 // Picked (D-099): the quality the guest chose in the page's menu (0 = Auto, the default; 1080 = at most 1080p…).
 
@@ -28,9 +32,13 @@ public sealed record PlaybackBeacon(string? Session, double? FirstFrameMs, int S
 /// <param name="FirstFrameMedianMs">Median time to the first picture; null without data.</param>
 /// <param name="FirstFrameP90Ms">Time to the first picture that 9 in 10 guests beat; null without data.</param>
 /// <param name="Fallbacks">D-089: times players moved themselves from the cloud to the PC, by reason.</param>
+/// <param name="BehindMedianS">D-123: how far behind live guests watch (median of each page's latest figure; the pages
+/// that reported in the last <see cref="GuestPlaybackTracker.RecentFor"/> while there are any, else all).</param>
+/// <param name="BehindP90S">D-123: the delay that 9 in 10 of those guests beat.</param>
 public sealed record PlaybackQuality(int Sessions, double? FirstFrameMedianMs, double? FirstFrameP90Ms, int Stalls,
     double StalledS, double WatchedS, int Cloud, int Pc, int Native, int HlsJs, IReadOnlyDictionary<string, int>? Fallbacks = null,
-    IReadOnlyDictionary<int, int>? Qualities = null, IReadOnlyDictionary<int, int>? Picked = null)
+    IReadOnlyDictionary<int, int>? Qualities = null, IReadOnlyDictionary<int, int>? Picked = null,
+    double? BehindMedianS = null, double? BehindP90S = null)
 {
     /// <summary>Share of the time on screen spent stalled (0–1).</summary>
     public double StalledShare => StalledS + WatchedS <= 0 ? 0 : StalledS / (StalledS + WatchedS);
@@ -52,7 +60,10 @@ public sealed partial class GuestPlaybackTracker(TimeProvider time)
     /// <summary>Page loads remembered per event (the oldest finished ones are dropped beyond this).</summary>
     public const int MaxSessionsPerEvent = 5000;
 
-    private const double MaxSeconds = 2 * 24 * 3600, MaxFirstFrameMs = 10 * 60 * 1000;
+    private const double MaxSeconds = 2 * 24 * 3600, MaxFirstFrameMs = 10 * 60 * 1000, MaxBehindS = 600;
+
+    /// <summary>D-123: pages that reported within this count as watching now for the delay (they report every 30 s).</summary>
+    public static readonly TimeSpan RecentFor = TimeSpan.FromSeconds(90);
 
     private sealed record Report(Guid EventId, string State, DateTimeOffset At);
     private sealed record Measured(Guid EventId, PlaybackBeacon Beacon, DateTimeOffset At);
@@ -103,10 +114,22 @@ public sealed partial class GuestPlaybackTracker(TimeProvider time)
         if (b.Source is not ("cloud" or "pc") || b.Player is not ("native" or "hlsjs")) return false;
         if (b.Fallbacks is < 0 or > 10_000 || b.FallbackWhy is { } why && !FallbackReason().IsMatch(why)) return false;
         if (b.Quality is < 1 or > 4320 || b.Picked is < 0 or > 4320) return false;
+        if (b.BehindS is { } behind && !InRange(behind, MaxBehindS)) return false;
         var key = (eventId, b.Session);
         if (!_sessions.ContainsKey(key) && _sessions.Count(kv => kv.Key.Item1 == eventId) >= MaxSessionsPerEvent) DropOldest(eventId);
         _sessions[key] = new Measured(eventId, b, time.GetUtcNow());
         return true;
+    }
+
+    /// <summary>D-123: how far behind live the guests watching now are (median, seconds); null without a measurement.</summary>
+    public double? BehindLive(Guid eventId) => Percentile(Behind(eventId, recentOnly: true), 0.5);
+
+    private List<double> Behind(Guid eventId, bool recentOnly)
+    {
+        var now = time.GetUtcNow();
+        var measured = _sessions.Values.Where(m => m.EventId == eventId && m.Beacon.BehindS is not null).ToList();
+        var recent = measured.Where(m => now - m.At <= RecentFor).ToList();
+        return [.. (recent.Count > 0 || recentOnly ? recent : measured).Select(m => m.Beacon.BehindS!.Value).Order()];
     }
 
     /// <summary>D-088: every page load of this event so far (since <see cref="Forget"/>).</summary>
@@ -114,6 +137,7 @@ public sealed partial class GuestPlaybackTracker(TimeProvider time)
     {
         var all = _sessions.Values.Where(m => m.EventId == eventId).Select(m => m.Beacon).ToList();
         var ff = all.Where(b => b.FirstFrameMs is not null).Select(b => b.FirstFrameMs!.Value).Order().ToList();
+        var behind = Behind(eventId, recentOnly: false);
         return new PlaybackQuality(all.Count, Percentile(ff, 0.5), Percentile(ff, 0.9), all.Sum(b => b.Stalls),
             all.Sum(b => b.StalledS), all.Sum(b => b.WatchedS),
             all.Count(b => b.Source == "cloud"), all.Count(b => b.Source == "pc"),
@@ -121,7 +145,8 @@ public sealed partial class GuestPlaybackTracker(TimeProvider time)
             all.Where(b => b.Fallbacks > 0).GroupBy(b => b.FallbackWhy ?? "unknown")
                 .ToDictionary(g => g.Key, g => g.Sum(b => b.Fallbacks), StringComparer.Ordinal),
             all.Where(b => b.Quality is not null).GroupBy(b => b.Quality!.Value).ToDictionary(g => g.Key, g => g.Count()),
-            all.Where(b => b.Picked > 0).GroupBy(b => b.Picked!.Value).ToDictionary(g => g.Key, g => g.Count()));
+            all.Where(b => b.Picked > 0).GroupBy(b => b.Picked!.Value).ToDictionary(g => g.Key, g => g.Count()),
+            Percentile(behind, 0.5), Percentile(behind, 0.9));
     }
 
     /// <summary>Events with measurements.</summary>
@@ -165,6 +190,8 @@ public sealed partial class GuestPlaybackTracker(TimeProvider time)
             parts.Add(string.Format(c, "{0}stalled {1:0.0}% of {2} watched, {3} stall{4}", since is null ? "" : "last minute: ",
                 100 * Math.Max(0, stalledS) / (Math.Max(0, stalledS) + Math.Max(0, watchedS)), Duration(stalledS + watchedS),
                 Math.Max(0, stalls), stalls == 1 ? "" : "s"));
+        if (q.BehindMedianS is { } behind)
+            parts.Add(string.Format(c, "behind live median {0:0.0} s, worst 10% {1:0.0} s", behind, q.BehindP90S!.Value));
         if (q.Sessions > 0) parts.Add($"page loads from cloud {q.Cloud}, PC {q.Pc}; Safari player {q.Native}, hls.js {q.HlsJs}");
         if (q.Qualities is { Count: > 0 } qs)
             parts.Add("last seen at " + string.Join(", ", qs.OrderByDescending(kv => kv.Key).Select(kv => $"{kv.Key}p {kv.Value}")));

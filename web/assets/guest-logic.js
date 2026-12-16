@@ -7,6 +7,27 @@
   'use strict';
   var L = {};
 
+  // ---- how far behind live (D-123) ----
+  // This device's clock against the server's, from a response's Date header (whole seconds: the true time is within
+  // the next second, so +0.5 s) and the request's round trip. Null when it can't tell (no header, or a slow answer).
+  L.clockOffset = function (sentAt, receivedAt, dateHeader) {
+    var server = Date.parse(dateHeader || '');
+    if (!isFinite(server) || receivedAt - sentAt > 3000 || receivedAt < sentAt) return null;
+    return server + 500 - (sentAt + receivedAt) / 2;
+  };
+  // Seconds between now (by the server's clock) and the moment the picture on screen was made (the playlist's
+  // PROGRAM-DATE-TIME, written by the PC). Null when unknown or implausible.
+  L.behindLive = function (nowMs, offsetMs, playingDateMs) {
+    if (!isFinite(playingDateMs) || !playingDateMs) return null;
+    var s = (nowMs + (offsetMs || 0) - playingDateMs) / 1000;
+    return s >= 0 && s <= 600 ? Math.round(s * 10) / 10 : null;
+  };
+  L.median = function (xs) {
+    if (!xs.length) return null;
+    var a = xs.slice().sort(function (x, y) { return x - y; }), m = Math.floor(a.length / 2);
+    return a.length % 2 ? a[m] : Math.round((a[m - 1] + a[m]) / 2 * 10) / 10;
+  };
+
   // D-085/D-089 recover(kind): what to do, and the cloud's "not there yet" count after it. On the cloud, 'missing'
   // gets CLOUD_TRIES restarts 2 s apart, then (like 'unreachable') the guest moves to the PC. 'network' lets hls.js
   // load again keeping the buffer; everything else starts afresh on the same source.

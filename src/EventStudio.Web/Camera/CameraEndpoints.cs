@@ -102,10 +102,12 @@ internal static class CameraEndpoints
             var offer = new string(buf, 0, n);
             if (!offer.StartsWith("v=0", StringComparison.Ordinal)) return Refuse(StatusCodes.Status400BadRequest, "not an SDP offer");
 
-            var result = await relay.PublishAsync(offer, ctx.Request.Headers.UserAgent.ToString(), ct);
+            // D-121: "?role=backup" from a phone set as the backup camera; anything else is the main camera.
+            var role = string.Equals(ctx.Request.Query["role"], "backup", StringComparison.OrdinalIgnoreCase) ? CameraRole.Backup : CameraRole.Main;
+            var result = await relay.PublishAsync(offer, ctx.Request.Headers.UserAgent.ToString(), role, ct);
             if (result.StatusCode != StatusCodes.Status201Created || result.AnswerSdp is null || result.SessionId is null)
                 return Refuse(result.StatusCode, result.Error ?? "the relay refused the phone's video");
-            publisher.Publishing(ticket.EventId, result.SessionId);
+            publisher.Publishing(ticket.EventId, result.SessionId, role);
             ctx.Response.Headers.CacheControl = "no-store";
             ctx.Response.Headers.Location = $"/camera/whip/{result.SessionId}";
             return Results.Text(result.AnswerSdp, "application/sdp", statusCode: StatusCodes.Status201Created);
@@ -116,8 +118,8 @@ internal static class CameraEndpoints
             IServiceProvider services, PhonePublisher publisher) =>
         {
             if (!IsSameOrigin(ctx) || await cameras.AuthenticateAsync(ctx, ctx.RequestAborted) is not { } ticket) return Results.Unauthorized();
-            if (!publisher.Owns(ticket.EventId, session)) return Results.NotFound();
-            if (services.GetService<IPhoneRelay>() is { } relay) await relay.EndPublishAsync(session, ctx.RequestAborted);
+            if (publisher.Owns(ticket.EventId, session) is not { } role) return Results.NotFound();
+            if (services.GetService<IPhoneRelay>() is { } relay) await relay.EndPublishAsync(session, role, ctx.RequestAborted);
             publisher.Ended(session);
             return Results.Ok();
         });

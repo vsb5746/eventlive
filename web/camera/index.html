@@ -33,6 +33,7 @@
         <span id="state-pill" class="pill">Scheduled</span>
       </div>
       <div class="stats">
+        <span id="role-chip" class="chip role" hidden></span>
         <span id="viewers" class="chip" title="Watching now">👀 0</span>
         <span id="battery" class="chip" hidden></span>
         <!-- D-093: with the camera on, every control lives in this menu; tap the picture to bring it back. -->
@@ -48,6 +49,8 @@
         <b>Guests see a narrow picture.</b> Turn the phone sideways. If the picture doesn't turn, switch off
         rotation lock (iPhone: Control Center 🔒 · Android: Auto-rotate on).
       </div>
+      <!-- D-122: how loud the microphone hears the room (green, amber when loud, red when it distorts). -->
+      <div id="meter" class="meter" hidden aria-hidden="true"><i id="meter-bar"></i></div>
       <div id="send-badge" class="badge" hidden><span class="dot"></span><span id="send-text">Sending</span></div>
       <!-- D-086: are guests seeing video? Green / amber / red, worked out by the PC. Tap for the full line. -->
       <button id="health" type="button" class="health" hidden aria-live="polite"><span class="dot"></span><span id="health-text"></span></button>
@@ -73,6 +76,18 @@
           <option value="1080">1080p Full HD</option>
         </select>
         <label class="tool music"><input id="music" type="checkbox"> Music</label>
+        <!-- D-122: shown only where the phone supports them (zoom, light and focus lock mostly on Android). -->
+        <select id="lens" class="tool" aria-label="Camera lens" hidden></select>
+        <label id="zoom-wrap" class="tool zoom" hidden><span aria-hidden="true">🔍</span>
+          <input id="zoom" type="range" min="1" max="1" step="0.1" value="1" aria-label="Zoom"></label>
+        <button id="torch" type="button" class="tool" hidden><span aria-hidden="true">🔦</span> <span id="torch-text">Light off</span></button>
+        <button id="focus-lock" type="button" class="tool" hidden><span aria-hidden="true">🎯</span> <span id="focus-text">Lock focus</span></button>
+        <select id="mic-select" class="tool" aria-label="Microphone" hidden></select>
+        <!-- D-121: a second phone can stand by and goes on air by itself while the main phone sends no video. -->
+        <select id="role" class="tool" aria-label="This phone is the">
+          <option value="main">Main camera</option>
+          <option value="backup">Backup camera</option>
+        </select>
         <!-- D-095: hidden where the browser can't go full screen (iPhone Safari). -->
         <button id="fullscreen" type="button" class="tool" hidden><span aria-hidden="true">⛶</span> <span id="fullscreen-text">Full screen</span></button>
         <button id="chat-open" type="button" class="tool chat-open"><span aria-hidden="true">💬</span> Chat <span id="chat-open-count" class="count">0</span></button>
