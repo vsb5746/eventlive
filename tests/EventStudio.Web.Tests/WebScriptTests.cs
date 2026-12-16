@@ -13,8 +13,10 @@ public class WebScriptTests
     {
         var root = new DirectoryInfo(AppContext.BaseDirectory);
         while (!File.Exists(Path.Combine(root.FullName, "EventStudio.sln"))) root = root.Parent!;
-        var tests = Directory.GetFiles(Path.Combine(root.FullName, "tests", "web"), "*.test.mjs");
-        tests.Should().HaveCountGreaterThanOrEqualTo(2);
+        // D-125: the Cloudflare control page's tests too (tools/cloudflare), so CI runs them.
+        var tests = Directory.GetFiles(Path.Combine(root.FullName, "tests", "web"), "*.test.mjs")
+            .Concat(Directory.GetFiles(Path.Combine(root.FullName, "tools", "cloudflare"), "*.test.mjs")).ToArray();
+        tests.Should().HaveCountGreaterThanOrEqualTo(3);
 
         var start = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = root.FullName };
         start.ArgumentList.Add("--test");
