@@ -356,6 +356,22 @@ test('chat settings and state reach the guests; chat closes when the event ends'
   assert.equal((await a.call('SendChat', 'hi')).error, 'Chat is turned off by the host.');
 });
 
+test('guests who opened the page before the cloud copy was ready are told when it is (D-120)', async () => {
+  const t = setup();
+  await publish(t.env, { cloudMediaUrl: null });
+  const cookie = await guestCookie(t.env);
+  const before = await (await call(t.env, '/e/sam-and-alex/info', { headers: { Cookie: cookie } })).json();
+  assert.match(before.mediaUrl, /^https:\/\/live\.example\.com\/media\/.+\/t\//, 'the PC (with a ticket) until the cloud is ready');
+  const a = await connect(t, cookie);
+  await a.call('Join', 'sam-and-alex', 'Ann');
+  await publish(t.env, { cloudMediaUrl: null, hostMessage: 'Hi' });
+  assert.deepEqual(a.events('State'), [], 'nothing about the video changed');
+  await publish(t.env);
+  assert.deepEqual(a.events('State'), ['live'], 'the page asks for its info again');
+  const after = await (await call(t.env, '/e/sam-and-alex/info', { headers: { Cookie: cookie } })).json();
+  assert.equal(after.mediaUrl, snapshot().cloudMediaUrl);
+});
+
 test('viewers: one count per guest, a cap that still lets a guest back in, watch time on leaving (FR-WEB-08)', async () => {
   const t = setup();
   await publish(t.env, { viewerCap: 1 });
