@@ -24,11 +24,13 @@ $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $pinFile = Join-Path $here "SHA256"
 $sourceFile = Join-Path $here "SOURCE.txt"
+$pinned = $false
 
 if (-not $ExpectedSha256 -and (Test-Path $pinFile) -and (Test-Path $sourceFile)) {
     $pinnedUrl = (Get-Content $sourceFile | Where-Object { $_ -like "Url:*" }) -replace "^Url:\s*", ""
     if ($pinnedUrl) { $Url = $pinnedUrl }
     $ExpectedSha256 = (Get-Content $pinFile | Where-Object { $_ -like "archive *" }) -replace "^archive\s+", ""
+    $pinned = $true
 }
 
 function Resolve-LatestBuildUrl {
@@ -74,6 +76,14 @@ if ($licence) { Copy-Item $licence.FullName -Destination (Join-Path $here "LICEN
 
 $version = (& (Join-Path $here "ffmpeg.exe") -hide_banner -version | Select-Object -First 1)
 $exeHash = (Get-FileHash -Algorithm SHA256 (Join-Path $here "ffmpeg.exe")).Hash.ToLowerInvariant()
+
+# The app checks ffmpeg.exe against the "ffmpeg.exe <hash>" line at every start (SEC-10, FfmpegIntegrity); a pin without
+# it silently turned that check off (D-113), so a pinned build must have the line and match it.
+if ($pinned) {
+    $pinnedExe = (Get-Content $pinFile | Where-Object { $_ -like "ffmpeg.exe *" }) -replace "^ffmpeg\.exe\s+", ""
+    if (-not $pinnedExe) { throw "SHA256 has no 'ffmpeg.exe <hash>' line; add: ffmpeg.exe $exeHash" }
+    if ($exeHash -ne $pinnedExe.ToLowerInvariant()) { throw "ffmpeg.exe hash mismatch! Expected $pinnedExe but got $exeHash." }
+}
 
 if (-not $ExpectedSha256) {
     @("Url: $Url", "Version: $version", "Fetched: $(Get-Date -Format o)",

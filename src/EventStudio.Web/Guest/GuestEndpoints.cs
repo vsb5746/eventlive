@@ -188,24 +188,22 @@ internal static partial class GuestEndpoints
     }
 
     /// <summary>
-    /// The guests' view of each live playlist (<see cref="LivePlaylist.ForGuests"/>), rebuilt only when the file's time
-    /// or size changes: a hundred guests reloading every 2 s cost one disk read per new chunk, not a hundred (D-072).
+    /// The guests' view of each live playlist (<see cref="LivePlaylist.ForGuests"/>), rebuilt only when the playlist
+    /// changed: a hundred guests reloading every 2 s cost one disk read per new chunk, not a hundred (D-072), and that
+    /// read is shared with the cloud upload (D-115, <see cref="PlaylistFile"/>).
     /// </summary>
     internal static class PlaylistCache
     {
-        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime Written, long Length, byte[] Bytes)> Entries =
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (string Source, byte[] Bytes)> Entries =
             new(StringComparer.OrdinalIgnoreCase);
 
         public static async Task<byte[]?> GetAsync(string path, CancellationToken ct)
         {
-            var info = new FileInfo(path);
-            if (!info.Exists) return null;
-            if (Entries.TryGetValue(path, out var e) && e.Written == info.LastWriteTimeUtc && e.Length == info.Length) return e.Bytes;
-            var raw = await SharedFile.ReadAllBytesAsync(path, ct);
-            if (raw is null) return null;
-            var bytes = System.Text.Encoding.UTF8.GetBytes(LivePlaylist.ForGuests(System.Text.Encoding.UTF8.GetString(raw)));
-            // The time/size seen before reading: if FFmpeg replaced the file meanwhile, the next request reads it again.
-            Entries[path] = (info.LastWriteTimeUtc, info.Length, bytes);
+            var text = await PlaylistFile.ReadAsync(path, ct);
+            if (text is null) return null;
+            if (Entries.TryGetValue(path, out var e) && ReferenceEquals(e.Source, text)) return e.Bytes;
+            var bytes = System.Text.Encoding.UTF8.GetBytes(LivePlaylist.ForGuests(text));
+            Entries[path] = (text, bytes);
             if (Entries.Count > 16) foreach (var k in Entries.Keys.Where(k => k != path)) Entries.TryRemove(k, out _);
             return bytes;
         }

@@ -116,6 +116,8 @@ The owner's rule: *"Fix and validate, do not break it. Tests built reasonably, n
 - Run the tests for the area you changed, then the full suite before pushing. To run one project:
   `dotnet test --project tests/EventStudio.Web.Tests`.
 - Control Worker: `node --test tools/cloudflare/control-worker.test.mjs` (fakes for Azure, the PC and KV).
+- Guest player and camera page decisions: `node --test tests/web/*.test.mjs` (also run by `dotnet test`, D-116). Keep
+  new rules in `web/assets/guest-logic.js` / `camera-logic.js` with a test; tests stay out of `/web` (it is served).
 - Web page changes (guest, camera, control page):
   - drive the page with Playwright on phone screens, both **844×390** (sideways) and **390×844** (upright);
   - use the fake camera (`--use-fake-device-for-media-stream`) and a small mock server;

@@ -23,6 +23,30 @@ public sealed class SharedFileAndPlaylistTests
     }
 
     [Fact]
+    public async Task A_playlist_is_opened_once_per_change_for_all_readers()
+    {
+        // D-115: every open can make FFmpeg's rename fail, so the cloud upload and the guests share one read per change.
+        var dir = Directory.CreateTempSubdirectory().FullName;
+        var path = Path.Combine(dir, "index.m3u8");
+        File.WriteAllText(path, "seg_00001.ts\n");
+        var first = PlaylistFile.Read(path);
+        first.Should().Be("seg_00001.ts\n");
+        (await PlaylistFile.ReadAsync(path, TestContext.Current.CancellationToken)).Should().BeSameAs(first, "unchanged: no new read");
+
+        // Same size and time: not opened again (the content written behind its back isn't seen).
+        var written = File.GetLastWriteTimeUtc(path);
+        File.WriteAllText(path, "seg_00002.ts\n");
+        File.SetLastWriteTimeUtc(path, written);
+        PlaylistFile.Read(path).Should().BeSameAs(first);
+
+        File.WriteAllText(path + ".tmp", "seg_00001.ts\nseg_00002.ts\n");
+        File.Move(path + ".tmp", path, overwrite: true);
+        PlaylistFile.Read(path).Should().Be("seg_00001.ts\nseg_00002.ts\n");
+        PlaylistFile.Read(Path.Combine(dir, "gone.m3u8")).Should().BeNull();
+        Directory.Delete(dir, recursive: true);
+    }
+
+    [Fact]
     public void Chunks_are_listed_in_order_with_their_numbers_and_other_lines_are_ignored()
     {
         const string playlist = "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2.0,\nseg_00007.ts\r\n#EXTINF:2.0,\nseg_00008.ts\nother.ts\n../seg_00009.ts\n";

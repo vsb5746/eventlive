@@ -361,7 +361,7 @@ public sealed partial class CloudMirror : ICloudMedia, ILiveMirror, IDisposable
         var info = new FileInfo(playlistPath);
         var stamp = info.Exists ? (info.LastWriteTimeUtc, info.Length) : default;
         if (info.Exists && stamp == track.MirroredStamp) return false;
-        var text = SharedFile.ReadAllText(playlistPath);
+        var text = PlaylistFile.Read(playlistPath); // D-115: shared with the guests' reads
         if (text is null) return false;
         if (text == track.SourcePlaylist) { track.MirroredStamp = stamp; return false; }
         lock (_lock) track.PendingSince ??= _time.GetUtcNow(); // D-102: each quality's own health

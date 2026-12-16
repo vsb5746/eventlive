@@ -96,4 +96,19 @@ public class FfmpegIntegrityTests
         FfmpegIntegrity.Verify(exe).Should().Be(IntegrityResult.Mismatch);
         FfmpegIntegrity.Verify(Path.Combine(dir, "nope.exe")).Should().Be(IntegrityResult.Missing);
     }
+
+    [Fact]
+    public void Shipped_pin_file_pins_ffmpeg_exe()
+    {
+        // D-113: from 0.18.5 to 0.18.8 the committed SHA256 pinned only the archive, so the check said "NoPinnedHash".
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!File.Exists(Path.Combine(root.FullName, "EventStudio.sln"))) root = root.Parent!;
+        var tools = Path.Combine(root.FullName, "tools", "ffmpeg");
+        var lines = File.ReadAllLines(Path.Combine(tools, "SHA256"));
+        lines.Should().Contain(l => System.Text.RegularExpressions.Regex.IsMatch(l, "^archive [0-9a-f]{64}$"));
+        lines.Should().Contain(l => System.Text.RegularExpressions.Regex.IsMatch(l, "^ffmpeg\\.exe [0-9a-f]{64}$"));
+
+        var exe = Path.Combine(tools, "ffmpeg.exe"); // present on Windows CI (get-ffmpeg.ps1), which then checks the real file
+        if (File.Exists(exe)) FfmpegIntegrity.Verify(exe).Should().Be(IntegrityResult.Verified);
+    }
 }

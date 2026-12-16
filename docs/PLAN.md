@@ -3,11 +3,11 @@
 Update this file at the end of every piece of work, so the next chat knows where things stand. Newest state first.
 Rules: `docs/INSTRUCTIONS.md`. Reasons: `docs/DECISIONS.md`.
 
-_Last updated: 2026-12-15: 0.18.8 (review batch 2: one Go live/pause/End service, session lock, Studio split, D-111) on a PR; 0.18.7 merged._
+_Last updated: 2026-12-16: 0.18.9 (review batch 3: copies' H.264 level, FFmpeg check, one playlist reader, page logic tests, D-112–D-116) on a PR; 0.18.8 merged._
 
 ## Where things stand
 
-**Version 0.17.2 is merged to `main`** (`release.yml` publishes it as GitHub Release `v0.17.2`). **0.18.7 is merged** (review batch 1, D-110; not yet tested on a real phone); **0.18.8 (review batch 2, D-111) is on a PR.** Review batch 3 (guest.js/camera.js unit tests, one playlist reader per folder) waits for the owner's go-ahead.
+**Version 0.17.2 is merged to `main`** (`release.yml` publishes it as GitHub Release `v0.17.2`). **0.18.7 and 0.18.8 are merged** (review batches 1–2, D-110/D-111; both checked in the owner's 16 Dec phone tests). **0.18.9 (review batch 3, D-112–D-116) is on a PR:** the 720p/480p copies keep H.264 level 4.0 after a restart, the FFmpeg integrity check works again, one shared playlist reader, the device-change line is information, and unit tests for the guest player's and camera page's decisions.
 
 | Area | State |
 |---|---|
@@ -36,8 +36,9 @@ _Last updated: 2026-12-15: 0.18.8 (review batch 2: one Go live/pause/End service
       phone, check that Start camera goes full screen and Controls → Exit full screen works.
 - [ ] With 0.18.7: in the next phone test check that the log has no `Non-monotonic DTS` lines and the recording's
       sound matches the picture all the way through (D-110).
-- [ ] With 0.18.8: Go live, Be right back and End once from the phone and once from the Studio; the other side should
-      follow each time (D-111).
+- [x] With 0.18.8: Go live, Be right back and End from the phone and the Studio (16 Dec test: both followed, D-111).
+- [ ] With 0.18.9: after the next test the log should say the FFmpeg check is **Verified** (D-113), and the cloud's
+      720p/480p chunks level 4.0 also after a restart (D-112; read from R2 `eventstudio-live`).
 - [ ] Run a test at **720p** (Studio quality preset) to compare guest buffering with 1080p (see below).
 - [ ] Calendar reminder: the Azure client secret expires 24 months after it was made (CONTROL-PAGE-SETUP A3).
 

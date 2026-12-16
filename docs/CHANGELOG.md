@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.18.9 — 2026-12-16 — Correct H.264 level on the lower qualities, FFmpeg check works again (review batch 3)
+
+- **720p/480p copies:** after an automatic restart they declared H.264 level 6.2 (FFmpeg guessed 90,000 frames a
+  second from the phone's stream), which some players and TVs refuse. They now always state level 4.0.
+- **FFmpeg check (SEC-10):** since 0.18.5 the start-up check of ffmpeg.exe said "no pinned hash" and checked nothing.
+  The hash is pinned again, and the build fails if it is ever missing or wrong.
+- **Fewer playlist clashes:** the cloud upload, the guest server and the restart checks now share one read of each
+  live playlist per change, so FFmpeg is blocked less often when it replaces a playlist (seen once on 16 Dec).
+- **Quieter log:** "Device change detected while live" is now information, not a warning.
+- **Tests:** the guest player's and the camera page's decisions are in two small files with fast unit tests
+  (no change in what the pages do).
+
 ## 0.18.8 — 2026-12-15 — One place for Go live, pause and End (review batch 2)
 
 - **Phone buttons no longer go through the Studio screen:** the phone's Go live, Be right back and End, and the

@@ -2,6 +2,7 @@
 // All user-provided text is inserted with textContent (SEC-07).
 (function () {
   'use strict';
+  var L = window.EsGuestLogic; // the decisions (guest-logic.js, D-116)
   var slug = decodeURIComponent(location.pathname.split('/')[2] || '');
   var base = '/e/' + encodeURIComponent(slug);
   var $ = function (id) { return document.getElementById(id); };
@@ -115,7 +116,7 @@
   // uses the PC (fallback) and tries the cloud again after 5 minutes. "Not there yet" from the cloud (just after Go
   // Live, or just after the PC moved guests to the cloud) gets 3 tries 2 s apart first (D-072, D-083). A plain stall
   // (weak mobile signal) never switches source: the PC wouldn't be faster for that guest.
-  var CLOUD_TRIES = 3, CLOUD_RETRY_MS = 5 * 60 * 1000;
+  var CLOUD_RETRY_MS = 5 * 60 * 1000;
   var P = {
     state: 'idle', gen: 0, src: null, retrying: false,
     started: false,          // has played since this player was (re)started
@@ -177,11 +178,11 @@
   // why: what hls.js/Safari reported, sent with the guest's measurements (D-088) when the guest moves to the PC.
   function recover(kind, delay, why) {
     if (!wanted() || !P.src) return;
-    if (onCloud()) {
-      if (kind === 'missing' && ++P.cloudTries <= CLOUD_TRIES) { restartIn(2000); return; }
-      if (kind === 'missing' || kind === 'unreachable') { fallback(why || kind); return; }
-    }
-    if (kind === 'network') {
+    var d = L.recoverStep(kind, onCloud(), P.cloudTries);
+    P.cloudTries = d.cloudTries;
+    if (d.step === 'retry-cloud') { restartIn(2000); return; }
+    if (d.step === 'fallback') { fallback(why || kind); return; }
+    if (d.step === 'reload') {
       setState('recovering');
       later(function () { if (hls) hls.startLoad(); }, 2000);
       return;
@@ -249,26 +250,13 @@
     });
     hls.on(window.Hls.Events.ERROR, function (_e, data) {
       if (!data.fatal || mine !== P.gen) return;
-      var D = window.Hls.ErrorDetails;
-      var why = data.type + ':' + data.details;
-      var notThere = data.details === D.MANIFEST_LOAD_ERROR && data.response && data.response.code === 404;
-      if (notThere) { recover('missing', 2000, why + ':404'); return; }
-      if (onCloud() && data.type === window.Hls.ErrorTypes.NETWORK_ERROR) { recover('unreachable', 0, why); return; }
-      if (data.details === D.MANIFEST_LOAD_ERROR || data.details === D.MANIFEST_LOAD_TIMEOUT || data.details === D.MANIFEST_PARSING_ERROR) {
-        recover('missing', 2000, why); // just after Go Live the first chunk may not exist yet (startLoad can't recover without a playlist)
-      } else if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) {
-        recover('network');
-      } else if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR) {
-        // Decoder trouble: recover, then also swap the audio codec, then start afresh — not recover forever.
-        var now = Date.now();
-        P.mediaErrors = P.mediaErrors.filter(function (t) { return now - t < 10000; });
-        P.mediaErrors.push(now);
-        if (P.mediaErrors.length === 1) hls.recoverMediaError();
-        else if (P.mediaErrors.length === 2) { hls.swapAudioCodec(); hls.recoverMediaError(); }
-        else recover('error', 1000, why);
-      } else {
-        recover('error', 3000, why);
-      }
+      var e = L.hlsErrorKind(data, onCloud(), window.Hls.ErrorDetails, window.Hls.ErrorTypes);
+      if (e.kind !== 'media') { recover(e.kind, e.delay, e.why); return; }
+      var m = L.mediaErrorStep(P.mediaErrors, Date.now());
+      P.mediaErrors = m.times;
+      if (m.step === 'recover') hls.recoverMediaError();
+      else if (m.step === 'swap') { hls.swapAudioCodec(); hls.recoverMediaError(); }
+      else recover('error', 1000, e.why);
     });
   }
 
@@ -291,25 +279,17 @@
   // and starts again the stream continues where it stopped, so the player sits at the newest chunk with nothing in
   // hand and froze at every chunk (cloud uploads arrive in bursts) until a refresh. Safari's own player already does
   // this. D-071: never pause a hidden page's video: a paused page in the background is one the browser may put to sleep.
-  var CUSHION_S = 4, HOLD_MAX_MS = 10000, holdTimer = null;
+  var holdTimer = null;
   // D-097: a guest whose video keeps running dry (a jittery mobile connection) gets a bigger cushion: from the second
   // stall within 3 minutes, 2 s more behind live and 1 s more to gather before playing on, at most +4 s (10 s behind the
   // newest chunk, still within NFR-01's 15 s). For this page load only; a guest who never stalls keeps today's delay.
-  var extraDelay = 0, MAX_EXTRA_S = 4, recentStalls = [];
+  var extraDelay = 0, recentStalls = [];
   window.esCushion = function () { return extraDelay; }; // read by the test harness
   function growCushion() {
-    var now = Date.now();
-    recentStalls = recentStalls.filter(function (t) { return now - t < 180000; });
-    recentStalls.push(now);
-    if (recentStalls.length < 2 || extraDelay >= MAX_EXTRA_S) return;
-    extraDelay += 2;
-    recentStalls = [now];
-    if (hls) { hls.config.liveSyncDuration = 6 + extraDelay; hls.config.liveMaxLatencyDuration = 12 + extraDelay; }
-  }
-  function bufferedAhead() {
-    var b = video.buffered, t = video.currentTime;
-    for (var k = 0; k < b.length; k++) if (b.start(k) <= t + 0.3 && b.end(k) > t) return b.end(k) - t;
-    return 0;
+    var c = L.growCushion(recentStalls, extraDelay, Date.now());
+    recentStalls = c.stalls;
+    extraDelay = c.extra;
+    if (c.grew && hls) { hls.config.liveSyncDuration = 6 + extraDelay; hls.config.liveMaxLatencyDuration = 12 + extraDelay; }
   }
   function endHold(resume) {
     clearInterval(holdTimer);
@@ -326,7 +306,7 @@
     video.pause();
     holdTimer = setInterval(function () {
       if (!hls) { endHold(false); return; }
-      if (bufferedAhead() >= CUSHION_S + extraDelay / 2 || Date.now() - since > HOLD_MAX_MS) endHold(true);
+      if (L.holdDone(L.bufferedAhead(video.buffered, video.currentTime), extraDelay, Date.now() - since)) endHold(true);
     }, 250);
   });
   video.addEventListener('play', function () { if (P.state === 'holding') endHold(false); }); // the guest pressed play
@@ -338,32 +318,17 @@
   // D-071: when the event comes back from "We'll be right back", or the guest comes back to a page the browser had
   // put in the background, and the picture stood still for 5 s: start afresh at once, as a refresh would. These look
   // at the picture only, so a player downloading but not showing anything doesn't wait out the full 12 s.
-  var STUCK_MS = 12000, RESUMED_STUCK_MS = 5000, userPaused = false;
-  var progress = {
-    seen: '', at: Date.now(), time: -1, playedAt: Date.now(), liveSince: 0,
-    reset: function () { this.at = this.playedAt = Date.now(); },
-    // Called every second; true when the player is stuck.
-    tick: function () {
-      if (video.currentTime !== this.time) { this.time = video.currentTime; this.playedAt = Date.now(); }
-      var b = video.buffered;
-      var seen = video.currentTime.toFixed(2) + '/' + (b.length ? b.end(b.length - 1) : 0).toFixed(2);
-      // Not judged: before it has played, while holding on purpose, while a restart is due (no source), or paused.
-      if (seen !== this.seen || !P.started || !P.src || P.state === 'holding' || (video.paused && !video.ended)) {
-        this.seen = seen;
-        this.at = Date.now();
-        return false;
-      }
-      return !!info && info.state === 'live' && Date.now() - Math.max(this.at, this.liveSince) >= STUCK_MS;
-    },
-    standingStill: function () {
-      if (video.currentTime !== this.time) { this.time = video.currentTime; this.playedAt = Date.now(); }
-      return !!P.src && P.started && !userPaused && Date.now() - this.playedAt >= RESUMED_STUCK_MS;
-    },
-  };
-  setInterval(function () { if (progress.tick()) recover('stuck'); }, 1000);
+  var userPaused = false, progress = L.progress(Date.now);
+  function stuckNow() {
+    var b = video.buffered;
+    return progress.tick({ time: video.currentTime, bufferedEnd: b.length ? b.end(b.length - 1) : 0, started: P.started, hasSrc: !!P.src,
+      holding: P.state === 'holding', paused: video.paused, ended: video.ended, live: !!info && info.state === 'live' });
+  }
+  function standingStill() { return progress.standingStill({ time: video.currentTime, hasSrc: !!P.src, started: P.started, userPaused: userPaused }); }
+  setInterval(function () { if (stuckNow()) recover('stuck'); }, 1000);
   function backFromPause() {
     progress.liveSince = Date.now();
-    if (progress.standingStill()) recover('stuck');
+    if (standingStill()) recover('stuck');
   }
   // A pause the guest chose (not ours, not the browser emptying the player) is left alone.
   video.addEventListener('pause', function () { if (P.state !== 'holding' && !document.hidden && video.readyState >= 2) userPaused = true; });
@@ -371,7 +336,7 @@
   function backToPage() {
     reportState();
     if (document.hidden) return;
-    refresh().then(function () { if (info && info.state === 'live' && progress.standingStill()) recover('stuck'); }).catch(function () { /* offline */ });
+    refresh().then(function () { if (info && info.state === 'live' && standingStill()) recover('stuck'); }).catch(function () { /* offline */ });
   }
   document.addEventListener('visibilitychange', backToPage);
   document.addEventListener('resume', backToPage);
@@ -465,9 +430,9 @@
   // (iPhone/iPad) can't be capped, so picking a quality there moves this page to hls.js (iOS 17.1+, Managed Media
   // Source) with one quick reload; older ones keep Auto and see no menu. Shown only when there's more than one quality.
   var qualities = [], pickedAt = 0;   // short sides (1080, 720, 480), best first
-  function shortSide(w, h) { return Math.min(w || 0, h || 0) || Math.max(w || 0, h || 0); }
+  var shortSide = L.shortSide;
   function setQualities(list) {
-    qualities = list.filter(function (q, k) { return q > 0 && list.indexOf(q) === k; }).sort(function (a, b) { return b - a; });
+    qualities = L.qualityList(list);
     renderQuality();
   }
   // Safari's own player doesn't list the qualities: read them from the master playlist (RESOLUTION=WxH).
@@ -475,9 +440,7 @@
     var g = P.gen;
     fetch(src, { cache: 'no-store' }).then(function (r) { return r.ok ? r.text() : ''; }).then(function (text) {
       if (g !== P.gen) return;
-      var found = [], re = /RESOLUTION=(\d+)x(\d+)/g, m;
-      while ((m = re.exec(text))) found.push(shortSide(+m[1], +m[2]));
-      setQualities(found);
+      setQualities(L.qualitiesIn(text));
     }).catch(function () { /* no menu */ });
   }
   function canPick() {
@@ -485,18 +448,11 @@
     return isApple && nativeHls && !hlsTried && !!(window.ManagedMediaSource || window.MediaSource);
   }
   // The best quality the stream has that is no higher than the guest's pick (a 1080p pick on a 720p stream: 720p).
-  function target() {
-    for (var k = 0; k < qualities.length; k++) if (qualities[k] <= picked) return qualities[k];
-    return qualities[qualities.length - 1] || 0;
-  }
+  function target() { return L.target(qualities, picked); }
   function applyQuality() {
     if (!hls || !hls.levels || hls.levels.length < 2) return;
     if (!picked) { hls.autoLevelCapping = -1; hls.capLevelToPlayerSize = true; return; }
-    var want = target(), best = -1, bestSide = 0;
-    hls.levels.forEach(function (l, k) {
-      var side = shortSide(l.width, l.height);
-      if (side <= want && side > bestSide) { best = k; bestSide = side; }
-    });
+    var best = L.levelFor(hls.levels, target());
     if (best < 0) return;
     hls.capLevelToPlayerSize = false;  // the guest's pick, not the player's size
     hls.autoLevelCapping = best;

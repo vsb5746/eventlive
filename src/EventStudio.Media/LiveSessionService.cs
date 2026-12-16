@@ -350,7 +350,7 @@ public sealed class LiveSessionService
                 _logger.LogInformation("The source is back: restarting {EventId}", eventId);
             }
             _logger.LogInformation("Restarting pipeline for {EventId} (attempt {Attempt})", eventId, _attempt);
-            var before = LivePlaylist.NewestSegment(await SharedFile.ReadAllTextAsync(Path.Combine(_paths.EventLiveDir(eventId), PipelineBuilder.PlaylistName)));
+            var before = LivePlaylist.NewestSegment(await PlaylistFile.ReadAsync(Path.Combine(_paths.EventLiveDir(eventId), PipelineBuilder.PlaylistName)));
             StartPipeline(eventId);
             if (_autoPaused) InBackground(() => BackToLiveOnFirstChunkAsync(eventId, before, token), "Back to Live after the restart");
         }
@@ -445,7 +445,7 @@ public sealed class LiveSessionService
             {
                 await Task.Delay(FirstChunkPoll, token);
                 if (!_runner.IsRunning) return; // failed again: the back-off path takes over
-                var newest = LivePlaylist.NewestSegment(await SharedFile.ReadAllTextAsync(playlist));
+                var newest = LivePlaylist.NewestSegment(await PlaylistFile.ReadAsync(playlist));
                 if (newest <= before) continue;
                 for (var j = 0; j < 20 && Mirror is { } m && m.IsActive(eventId) && m.LastUploadedSegment(eventId) < newest && !token.IsCancellationRequested; j++)
                     await Task.Delay(FirstChunkPoll, token);
@@ -477,7 +477,7 @@ public sealed class LiveSessionService
     {
         for (var i = 0; i < 60 && _runner.IsRunning; i++)
         {
-            if (LivePlaylist.NewestSegment(await SharedFile.ReadAllTextAsync(playlist)) >= 0) break;
+            if (LivePlaylist.NewestSegment(await PlaylistFile.ReadAsync(playlist)) >= 0) break;
             await Task.Delay(500);
         }
         // D-065: give the first upload a moment so guests start on the cloud copy instead of all starting on the PC.
