@@ -88,13 +88,18 @@ public sealed partial class ModerationViewModel : ObservableObject
     partial void OnViewerCountChanged(int value) => UpdateViewerText();
 
     private void UpdateViewerText() =>
-        ViewerText = $"👀 {ViewerCount} watching" + (_buffering > 0 ? $", {_buffering} buffering" : "") + (_cap is { } c ? $" (limit {c})" : "");
+        ViewerText = $"👀 {ViewerCount} watching" + (_buffering > 0 ? $", {_buffering} buffering" : "") +
+                     (_behind is { } b ? $" · about {b:0} s behind live" : "") + (_cap is { } c ? $" (limit {c})" : "");
+
+    private double? _behind; // D-123
 
     private void UpdateBuffering()
     {
         var n = EventId is { } id ? _playback.Summary(id).Buffering : 0;
-        if (n == _buffering) return;
+        var behind = EventId is { } e ? _playback.BehindLive(e) is { } d ? Math.Round(d) : (double?)null : null;
+        if (n == _buffering && behind == _behind) return;
         _buffering = n;
+        _behind = behind;
         UpdateViewerText();
     }
 

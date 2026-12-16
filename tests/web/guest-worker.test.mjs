@@ -447,6 +447,9 @@ test('beacon checks match GuestPlaybackTracker', () => {
   assert.ok(!W.validBeacon({ ...ok, source: 'x' }));
   assert.ok(!W.validBeacon({ ...ok, firstFrameMs: 600001 }));
   assert.ok(!W.validBeacon({ ...ok, picked: 4321 }));
+  assert.ok(W.validBeacon({ ...ok, behindS: 7.4 }), 'D-123');
+  assert.ok(!W.validBeacon({ ...ok, behindS: -1 }));
+  assert.ok(!W.validBeacon({ ...ok, behindS: 601 }));
 });
 
 test('names and words are cleaned as on the PC', () => {

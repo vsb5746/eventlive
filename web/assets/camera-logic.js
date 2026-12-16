@@ -19,6 +19,77 @@
     return h264.concat(codecs.filter(function (c) { return /rtx|red|ulpfec/i.test(c.mimeType); }));
   };
 
+  // ---- camera and sound controls (D-122) ----
+  // Sound level from one block of samples (-1…1): the meter's height (0–100, -60…0 dB) and what it means.
+  // clip: the loudest sample is at full scale (the sound distorts); quiet: hardly anything reaches the microphone.
+  C.audioLevel = function (peak, rms) {
+    var db = rms > 0 ? 20 * Math.log10(rms) : -100;
+    var pct = Math.max(0, Math.min(100, Math.round((db + 60) / 60 * 100)));
+    return { db: db, pct: pct, level: peak >= 0.99 ? 'clip' : db > -12 ? 'loud' : db < -55 ? 'quiet' : 'ok' };
+  };
+  // A sound problem worth telling the person filming, from the last levels (one per 100 ms) and how long it lasted.
+  // Clipping for 2 s in the last 3 s, or quiet for 10 s in a row with the microphone on. Null otherwise.
+  C.SOUND = { CLIP_MS: 2000, QUIET_MS: 10000, EVERY_MS: 60000 };
+  C.soundProblem = function (clipMs, quietMs) {
+    if (clipMs >= C.SOUND.CLIP_MS) return 'The sound is too loud and distorts. Move the phone further from the speakers.';
+    if (quietMs >= C.SOUND.QUIET_MS) return 'No sound is reaching the microphone. Check it isn\'t covered, or that the right microphone is chosen.';
+    return null;
+  };
+  // The lens menu: only when the phone has more than a front and a back camera (ultra-wide, telephoto…). Labels as the
+  // phone names them ("Back Ultra Wide Camera"); Android's "camera2 2, facing back" becomes "Back camera 2".
+  C.lensOptions = function (devices) {
+    var cams = devices.filter(function (d) { return d.kind === 'videoinput' && d.deviceId; });
+    if (cams.length < 3) return [];
+    var n = { back: 0, front: 0 };
+    return cams.map(function (d, i) {
+      var label = d.label || '';
+      var m = /facing (back|front)/i.exec(label);
+      if (m) { var side = m[1].toLowerCase(); n[side]++; label = (side === 'back' ? 'Back' : 'Front') + ' camera ' + n[side]; }
+      return { id: d.deviceId, label: label || 'Camera ' + (i + 1) };
+    });
+  };
+  // The microphone menu: only when there is more than one (a plugged-in or Bluetooth microphone).
+  C.micOptions = function (devices) {
+    var mics = devices.filter(function (d) { return d.kind === 'audioinput' && d.deviceId && d.deviceId !== 'default' && d.deviceId !== 'communications'; });
+    if (mics.length < 2) return [];
+    return mics.map(function (d, i) { return { id: d.deviceId, label: d.label || 'Microphone ' + (i + 1) }; });
+  };
+  // Zoom slider range from the camera's capabilities, or null when it can't zoom (iPhone Safari, most front cameras).
+  C.zoomRange = function (caps) {
+    var z = caps && caps.zoom;
+    if (!z || typeof z.max !== 'number' || !(z.max > z.min)) return null;
+    return { min: z.min, max: Math.min(z.max, z.min * 10), step: z.step > 0 ? z.step : 0.1 };
+  };
+  // Whether focus and exposure can be locked ("single-shot": adjust once, then hold) and released ("continuous").
+  C.canLock = function (caps) {
+    function has(m) { return !!caps && Array.isArray(caps[m]) && caps[m].indexOf('single-shot') >= 0 && caps[m].indexOf('continuous') >= 0; }
+    return has('focusMode') || has('exposureMode');
+  };
+  C.lockConstraints = function (caps, lock, point) {
+    var c = {};
+    ['focusMode', 'exposureMode', 'whiteBalanceMode'].forEach(function (m) {
+      if (caps && Array.isArray(caps[m]) && caps[m].indexOf(lock ? 'single-shot' : 'continuous') >= 0) c[m] = lock ? 'single-shot' : 'continuous';
+    });
+    if (lock && point) c.pointsOfInterest = [{ x: point.x, y: point.y }];
+    return c;
+  };
+
+  // ---- main and backup phone (D-121). feeds: {main, backup, active: 'Main'|'Backup'} from the PC; role: 'main'|'backup'.
+  // The line under the controls and the chip in the top bar: which phone guests see.
+  C.feedView = function (feeds, role) {
+    if (!feeds) return { text: '', chip: '' };
+    var mine = role === 'backup' ? feeds.backup : feeds.main, other = role === 'backup' ? feeds.main : feeds.backup;
+    var onAir = String(feeds.active || 'Main').toLowerCase() === role;
+    var text = !mine || !mine.connected ? ''
+      : mine.feedingPipeline ? 'EventStudio is receiving your video ✓'
+      : onAir ? 'EventStudio sees this camera — ready to go live.'
+      : role === 'backup' ? 'Backup camera ready — guests see it by itself if the main phone stops sending.'
+      : 'The backup phone is on air — this phone takes over again once it has sent steadily for 30 s.';
+    var chip = role === 'backup' ? (onAir && mine && mine.connected ? 'Backup · on air' : 'Backup · standby')
+      : other && other.connected ? (onAir ? 'Main · on air' : 'Main · standby') : '';
+    return { text: text, chip: chip };
+  };
+
   // ---- weak signal (D-097/D-098): the phone's maximum bitrate from 2-s samples ({avail: bps or null, loss: 0–1, limited}).
   C.LINK = { HEADROOM: 0.8, FLOOR: 0.35, DOWN_AFTER: 2, UP_AFTER: 8, UP_AFTER_MAX: 60, UP_STEP: 1.25, LOSS: 0.05, HINT_EVERY_MS: 120000 };
   var LINK = C.LINK;

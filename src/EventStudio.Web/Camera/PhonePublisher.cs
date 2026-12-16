@@ -1,19 +1,36 @@
+using EventStudio.Core.Phone;
+
 namespace EventStudio.Web.Camera;
 
 /// <summary>
-/// Which paired event's phone is sending video (one phone at a time: a new one replaces the old, FR-EVT-10), so
-/// "Disconnect phone" drops that phone's video and a phone can only end its own session (FR-PHONE-06).
+/// Which paired event's phones are sending video: one main and one backup phone (D-121); a new phone in a role replaces
+/// the old one in it (FR-EVT-10). "Disconnect phone" drops them, and a phone can only end its own session (FR-PHONE-06).
 /// </summary>
 public sealed class PhonePublisher
 {
     private readonly Lock _lock = new();
-    private (Guid EventId, string Session)? _current;
+    private readonly Dictionary<CameraRole, (Guid EventId, string Session)> _current = [];
 
-    public void Publishing(Guid eventId, string session) { lock (_lock) _current = (eventId, session); }
+    public void Publishing(Guid eventId, string session, CameraRole role = CameraRole.Main)
+    {
+        lock (_lock) _current[role] = (eventId, session);
+    }
 
-    public bool Owns(Guid eventId, string session) { lock (_lock) return _current is { } c && c.EventId == eventId && c.Session == session; }
+    /// <summary>The role of <paramref name="session"/> when it is this event's; null otherwise.</summary>
+    public CameraRole? Owns(Guid eventId, string session)
+    {
+        lock (_lock)
+            foreach (var (role, c) in _current)
+                if (c.EventId == eventId && c.Session == session) return role;
+        return null;
+    }
 
-    public bool IsFor(Guid eventId) { lock (_lock) return _current?.EventId == eventId; }
+    public bool IsFor(Guid eventId) { lock (_lock) return _current.Values.Any(c => c.EventId == eventId); }
 
-    public void Ended(string session) { lock (_lock) if (_current?.Session == session) _current = null; }
+    public void Ended(string session)
+    {
+        lock (_lock)
+            foreach (var (role, c) in _current.ToList())
+                if (c.Session == session) _current.Remove(role);
+    }
 }

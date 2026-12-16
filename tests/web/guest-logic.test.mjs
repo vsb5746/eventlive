@@ -107,3 +107,17 @@ test('qualities: short sides, best first, the pick or the next lower one, and it
   assert.equal(L.levelFor(levels, 720), 2);
   assert.equal(L.levelFor(levels, 360), -1);
 });
+
+test('seconds behind live from the playlist clock and the server clock (D-123)', () => {
+  assert.equal(L.clockOffset(1000, 1200, 'Wed, 16 Dec 2026 10:00:00 GMT'), Date.parse('2026-12-16T10:00:00Z') + 500 - 1100);
+  assert.equal(L.clockOffset(1000, 5000, 'Wed, 16 Dec 2026 10:00:00 GMT'), null, 'a slow answer says little');
+  assert.equal(L.clockOffset(1000, 1200, null), null);
+  assert.equal(L.behindLive(20_000, 0, 12_345), 7.7);
+  assert.equal(L.behindLive(20_000, 2000, 12_000), 10, 'this device runs 2 s slow');
+  assert.equal(L.behindLive(20_000, 0, NaN), null);
+  assert.equal(L.behindLive(20_000, 0, 30_000), null, 'ahead of now: a wrong clock');
+  assert.equal(L.behindLive(1_000_000, 0, 1), null, 'more than 10 minutes');
+  assert.equal(L.median([]), null);
+  assert.equal(L.median([9, 7, 8]), 8);
+  assert.equal(L.median([7, 8]), 7.5);
+});

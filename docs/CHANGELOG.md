@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.20.0 — 2026-12-16 — Backup camera phone, camera controls, delay readout
+
+- **Backup camera (D-121):** pair a second phone and choose **Backup camera** on it. If the main phone stops sending
+  video, the backup goes on air within about a second; the main phone returns after 30 s of steady video. Guests see a
+  short (about 1 s) jump at each switch. The Studio and both phones show which phone is on air.
+- **Camera controls (D-122):** a sound meter with warnings for clipping or silence; in Controls, where the phone allows
+  it: lens, microphone, zoom, torch and focus lock (long press on the picture to focus there). iPhone browsers allow
+  only the meter and lens choice.
+- **Delay readout (D-123):** guests' pages measure how many seconds behind live they watch. The Studio's viewer line,
+  the phone's health light and the log show it. The guest site's Worker needs a redeploy to pass it on.
+- **Tests:** backup switching rule and a real two-phone pipeline test, pairing of two phones, camera-logic and
+  guest-logic node tests, delay measurement on the PC and in the Worker.
+
 ## 0.19.2 — 2026-12-16 — Guests on the guest site move to the cloud copy
 
 - **Guest site (D-120):** a guest who opened the page in the first seconds after Go live, before the cloud copy was

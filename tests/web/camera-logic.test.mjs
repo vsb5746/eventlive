@@ -86,3 +86,65 @@ test('pre-flight network: type, the TCP fallback and slow signal warn, data per 
     text: 'Mobile data · video over the HTTPS port (the venue blocks the video port) — may lag on a weak signal · about 2.7 GB per hour' });
   assert.equal(C.networkGrade({ effectiveType: '3g' }, null, 3 * M).text, 'Type unknown (this phone doesn\'t say) · direct video connection · slow signal (3g)');
 });
+
+test('main and backup phone: what each page says about who is on air (D-121)', () => {
+  const on = { connected: true, feedingPipeline: true }, ready = { connected: true, feedingPipeline: false }, gone = { connected: false };
+  assert.deepEqual(C.feedView(null, 'main'), { text: '', chip: '' });
+  // One phone, as before: no chip.
+  assert.deepEqual(C.feedView({ main: on, backup: gone, active: 'Main' }, 'main'), { text: 'EventStudio is receiving your video ✓', chip: '' });
+  assert.deepEqual(C.feedView({ main: ready, backup: gone, active: 'Main' }, 'main').text, 'EventStudio sees this camera — ready to go live.');
+  // Both connected, main on air.
+  assert.deepEqual(C.feedView({ main: on, backup: ready, active: 'Main' }, 'main').chip, 'Main · on air');
+  const standby = C.feedView({ main: on, backup: ready, active: 'Main' }, 'backup');
+  assert.equal(standby.chip, 'Backup · standby');
+  assert.match(standby.text, /^Backup camera ready/);
+  // The backup took over.
+  assert.deepEqual(C.feedView({ main: ready, backup: on, active: 'Backup' }, 'backup'), { text: 'EventStudio is receiving your video ✓', chip: 'Backup · on air' });
+  const waiting = C.feedView({ main: ready, backup: on, active: 'Backup' }, 'main');
+  assert.equal(waiting.chip, 'Main · standby');
+  assert.match(waiting.text, /takes over again once it has sent steadily/);
+  // A phone set as backup but not connected yet: standby chip, no line.
+  assert.deepEqual(C.feedView({ main: on, backup: gone, active: 'Main' }, 'backup'), { text: '', chip: 'Backup · standby' });
+});
+
+test('sound meter: height from -60 to 0 dB; distorting, loud and quiet (D-122)', () => {
+  assert.deepEqual(C.audioLevel(1, 0.5).level, 'clip');
+  assert.equal(C.audioLevel(0.6, 0.3).level, 'loud', '-10 dB');
+  assert.equal(C.audioLevel(0.2, 0.05).level, 'ok', '-26 dB');
+  assert.equal(C.audioLevel(0.001, 0.0005).level, 'quiet', '-66 dB');
+  assert.equal(C.audioLevel(0, 0).pct, 0);
+  assert.equal(C.audioLevel(0.5, 1).pct, 100);
+  assert.equal(C.audioLevel(0.2, 0.0316).pct, 50, '-30 dB is half way');
+  assert.equal(C.soundProblem(0, 0), null);
+  assert.match(C.soundProblem(2000, 0), /too loud/);
+  assert.match(C.soundProblem(0, 10000), /No sound/);
+  assert.equal(C.soundProblem(1900, 9900), null);
+});
+
+test('lens and microphone menus only when there is a choice; Android names made readable (D-122)', () => {
+  const cam = (deviceId, label) => ({ kind: 'videoinput', deviceId, label });
+  assert.deepEqual(C.lensOptions([cam('a', 'Front Camera'), cam('b', 'Back Camera')]), [], 'front and back only: the Flip button does it');
+  assert.deepEqual(C.lensOptions([cam('a', 'Front Camera'), cam('b', 'Back Camera'), cam('c', 'Back Ultra Wide Camera')]).map(x => x.label),
+    ['Front Camera', 'Back Camera', 'Back Ultra Wide Camera']);
+  assert.deepEqual(C.lensOptions([cam('a', 'camera2 1, facing front'), cam('b', 'camera2 0, facing back'), cam('c', 'camera2 2, facing back')]).map(x => x.label),
+    ['Front camera 1', 'Back camera 1', 'Back camera 2']);
+  assert.deepEqual(C.lensOptions([cam('a', ''), cam('b', ''), cam('c', '')]).map(x => x.label), ['Camera 1', 'Camera 2', 'Camera 3']);
+  const mic = (deviceId, label) => ({ kind: 'audioinput', deviceId, label });
+  assert.deepEqual(C.micOptions([mic('default', 'Default'), mic('x', 'Phone microphone')]), [], 'one real microphone');
+  assert.deepEqual(C.micOptions([mic('default', 'Default'), mic('x', 'Phone microphone'), mic('y', 'USB microphone')]).map(x => x.id), ['x', 'y']);
+});
+
+test('zoom, light and focus lock follow what the camera can do (D-122)', () => {
+  assert.equal(C.zoomRange(null), null);
+  assert.equal(C.zoomRange({}), null, 'iPhone Safari');
+  assert.equal(C.zoomRange({ zoom: { min: 1, max: 1 } }), null);
+  assert.deepEqual(C.zoomRange({ zoom: { min: 1, max: 8, step: 0.1 } }), { min: 1, max: 8, step: 0.1 });
+  assert.deepEqual(C.zoomRange({ zoom: { min: 1, max: 100, step: 0 } }), { min: 1, max: 10, step: 0.1 }, 'digital zoom capped at 10×');
+  const android = { focusMode: ['manual', 'single-shot', 'continuous'], exposureMode: ['manual', 'single-shot', 'continuous'], whiteBalanceMode: ['continuous'] };
+  assert.equal(C.canLock(android), true);
+  assert.equal(C.canLock({ focusMode: ['continuous'] }), false);
+  assert.equal(C.canLock(null), false);
+  assert.deepEqual(C.lockConstraints(android, true, { x: 0.5, y: 0.25 }),
+    { focusMode: 'single-shot', exposureMode: 'single-shot', pointsOfInterest: [{ x: 0.5, y: 0.25 }] });
+  assert.deepEqual(C.lockConstraints(android, false), { focusMode: 'continuous', exposureMode: 'continuous', whiteBalanceMode: 'continuous' });
+});

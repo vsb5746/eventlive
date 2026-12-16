@@ -63,14 +63,14 @@ public sealed partial class StudioViewModel
 
     private void UpdatePhoneStatus()
     {
-        var s = _phone.Status;
+        var s = _phone.Status; // the phone on air (D-121)
         PhoneConnected = s.Connected;
         if (s.Connected)
         {
             PhoneQr = null; // paired: the QR has done its job
             PhoneHint = null;
         }
-        PhoneStatus = StudioText.Phone(s, _phone.UnavailableReason, IsLive);
+        PhoneStatus = StudioText.Phones(_phone.Feeds, _phone.UnavailableReason, IsLive);
         UpdatePhonePreview();
     }
 

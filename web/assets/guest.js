@@ -30,7 +30,11 @@
   }
 
   function loadInfo() {
+    var sentAt = Date.now();
     return fetch(base + '/info', { cache: 'no-store', credentials: 'same-origin' }).then(function (r) {
+      // D-123: the server's clock, to measure how far behind live this guest watches.
+      var off = L.clockOffset(sentAt, Date.now(), r.headers.get('Date'));
+      if (off !== null) M.clockOffset = off;
       if (r.status === 404) return { state: 'gone', title: 'Event not found' };
       return r.json();
     });
@@ -366,6 +370,7 @@
   var M = {
     session: randomHex(8), firstAt: 0, firstFrameMs: null, played: false, stalls: 0, stalledS: 0, watchedS: 0,
     stalledSince: 0, lastTick: Date.now(), source: 'pc', fallbacks: 0, fallbackWhy: null,
+    clockOffset: 0, behind: [], // D-123: seconds behind live, one a second while playing live
   };
   window.esMeasure = M; // read by the test harness
   function randomHex(n) {
@@ -393,8 +398,18 @@
     M.lastTick = now;
     if (document.hidden || !onAir() || !M.played) return;
     if (M.stalledSince) M.stalledS += dt;
-    else if (!video.paused) M.watchedS += dt;
+    else if (!video.paused) {
+      M.watchedS += dt;
+      var b = L.behindLive(now, M.clockOffset, playingDate());
+      if (b !== null && info && info.state !== 'replay') { M.behind.push(b); if (M.behind.length > 120) M.behind.shift(); }
+    }
   }, 1000);
+  // The clock time (ms) of the picture on screen, from the playlist's PROGRAM-DATE-TIME (D-123); NaN when unknown.
+  function playingDate() {
+    if (hls) return hls.playingDate ? hls.playingDate.getTime() : NaN;
+    var start = video.getStartDate ? video.getStartDate() : null;
+    return start && isFinite(start.getTime()) ? start.getTime() + video.currentTime * 1000 : NaN;
+  }
   function sendStats() {
     if (!M.firstAt || !connection || connection.state !== 'Connected') return;
     connection.invoke('PlayerStats', {
@@ -404,6 +419,7 @@
       // D-097: the quality the player shows (short side of the picture: 1080, 720, 480), Safari's own player too.
       quality: Math.min(video.videoWidth, video.videoHeight) || null,
       picked: picked, // D-099: 0 = Auto
+      behindS: L.median(M.behind), // D-123: since the last report
     }).catch(function () { /* the next one carries the totals */ });
   }
   setInterval(function () { if (onAir()) sendStats(); }, 30000);

@@ -157,6 +157,32 @@ public class GuestPlaybackMeasureTests
     }
 
     [Fact]
+    public void How_far_behind_live_guests_watch_is_measured()
+    {
+        // D-123: each page's median since its last report; the Studio shows the guests reporting in the last 90 s.
+        var t = new GuestPlaybackTracker(_clock);
+        t.BehindLive(Ev).Should().BeNull();
+        t.Measure(Ev, B("00000000000000d1") with { BehindS = 6 }).Should().BeTrue();
+        t.Measure(Ev, B("00000000000000d2") with { BehindS = 8 });
+        t.Measure(Ev, B("00000000000000d3") with { BehindS = 30 });
+        t.Measure(Ev, B("00000000000000d4")); // an older page, or a replay
+        t.Measure(Ev, B("00000000000000d5") with { BehindS = -1 }).Should().BeFalse();
+        t.Measure(Ev, B("00000000000000d6") with { BehindS = 601 }).Should().BeFalse();
+        t.Measure(Ev, B("00000000000000d7") with { BehindS = double.NaN }).Should().BeFalse();
+        t.BehindLive(Ev).Should().Be(8);
+        t.Quality(Ev).BehindMedianS.Should().Be(8);
+        t.Quality(Ev).BehindP90S.Should().Be(30);
+        GuestPlaybackTracker.Describe(null, t.Quality(Ev)).Should().Contain(" · behind live median 8.0 s, worst 10% 30.0 s · ");
+
+        _clock.Advance(TimeSpan.FromSeconds(100));
+        t.Measure(Ev, B("00000000000000d1") with { BehindS = 5 });
+        t.BehindLive(Ev).Should().Be(5, "only the guests that reported lately");
+        _clock.Advance(TimeSpan.FromSeconds(100));
+        t.BehindLive(Ev).Should().BeNull("nobody reported lately");
+        t.Quality(Ev).BehindMedianS.Should().Be(8, "the event's summary uses all when none are recent");
+    }
+
+    [Fact]
     public void Log_line_reads_like_the_Studio()
     {
         var q = new PlaybackQuality(40, 2100, 5800, 7, 9, 2391, 35, 5, 21, 19);

@@ -29,6 +29,9 @@
   };
 
   var state = 'scheduled', facing = 'environment', micMuted = false;
+  // D-121: main or backup camera, kept on this phone. The PC puts the backup on air while the main phone sends no video.
+  var ROLE_KEY = 'es_cam_role', role = 'main', lastFeeds = null;
+  try { role = localStorage.getItem(ROLE_KEY) === 'backup' ? 'backup' : 'main'; } catch (e) { /* private mode: main */ }
 
   // D-061: when the PC sends the phone's own video to guests (pass-through), the Studio's quality preset decides what
   // the phone sends (resolution + maximum bitrate); the phone's quality menu then shows "set by EventStudio".
@@ -55,7 +58,7 @@
     sel.disabled = !!limits;
     if (!same && wantCamera) changeCamera(); // new size/bitrate on the open connection, no reconnect
   }
-  var stream = null, pc = null, videoSender = null, sessionUrl = null, hub = null, wakeLock = null, changing = false;
+  var stream = null, pc = null, videoSender = null, audioSender = null, sessionUrl = null, hub = null, wakeLock = null, changing = false;
   var wantCamera = false, retryTimer = null, retryDelay = 1000, connectTimer = null, lostTimer = null, qualityTimer = null, silentCtx = null;
 
   // ---------------------------------------------------------------- start-up
@@ -110,17 +113,31 @@
 
   // ---------------------------------------------------------------- camera + mic
   function musicMode() { return $('music').checked; }
+  // D-122: a chosen lens or microphone (empty: the phone's own choice, front/back by the Flip button).
+  var lensId = '', micId = '';
+  function audioConstraints() {
+    // D-075: "Music" turns off automatic volume, which pumps on music and speeches through a PA.
+    var a = { echoCancellation: false, noiseSuppression: false, autoGainControl: !musicMode() };
+    if (micId) a.deviceId = { exact: micId };
+    return a;
+  }
   function constraints(withAudio) {
     var q = currentQuality();
-    return {
-      video: { facingMode: { ideal: facing }, width: { ideal: q.width }, height: { ideal: q.height }, frameRate: { ideal: 30, max: 30 } },
-      // D-075: "Music" turns off automatic volume, which pumps on music and speeches through a PA.
-      audio: withAudio ? { echoCancellation: false, noiseSuppression: false, autoGainControl: !musicMode() } : false
-    };
+    var v = { width: { ideal: q.width }, height: { ideal: q.height }, frameRate: { ideal: 30, max: 30 } };
+    if (lensId) v.deviceId = { exact: lensId }; else v.facingMode = { ideal: facing };
+    return { video: v, audio: withAudio ? audioConstraints() : false };
   }
 
   function openCamera() {
     return navigator.mediaDevices.getUserMedia(constraints(true)).catch(function (err) {
+      // D-122: the chosen lens or microphone is gone (unplugged): back to the phone's own choice.
+      if (err && err.name === 'OverconstrainedError' && (lensId || micId)) {
+        lensId = micId = '';
+        $('lens').value = $('mic-select').value = '';
+        return navigator.mediaDevices.getUserMedia(constraints(true));
+      }
+      throw err;
+    }).catch(function (err) {
       if (err && (err.name === 'NotAllowedError' || err.name === 'NotFoundError')) {
         // Mic refused or missing: carry on with video and a silent track (the PC's pipeline expects audio).
         return navigator.mediaDevices.getUserMedia(constraints(false)).then(function (s) {
@@ -145,10 +162,13 @@
     gain.gain.value = 0;
     osc.connect(gain).connect(dest);
     osc.start();
-    return dest.stream.getAudioTracks()[0];
+    var t = dest.stream.getAudioTracks()[0];
+    t.esSilent = true; // no meter for it (D-122)
+    return t;
   }
 
   function stopTracks() {
+    stopMeter();
     if (stream) stream.getTracks().forEach(function (t) { t.stop(); });
     stream = null;
     $('preview').srcObject = null;
@@ -167,6 +187,9 @@
       stream = s;
       $('preview').srcObject = s;
       watchTrack(s.getVideoTracks()[0]);
+      setupControls(s.getVideoTracks()[0]);
+      setupMeter(s.getAudioTracks()[0]);
+      refreshDevices();
       connect();
       requestWakeLock();
       updateButtons();
@@ -220,7 +243,7 @@
     setStatus('Connecting to EventStudio…');
     var video = peer.addTransceiver(currentVideo(), { direction: 'sendonly', streams: [stream],
       sendEncodings: [{ maxBitrate: sendBps(), maxFramerate: 30 }] });
-    peer.addTransceiver(stream.getAudioTracks()[0], { direction: 'sendonly', streams: [stream] });
+    audioSender = peer.addTransceiver(stream.getAudioTracks()[0], { direction: 'sendonly', streams: [stream] }).sender;
     videoSender = video.sender;
     keepResolution(videoSender);
     if (!preferH264(video)) { warn('This browser can\'t send H.264 video. Use Safari on iPhone or Chrome on Android.'); return; }
@@ -242,7 +265,7 @@
     }).then(function () {
       return gathered(peer);
     }).then(function () {
-      return fetch('/camera/whip', { method: 'POST', credentials: 'same-origin', cache: 'no-store',
+      return fetch('/camera/whip' + (role === 'backup' ? '?role=backup' : ''), { method: 'POST', credentials: 'same-origin', cache: 'no-store',
         headers: { 'Content-Type': 'application/sdp' }, body: peer.localDescription.sdp });
     }).then(function (r) {
       return r.text().then(function (body) {
@@ -360,6 +383,7 @@
       stream.addTrack(t);
       $('preview').srcObject = stream;
       watchTrack(t);
+      setupControls(t);
       if (!videoSender) return null;
       var q = currentQuality();
       return videoSender.replaceTrack(t).then(function () {
@@ -858,6 +882,8 @@
   });
   $('flip').addEventListener('click', function () {
     facing = facing === 'environment' ? 'user' : 'environment';
+    lensId = ''; // D-122: Front / Back goes back to the phone's own lens choice
+    $('lens').value = '';
     if (wantCamera) changeCamera();
   });
   $('mute').addEventListener('click', function () {
@@ -874,6 +900,151 @@
     });
   });
   $('quality').addEventListener('change', function () { if (wantCamera) changeCamera(); });
+
+  // ---------------------------------------------------------------- camera and sound controls (D-122)
+  // Lens, zoom, light, focus lock and microphone appear only where the phone supports them (most on Android Chrome;
+  // iPhone shows its lenses). A long press on the picture focuses there and locks focus and light. The sound meter
+  // shows how loud the microphone hears the room and warns when the sound distorts or nothing arrives.
+  var caps = null, torchOn = false, focusLocked = false;
+  function advanced(c, what) {
+    var t = currentVideo();
+    if (!t || !t.applyConstraints) return Promise.resolve();
+    return t.applyConstraints({ advanced: [c] }).catch(function (e) { report('info: ' + what + ' not applied: ' + (e && e.message || e)); });
+  }
+  function setupControls(t) {
+    caps = t && t.getCapabilities ? t.getCapabilities() : null;
+    var z = C.zoomRange(caps);
+    $('zoom-wrap').hidden = !z;
+    if (z) {
+      var zoom = $('zoom');
+      zoom.min = z.min; zoom.max = z.max; zoom.step = z.step;
+      zoom.value = (t.getSettings && t.getSettings().zoom) || z.min;
+    }
+    torchOn = false;
+    $('torch').hidden = !(caps && caps.torch);
+    showTorch();
+    focusLocked = false;
+    $('focus-lock').hidden = !C.canLock(caps);
+    showFocus();
+  }
+  function showTorch() { $('torch-text').textContent = torchOn ? 'Light on' : 'Light off'; $('torch').classList.toggle('on', torchOn); }
+  function showFocus() { $('focus-text').textContent = focusLocked ? 'Focus locked' : 'Lock focus'; $('focus-lock').classList.toggle('on', focusLocked); }
+  $('zoom').addEventListener('input', function () { advanced({ zoom: Number($('zoom').value) }, 'zoom'); });
+  $('torch').addEventListener('click', function () {
+    torchOn = !torchOn;
+    showTorch();
+    advanced({ torch: torchOn }, 'light');
+  });
+  function lockFocus(lock, point) {
+    focusLocked = lock;
+    showFocus();
+    advanced(C.lockConstraints(caps, lock, point), 'focus lock');
+    report('info: focus and light ' + (lock ? 'locked' + (point ? ' at a point' : '') : 'released'));
+  }
+  $('focus-lock').addEventListener('click', function () { lockFocus(!focusLocked); });
+  // Long press (0.6 s, finger still) on the picture: focus there and lock.
+  var pressTimer = null, pressAt = null;
+  $('preview').addEventListener('pointerdown', function (e) {
+    if ($('focus-lock').hidden) return;
+    pressAt = { x: e.clientX, y: e.clientY };
+    clearTimeout(pressTimer);
+    pressTimer = setTimeout(function () {
+      var r = $('preview').getBoundingClientRect();
+      lockFocus(true, { x: Math.min(1, Math.max(0, (pressAt.x - r.left) / r.width)), y: Math.min(1, Math.max(0, (pressAt.y - r.top) / r.height)) });
+      setStatus('Focus and light locked there. Tap 🎯 Focus locked to release.');
+    }, 600);
+  });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach(function (ev) { $('preview').addEventListener(ev, function () { clearTimeout(pressTimer); }); });
+  $('preview').addEventListener('pointermove', function (e) {
+    if (pressAt && Math.abs(e.clientX - pressAt.x) + Math.abs(e.clientY - pressAt.y) > 12) clearTimeout(pressTimer);
+  });
+
+  function fillSelect(sel, options, first, chosen) {
+    sel.textContent = '';
+    var o = document.createElement('option');
+    o.value = ''; o.textContent = first;
+    sel.appendChild(o);
+    options.forEach(function (x) {
+      var opt = document.createElement('option');
+      opt.value = x.id; opt.textContent = x.label;
+      sel.appendChild(opt);
+    });
+    sel.value = options.some(function (x) { return x.id === chosen; }) ? chosen : '';
+    sel.hidden = options.length === 0;
+  }
+  function refreshDevices() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+    navigator.mediaDevices.enumerateDevices().then(function (list) {
+      fillSelect($('lens'), C.lensOptions(list), 'Lens: auto', lensId);
+      fillSelect($('mic-select'), C.micOptions(list), 'Mic: auto', micId);
+    }).catch(function () { /* the menus stay as they were */ });
+  }
+  if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) navigator.mediaDevices.addEventListener('devicechange', refreshDevices);
+  $('lens').addEventListener('change', function () {
+    lensId = $('lens').value;
+    if (wantCamera) changeCamera('lens changed');
+  });
+  $('mic-select').addEventListener('change', function () {
+    micId = $('mic-select').value;
+    if (!stream) return;
+    navigator.mediaDevices.getUserMedia({ audio: audioConstraints() }).then(function (s) {
+      var t = s.getAudioTracks()[0], old = stream.getAudioTracks()[0];
+      if (old) { stream.removeTrack(old); old.stop(); }
+      stream.addTrack(t);
+      applyAudio();
+      setupMeter(t);
+      report('info: microphone changed to ' + (t.label || 'another one'));
+      return audioSender ? audioSender.replaceTrack(t) : null;
+    }).catch(function (err) {
+      warn('Could not switch the microphone: ' + (err && err.message ? err.message : err));
+    });
+  });
+
+  var meter = null;
+  function stopMeter() {
+    if (!meter) return;
+    clearInterval(meter.timer);
+    try { meter.src.disconnect(); } catch (e) { /* gone */ }
+    meter = null;
+    $('meter').hidden = true;
+  }
+  function setupMeter(t) {
+    stopMeter();
+    var Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!t || t.esSilent || !Ctx) return;
+    try {
+      silentCtx = silentCtx || new Ctx();
+      if (silentCtx.state === 'suspended' && silentCtx.resume) silentCtx.resume().catch(function () { /* next tap */ });
+      var an = silentCtx.createAnalyser();
+      if (!an.getFloatTimeDomainData) return;
+      an.fftSize = 2048;
+      var src = silentCtx.createMediaStreamSource(new MediaStream([t]));
+      src.connect(an);
+      var buf = new Float32Array(an.fftSize);
+      var m = meter = { src: src, clipMs: 0, quietMs: 0, warnedAt: 0, timer: null };
+      m.timer = setInterval(function () {
+        an.getFloatTimeDomainData(buf);
+        var peak = 0, sum = 0;
+        for (var i = 0; i < buf.length; i++) { var v = Math.abs(buf[i]); if (v > peak) peak = v; sum += buf[i] * buf[i]; }
+        var L = C.audioLevel(peak, Math.sqrt(sum / buf.length));
+        $('meter-bar').style.height = L.pct + '%';
+        var el = $('meter');
+        el.classList.toggle('loud', L.level === 'loud');
+        el.classList.toggle('clip', L.level === 'clip');
+        m.clipMs = L.level === 'clip' ? m.clipMs + 100 : Math.max(0, m.clipMs - 50);
+        m.quietMs = L.level === 'quiet' && !micMuted && !pausedAudio ? m.quietMs + 100 : 0;
+        var problem = C.soundProblem(m.clipMs, m.quietMs);
+        if (problem && Date.now() - m.warnedAt > C.SOUND.EVERY_MS) {
+          m.warnedAt = Date.now();
+          warn(problem);
+          report('info: sound: ' + problem);
+        }
+      }, 100);
+      $('meter').hidden = false;
+    } catch (e) {
+      report('info: no sound meter: ' + (e && e.message || e));
+    }
+  }
 
   // ---------------------------------------------------------------- health light (D-086)
   // The PC works out one light for this event: video reaching it, the live stream and cloud uploads, and how guests'
@@ -1047,11 +1218,11 @@
     hub.on('Chat', addMessage);
     hub.on('ChatDeleted', function (id) { var li = document.querySelector('[data-id="' + Number(id) + '"]'); if (li) li.remove(); updateCount(); });
     hub.on('Pinned', setPinned);
-    hub.on('Feed', showFeed);
+    hub.on('Feeds', showFeeds);
     hub.on('Limits', applyLimits);
     // The PC got no video for 10 s although this phone is connected (D-056): start the camera afresh.
-    hub.on('RestartCamera', function () {
-      if (!wantCamera) return;
+    hub.on('RestartCamera', function (who) {
+      if (!wantCamera || (who && String(who).toLowerCase() !== role)) return; // D-121: the other phone's camera
       report('info: the PC asked for a camera restart (no video arriving)');
       warn('EventStudio is not receiving video — restarting the camera…');
       retryDelay = 1000;
@@ -1075,17 +1246,33 @@
       $('messages').textContent = '';
       s.chat.forEach(addMessage);
       setPinned(s.pinned);
-      showFeed(s.feed);
+      showFeeds(s.feeds);
       applyLimits(s.limits || null);
       pollHealth();
     }).catch(function () { /* the next reconnect tries again */ });
   }
 
-  function showFeed(f) {
-    $('pc-status').textContent = !f ? ''
-      : f.feedingPipeline ? 'EventStudio is receiving your video ✓'
-      : f.connected ? 'EventStudio sees this camera — ready to go live.' : '';
+  function showFeeds(f) {
+    lastFeeds = f || null;
+    var v = C.feedView(lastFeeds, role);
+    $('pc-status').textContent = v.text;
+    $('role-chip').textContent = v.chip;
+    $('role-chip').hidden = !v.chip;
+    $('role-chip').classList.toggle('on-air', / on air$/.test(v.chip));
   }
+  window.esShowFeeds = showFeeds; // used by the test harness
+  $('role').value = role;
+  $('role').addEventListener('change', function () {
+    role = $('role').value === 'backup' ? 'backup' : 'main';
+    try { localStorage.setItem(ROLE_KEY, role); } catch (e) { /* kept for this page only */ }
+    report('info: this phone is now the ' + role + ' camera');
+    showFeeds(lastFeeds);
+    if (wantCamera) {
+      retryDelay = 500;
+      reconnectSoon(false, 'changed to the ' + role + ' camera');
+      setStatus('Changing to the ' + role + ' camera…');
+    }
+  });
 
   function addMessage(m) {
     var li = document.createElement('li');

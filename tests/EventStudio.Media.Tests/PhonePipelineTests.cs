@@ -3,6 +3,7 @@ using SysProcess = System.Diagnostics.Process;
 using ProcessStartInfo = System.Diagnostics.ProcessStartInfo;
 using EventStudio.Core;
 using EventStudio.Core.Media;
+using EventStudio.Core.Phone;
 using EventStudio.Media.Phone;
 using EventStudio.Media.Pipeline;
 using EventStudio.Media.Process;
@@ -270,6 +271,72 @@ public sealed class PhonePipelineTests : IAsyncLifetime
         return err;
     }
 
+    [Fact]
+    public async Task A_backup_phone_takes_over_when_the_main_phone_leaves_and_hands_back_when_it_returns()
+    {
+        // D-121 with the real relay, FFmpeg and live session: two phones publish; the main one leaves mid-stream and the
+        // live pipeline carries on with the backup's video into the same playlist, without "We'll be right back"; when
+        // the main phone has sent steadily again, the pipeline moves back to it.
+        var ct = TestContext.Current.CancellationToken;
+        var relay = await StartRelayAsync(ct);
+        relay.ReturnAfter = TimeSpan.FromSeconds(5);
+        var sample = Path.Combine(AppContext.BaseDirectory, "Assets", "phone-rotation.webm");
+        SysProcess Publish(CameraRole role) =>
+            StartFfmpeg(["-re", "-stream_loop", "-1", "-i", sample, "-c", "copy", "-f", "rtsp", "-rtsp_transport", "tcp", relay.LocalPublishUrlFor(role)]);
+        var main = Publish(CameraRole.Main);
+        using var backup = Publish(CameraRole.Backup);
+        try
+        {
+            await WaitForAsync(() => relay.Feeds is { Main.Connected: true, Backup.Connected: true }, ct, because: () => RelayLog);
+            relay.Active.Should().Be(CameraRole.Main);
+
+            var store = new LiveSessionServiceTests.FakeStore();
+            var ev = store.Add(new EventStudio.Core.Events.LiveEvent { Title = "Backup", State = EventStudio.Core.Events.EventState.Scheduled });
+            await using var runner = new LivePipelineRunner(Locator, _paths, NullLoggerFactory.Instance);
+            var live = new LiveSessionService(store, runner, Locator, _paths, Microsoft.Extensions.Logging.Abstractions.NullLogger<LiveSessionService>.Instance)
+            {
+                // As the app wires it (App.xaml.cs).
+                SourceReady = _ => relay.Status.IsSendingVideo(DateTimeOffset.UtcNow),
+                ResolveSource = src => src with { Url = relay.ReadUrl },
+            };
+            relay.ActiveChanged += live.SourceSwitched;
+            var cmd = await live.GoLiveAsync(ev.Id, Profile with { Source = Profile.Source with { PassThrough = true } }, ct);
+            int Segments() => File.Exists(cmd.HlsPlaylistPath)
+                ? File.ReadAllText(cmd.HlsPlaylistPath!).Split('\n').Count(l => l.StartsWith("seg_", StringComparison.Ordinal)) : 0;
+            await WaitForAsync(() => relay.Feeds.Main.FeedingPipeline && Segments() >= 2, ct, because: () => RelayLog);
+
+            // The main phone leaves: the backup goes on air and the stream continues.
+            main.Kill();
+            await main.WaitForExitAsync(ct);
+            main.Dispose();
+            await WaitForAsync(() => relay.Active == CameraRole.Backup && relay.Feeds.Backup.FeedingPipeline, ct, because: () => RelayLog);
+            var atSwitch = Segments();
+            await WaitForAsync(() => Segments() >= atSwitch + 2, ct, because: () => $"FFmpeg: {string.Join(" | ", runner.RecentLog)}\n{RelayLog}");
+            store.Events[ev.Id].State.Should().Be(EventStudio.Core.Events.EventState.Live, "guests never saw \"We'll be right back\"");
+
+            // The main phone returns: after sending steadily for ReturnAfter it is on air again.
+            main = Publish(CameraRole.Main);
+            await WaitForAsync(() => relay.Feeds.Main.Connected, ct, because: () => RelayLog);
+            await Task.Delay(TimeSpan.FromSeconds(2), ct);
+            relay.Active.Should().Be(CameraRole.Backup, "not steady for long enough yet");
+            await WaitForAsync(() => relay.Active == CameraRole.Main && relay.Feeds.Main.FeedingPipeline && !relay.Feeds.Backup.FeedingPipeline,
+                ct, because: () => RelayLog);
+            var back = Segments();
+            await WaitForAsync(() => Segments() >= back + 2, ct, because: () => $"FFmpeg: {string.Join(" | ", runner.RecentLog)}\n{RelayLog}");
+            store.Events[ev.Id].State.Should().Be(EventStudio.Core.Events.EventState.Live);
+            _log.Lines.Should().Contain(l => l.Contains("backup phone is on air now", StringComparison.Ordinal))
+                .And.Contain(l => l.Contains("it is on air again", StringComparison.Ordinal));
+            await live.EndAsync(ct);
+            (await File.ReadAllTextAsync(cmd.HlsPlaylistPath!, ct)).Should().Contain("#EXT-X-DISCONTINUITY", "each phone's video starts afresh for players");
+        }
+        finally
+        {
+            try { main.Kill(); } catch (InvalidOperationException) { }
+            main.Dispose();
+            backup.Kill();
+        }
+    }
+
     [Theory]
     [InlineData(false, true)]  // its EventStudio is gone: the leftover relay is stopped
     [InlineData(true, false)]  // another EventStudio still runs it: left alone (D-056)
@@ -347,7 +414,7 @@ public sealed class PhonePipelineTests : IAsyncLifetime
                 if (ctx.Request.HttpMethod == "POST")
                 {
                     using var reader = new StreamReader(ctx.Request.InputStream);
-                    var r = await _relay.PublishAsync(await reader.ReadToEndAsync(), "ffmpeg-test");
+                    var r = await _relay.PublishAsync(await reader.ReadToEndAsync(), "ffmpeg-test", EventStudio.Core.Phone.CameraRole.Main);
                     ctx.Response.StatusCode = r.StatusCode;
                     if (r.AnswerSdp is not null)
                     {
@@ -361,7 +428,7 @@ public sealed class PhonePipelineTests : IAsyncLifetime
                 }
                 else if (ctx.Request.HttpMethod == "DELETE")
                 {
-                    await _relay.EndPublishAsync(ctx.Request.Url!.Segments[^1]);
+                    await _relay.EndPublishAsync(ctx.Request.Url!.Segments[^1], EventStudio.Core.Phone.CameraRole.Main);
                     Ended = true;
                     ctx.Response.StatusCode = 200;
                 }

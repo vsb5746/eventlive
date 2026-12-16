@@ -142,13 +142,32 @@ public sealed class CameraTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Pairing_a_second_phone_replaces_the_first()
+    public async Task Two_phones_stay_paired_and_a_third_replaces_the_oldest()
     {
+        // D-121: a main and a backup phone; a third pairing drops the phone paired longest ago.
         var ct = TestContext.Current.CancellationToken;
         var first = await PairedPhoneAsync();
+        _time.Advance(TimeSpan.FromSeconds(1));
         var second = await PairedPhoneAsync();
+        (await first.Client.GetAsync("/camera/api/session", ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await second.Client.GetAsync("/camera/api/session", ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+        _time.Advance(TimeSpan.FromSeconds(1));
+        var third = await PairedPhoneAsync();
         (await first.Client.GetAsync("/camera/api/session", ct)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
         (await second.Client.GetAsync("/camera/api/session", ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await third.Client.GetAsync("/camera/api/session", ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task A_phone_pairing_again_replaces_only_itself()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var main = await PairedPhoneAsync();
+        var backup = await PairedPhoneAsync();
+        for (var i = 0; i < 3; i++)
+            (await Pair(main.Client, _cameras.CreatePairingCode(_event.Id), ct)).StatusCode.Should().Be(HttpStatusCode.SeeOther);
+        (await main.Client.GetAsync("/camera/api/session", ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await backup.Client.GetAsync("/camera/api/session", ct)).StatusCode.Should().Be(HttpStatusCode.OK, "the other phone stays paired");
     }
 
     [Fact]
@@ -246,6 +265,31 @@ public sealed class CameraTests : IAsyncLifetime
             .Should().Be(HttpStatusCode.MethodNotAllowed, "no trickle ICE");
         (await phone.Client.DeleteAsync($"/camera/whip/{FakeRelay.Session}", ct)).StatusCode.Should().Be(HttpStatusCode.OK);
         _relay.Ended.Should().Equal(FakeRelay.Session);
+    }
+
+    [Fact]
+    public async Task A_backup_phone_publishes_beside_the_main_one_and_ends_only_its_own_session()
+    {
+        // D-121: "?role=backup" goes to the backup path; anything else is the main camera.
+        var ct = TestContext.Current.CancellationToken;
+        var main = await PairedPhoneAsync();
+        var backup = await PairedPhoneAsync();
+        (await main.Client.SendAsync(Whip(), ct)).StatusCode.Should().Be(HttpStatusCode.Created);
+        var b = Whip();
+        b.RequestUri = new Uri("/camera/whip?role=backup", UriKind.Relative);
+        var r = await backup.Client.SendAsync(b, ct);
+        r.StatusCode.Should().Be(HttpStatusCode.Created);
+        r.Headers.Location!.ToString().Should().Be($"/camera/whip/{FakeRelay.BackupSession}");
+        var odd = Whip();
+        odd.RequestUri = new Uri("/camera/whip?role=director", UriKind.Relative);
+        (await main.Client.SendAsync(odd, ct)).StatusCode.Should().Be(HttpStatusCode.Created);
+        _relay.Roles.Should().Equal(CameraRole.Main, CameraRole.Backup, CameraRole.Main);
+
+        (await backup.Client.DeleteAsync($"/camera/whip/{FakeRelay.BackupSession}", ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+        _relay.Ended.Should().Equal(FakeRelay.BackupSession);
+        _relay.EndedRoles.Should().Equal(CameraRole.Backup);
+        (await main.Client.DeleteAsync($"/camera/whip/{FakeRelay.Session}", ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+        _relay.EndedRoles.Should().Equal(CameraRole.Backup, CameraRole.Main);
     }
 
     [Fact]
@@ -348,25 +392,29 @@ public sealed class CameraTests : IAsyncLifetime
     {
         public const string Answer = "v=0\r\no=- 3 4 IN IP4 127.0.0.1\r\n";
         public const string Session = "8d1d4f4e-6c2f-4f45-9d56-6f0e1f6b2a10";
+        public const string BackupSession = "1b0c7a4e-2f3d-4c55-8e66-0a1b2c3d4e5f";
         public List<string> Offers { get; } = [];
+        public List<CameraRole> Roles { get; } = [];
         public List<string> Ended { get; } = [];
+        public List<CameraRole> EndedRoles { get; } = [];
         public int Disconnects;
         public string? Unavailable { get; set; }
         public PhoneFeedStatus Status => new(Offers.Count > Ended.Count, "H264 + Opus", null, null, 0, false);
         public string? UnavailableReason => Unavailable;
         public event Action? StatusChanged { add { } remove { } }
-        public event Action? CameraRestartRequested { add { } remove { } }
+        public event Action<CameraRole>? CameraRestartRequested { add { } remove { } }
         public PhoneLimits? Limits => new(1280, 720, 2500);
         public event Action? LimitsChanged { add { } remove { } }
         public void SetLimits(PhoneLimits? limits) { }
+        public PhoneFeeds Feeds => new(Status, PhoneFeedStatus.None, CameraRole.Main);
         public string ReadUrl => "srt://127.0.0.1:1";
-        public Task<WhipResult> PublishAsync(string offerSdp, string? userAgent, CancellationToken ct = default)
+        public Task<WhipResult> PublishAsync(string offerSdp, string? userAgent, CameraRole role, CancellationToken ct = default)
         {
             if (Unavailable is { } why) return Task.FromResult(new WhipResult(503, null, null, why));
-            lock (this) Offers.Add(offerSdp);
-            return Task.FromResult(new WhipResult(201, Answer, Session, null));
+            lock (this) { Offers.Add(offerSdp); Roles.Add(role); }
+            return Task.FromResult(new WhipResult(201, Answer, role == CameraRole.Backup ? BackupSession : Session, null));
         }
-        public Task EndPublishAsync(string sessionId, CancellationToken ct = default) { lock (this) Ended.Add(sessionId); return Task.CompletedTask; }
+        public Task EndPublishAsync(string sessionId, CameraRole role, CancellationToken ct = default) { lock (this) { Ended.Add(sessionId); EndedRoles.Add(role); } return Task.CompletedTask; }
         public Task DisconnectAsync(CancellationToken ct = default) { Interlocked.Increment(ref Disconnects); return Task.CompletedTask; }
     }
 

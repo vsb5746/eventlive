@@ -12,7 +12,7 @@ public sealed record CameraSnapshot(
     int Viewers,
     IReadOnlyList<ChatDto> Chat,
     ChatDto? Pinned,
-    PhoneFeedStatus? Feed,
+    PhoneFeeds? Feeds,
     string? BusinessName,
     PhoneLimits? Limits = null);
 
@@ -51,7 +51,7 @@ public sealed class CameraHub(
         var pinned = await chat.PinnedAsync(t.EventId, Context.ConnectionAborted);
         return new CameraSnapshot(t.Event.Title, t.Event.State.ToString().ToLowerInvariant(), viewers.Count(t.EventId),
             [.. recent.Select(ChatDto.From)], pinned is null ? null : ChatDto.From(pinned),
-            services.GetService<IPhoneRelay>()?.Status, options.BusinessName, services.GetService<IPhoneRelay>()?.Limits);
+            services.GetService<IPhoneRelay>()?.Feeds, options.BusinessName, services.GetService<IPhoneRelay>()?.Limits);
     }
 
     /// <summary>
@@ -65,7 +65,10 @@ public sealed class CameraHub(
         var feed = services.GetService<IPhoneRelay>()?.Status;
         var sending = feed is not null && publisher.IsFor(t.EventId) && feed.IsSendingVideo(DateTimeOffset.UtcNow);
         var pc = services.GetService<IStreamHealthSource>()?.Read(t.EventId);
-        return StreamHealth.Compute(t.Event.State, sending, pc, playback.Summary(t.EventId));
+        var light = StreamHealth.Compute(t.Event.State, sending, pc, playback.Summary(t.EventId));
+        // D-123: while guests watch, how far behind live they are.
+        return light.Level != StreamHealth.Red && playback.BehindLive(t.EventId) is { } behind
+            ? light with { Text = light.Text + $" · about {behind:0} s behind live" } : light;
     }
 
     public async Task<string?> GoLive() => await controller.GoLiveAsync((await RequireAsync()).EventId, Context.ConnectionAborted);
@@ -131,8 +134,9 @@ public sealed class CameraNotifier
         });
         if (relay is not null)
         {
-            relay.StatusChanged += () => _ = hub.Clients.All.SendAsync("Feed", relay.Status);
-            relay.CameraRestartRequested += () => _ = hub.Clients.All.SendAsync("RestartCamera");
+            relay.StatusChanged += () => _ = hub.Clients.All.SendAsync("Feeds", relay.Feeds);
+            // D-121: only the phone in that role restarts its camera.
+            relay.CameraRestartRequested += role => _ = hub.Clients.All.SendAsync("RestartCamera", role);
             relay.LimitsChanged += () => _ = hub.Clients.All.SendAsync("Limits", relay.Limits);
         }
     }

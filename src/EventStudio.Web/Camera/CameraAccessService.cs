@@ -17,8 +17,9 @@ public sealed record CameraTicket(Guid EventId, Guid AccessId, LiveEvent Event);
 /// Phone camera pairing and authentication (FR-PHONE-01/06, docs/proposals/phone-camera.md §4.1, §5).
 /// <list type="bullet">
 /// <item>The desktop app creates a single-use pairing code (128-bit, 10 minutes) shown as a QR code.</item>
-/// <item>Redeeming it creates a <see cref="AccessKind.Camera"/> access row (replacing any previous phone for the event)
-/// and sets the <c>es_cam</c> cookie: HttpOnly, SameSite=Strict, signed with a key separate from guest cookies.</item>
+/// <item>Redeeming it creates a <see cref="AccessKind.Camera"/> access row and sets the <c>es_cam</c> cookie. D-121: two phones
+/// stay paired (a main and a backup camera); a third replaces the one paired longest ago, and a phone pairing again
+/// replaces only itself. The cookie is HttpOnly, SameSite=Strict, signed with a key separate from guest cookies.</item>
 /// <item>Every connection re-checks the row (revocable) and the event state (nothing after End).</item>
 /// </list>
 /// </summary>
@@ -27,6 +28,8 @@ public sealed class CameraAccessService
     public const string CookieName = "es_cam";
     public static readonly TimeSpan PairingLifetime = TimeSpan.FromMinutes(10);
     public static readonly TimeSpan CookieLifetime = TimeSpan.FromDays(2);
+    /// <summary>D-121: phones paired with one event at a time (the main camera and a backup).</summary>
+    public const int MaxPhones = 2;
     private const int PayloadLength = 16 + 16 + 8;
 
     private readonly EventService _events;
@@ -82,7 +85,9 @@ public sealed class CameraAccessService
             _log.LogWarning("Phone pairing refused: event {EventId} is {State}", entry.EventId, e?.State.ToString() ?? "deleted");
             return null;
         }
-        var access = await _events.RegenerateLinkAsync(e.Id, AccessKind.Camera, ct); // one phone per event
+        // D-121: a phone pairing again (its cookie is still for this event) replaces only itself.
+        Guid? itself = TryReadCookie(ctx.Request.Cookies[CookieName], out var cookieEvent, out var oldAccess) && cookieEvent == e.Id ? oldAccess : null;
+        var access = await _events.AddAccessAsync(e.Id, AccessKind.Camera, itself, MaxPhones, ct);
         WriteCookie(ctx, e.Id, access.Id);
         _log.LogInformation("Phone paired with event {EventId} over {Scheme} ({Agent})", e.Id, ctx.Request.Scheme, who);
         Paired?.Invoke(e.Id);

@@ -24,12 +24,18 @@ public sealed record MediaMtxOptions
 
 /// <summary>
 /// Writes MediaMTX's configuration (pure → unit-tested). Locked down (SEC-01/SEC-03): every listener except the media
-/// port is bound to 127.0.0.1; only RTSP (test publishers), SRT (FFmpeg reads), WebRTC (the phone) and the API are on; one path, "phone", which
-/// only the relay's own user may publish to (random password per start) and only this PC may read.
+/// port is bound to 127.0.0.1; only RTSP (test publishers), SRT (FFmpeg reads), WebRTC (the phone) and the API are on; two paths,
+/// "phone" (the main camera) and "backup" (D-121), which only the relay's own user may publish to (random password per
+/// start) and only this PC may read.
 /// </summary>
 public static class MediaMtxConfig
 {
     public const string PathName = "phone";
+    /// <summary>D-121: the backup phone's path.</summary>
+    public const string BackupPathName = "backup";
+
+    public static string PathFor(EventStudio.Core.Phone.CameraRole role) =>
+        role == EventStudio.Core.Phone.CameraRole.Backup ? BackupPathName : PathName;
     public const string PublishUser = "phone";
 
     /// <param name="publicHosts">Domain and/or public IP the phone reaches the PC at over the internet; added to the
@@ -76,17 +82,22 @@ public static class MediaMtxConfig
         sb.AppendLine("    permissions:");
         sb.AppendLine("      - action: publish");
         sb.AppendLine($"        path: {PathName}");
+        sb.AppendLine("      - action: publish");
+        sb.AppendLine($"        path: {BackupPathName}");
         sb.AppendLine("  - user: any");
         sb.AppendLine("    pass:");
         sb.AppendLine("    ips: [\"127.0.0.1\", \"::1\"]");
         sb.AppendLine("    permissions:");
         sb.AppendLine("      - action: read");
         sb.AppendLine($"        path: {PathName}");
+        sb.AppendLine("      - action: read");
+        sb.AppendLine($"        path: {BackupPathName}");
         sb.AppendLine("      - action: api");
         sb.AppendLine("pathDefaults:");
         sb.AppendLine("  overridePublisher: true"); // a reconnecting phone replaces its old session
         sb.AppendLine("paths:");
         sb.AppendLine($"  {PathName}: {{}}");
+        sb.AppendLine($"  {BackupPathName}: {{}}");
         return sb.ToString().ReplaceLineEndings("\n"); // the same file on every OS
     }
 }

@@ -416,6 +416,7 @@ export function validBeacon(b) {
   if (b.fallbackWhy != null && (typeof b.fallbackWhy !== 'string' || !/^[A-Za-z0-9:_-]{1,60}$/.test(b.fallbackWhy))) return false;
   if (b.quality != null && (!int(b.quality) || b.quality < 1 || b.quality > 4320)) return false;
   if (b.picked != null && (!int(b.picked) || b.picked < 0 || b.picked > 4320)) return false;
+  if (b.behindS != null && !inRange(b.behindS, 600)) return false; // D-123
   return true;
 }
 

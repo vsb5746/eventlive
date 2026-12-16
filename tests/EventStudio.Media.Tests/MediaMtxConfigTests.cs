@@ -33,9 +33,27 @@ public class MediaMtxConfigTests
                 permissions:
                   - action: publish
                     path: phone
+                  - action: publish
+                    path: backup
             """.Replace("\r\n", "\n"));
         yaml.Should().Contain("ips: [\"127.0.0.1\", \"::1\"]");
         yaml.Should().NotContain("action: playback");
+    }
+
+    [Fact]
+    public void Main_and_backup_phones_have_their_own_paths()
+    {
+        // D-121: a backup phone publishes beside the main one instead of replacing it.
+        var yaml = Build();
+        yaml.Should().Contain("paths:\n  phone: {}\n  backup: {}\n");
+        yaml.Should().Contain("""
+                  - action: read
+                    path: phone
+                  - action: read
+                    path: backup
+            """.Replace("\r\n", "\n"));
+        MediaMtxConfig.PathFor(EventStudio.Core.Phone.CameraRole.Backup).Should().Be("backup");
+        MediaMtxConfig.PathFor(EventStudio.Core.Phone.CameraRole.Main).Should().Be("phone");
     }
 
     [Fact]

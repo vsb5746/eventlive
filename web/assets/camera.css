@@ -47,6 +47,8 @@ button, select, input { font: inherit; }
   border: 1px solid var(--stroke); color: var(--text2); font-variant-numeric: tabular-nums;
 }
 .chip.low { color: var(--amber); border-color: var(--amber); }
+.chip.role { color: var(--text2); }
+.chip.role.on-air { color: var(--teal); border-color: var(--teal); }
 .pill {
   font-size: .72rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; padding: 3px 9px;
   border-radius: 999px; background: rgba(255, 255, 255, .08); color: var(--text2); flex-shrink: 0;
@@ -74,6 +76,17 @@ video { width: 100%; height: 100%; object-fit: contain; display: block; backgrou
 .badge .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--teal); animation: pulse 1.2s ease-in-out infinite; }
 .badge.weak .dot { background: var(--amber); }
 .badge.live .dot { background: var(--red); }
+/* D-122: sound meter, bottom right of the picture. */
+.meter {
+  position: absolute; right: 12px; bottom: 14px; width: 8px; height: 28%; border-radius: 4px; overflow: hidden;
+  background: rgba(11, 12, 26, .65); border: 1px solid rgba(255, 255, 255, .25);
+}
+.meter i { position: absolute; left: 0; right: 0; bottom: 0; height: 0; background: var(--teal); transition: height .1s linear; }
+.meter.loud i { background: var(--amber); }
+.meter.clip i { background: var(--red); }
+.tool.zoom { gap: 8px; }
+.tool.zoom input { width: 110px; accent-color: var(--pink); }
+.tool.on { background: var(--teal); border-color: var(--teal); color: #04120d; }
 /* ---- controls (D-093): one block under the picture; a drop-down over it with the camera on ---- */
 .menu { margin-top: 10px; }
 .tools { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
@@ -164,7 +177,7 @@ body.immersive #view-camera.screen { max-width: none; padding: 0; }
 body.immersive .stage { position: fixed; inset: 0; z-index: 0; aspect-ratio: auto; border: 0; border-radius: 0; box-shadow: none; }
 body.immersive video { object-fit: cover; }
 /* Own compositing layers above the video (iPhone draws a playing video on its own layer). */
-body.immersive .topbar, body.immersive .menu, body.immersive .chat, body.immersive .badge, body.immersive .health,
+body.immersive .topbar, body.immersive .menu, body.immersive .chat, body.immersive .badge, body.immersive .health, body.immersive .meter,
 body.immersive .hint { -webkit-transform: translateZ(0); transform: translateZ(0); transition: opacity .25s ease; }
 body.immersive .foot, body.immersive .wake-hint { display: none; }
 body.immersive .topbar {

@@ -13,6 +13,7 @@ public sealed partial class StudioViewModel
 {
     private readonly Dictionary<string, IReadOnlyList<VideoCapability>> _capsCache = new();
     private DateTime _phonePreviewStarted;
+    private string? _phonePreviewUrl;
 
     // ---- devices (FR-SRC-01/02/04/10) ---------------------------------------------------
     private bool CanRefresh() => CanEditSettings;
@@ -92,10 +93,18 @@ public sealed partial class StudioViewModel
             if (_phonePreview.IsRunning) _ = _phonePreview.StopAsync();
             return;
         }
+        // D-121: the phone on air changed (backup phone): show that one.
+        if (_phonePreview.IsRunning && _phonePreviewUrl != _phone.ReadUrl)
+        {
+            _ = _phonePreview.StopAsync();
+            _phonePreviewStarted = DateTime.MinValue;
+            return; // the next status update (within a second) starts the new one
+        }
         // Status updates arrive every second: don't restart a preview that just failed more than every 5 s.
         if (_phonePreview.IsRunning || DateTime.UtcNow - _phonePreviewStarted < TimeSpan.FromSeconds(5)) return;
         _phonePreviewStarted = DateTime.UtcNow;
-        try { _phonePreview.Start(_phone.ReadUrl); }
+        _phonePreviewUrl = _phone.ReadUrl;
+        try { _phonePreview.Start(_phonePreviewUrl); }
         catch (Exception ex) when (ex is InvalidOperationException or FileNotFoundException or System.ComponentModel.Win32Exception)
         {
             _logger.LogWarning(ex, "Phone preview failed to start");
