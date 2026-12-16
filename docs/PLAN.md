@@ -3,7 +3,7 @@
 Update this file at the end of every piece of work, so the next chat knows where things stand. Newest state first.
 Rules: `docs/INSTRUCTIONS.md`. Reasons: `docs/DECISIONS.md`.
 
-_Last updated: 2026-12-16: 0.20.0 (backup camera phone D-121, camera controls D-122, delay readout D-123) on a PR; 0.19.2 (guest pages move to the cloud copy, D-120, Worker redeployed) on a PR; 0.19.1 (guest links D-118, phone preview D-119) merged and tested; 0.19.0 (guest site, D-117) merged, Worker deployed; 0.18.9 (review batch 3, D-112–D-116) on a PR; 0.18.8 merged._
+_Last updated: 2026-12-16: 0.20.0 (backup camera phone D-121, camera controls D-122, delay readout D-123) merged, guest Worker redeployed; 0.19.2 (guest pages move to the cloud copy, D-120, Worker redeployed) on a PR; 0.19.1 (guest links D-118, phone preview D-119) merged and tested; 0.19.0 (guest site, D-117) merged, Worker deployed; 0.18.9 (review batch 3, D-112–D-116) on a PR; 0.18.8 merged._
 
 ## Where things stand
 
@@ -21,12 +21,11 @@ _Last updated: 2026-12-16: 0.20.0 (backup camera phone D-121, camera controls D-
 
 ## Waiting on the owner
 
-- [ ] **0.20.0 (D-121–D-123):** on a PR. To test after install: pair two phones to one event, set one to **Backup
+- [ ] **0.20.0 (D-121–D-123):** merged (PR 56); guest Worker redeployed on 16 Dec from f8bc3a2 (`--fetch-hls`). To test after install: pair two phones to one event, set one to **Backup
       camera**, go live, then close the main phone's page: the backup should be on air within about 2 s (Studio line
       and both phones say so); reopen the main phone: it returns after 30 s. On an Android phone, check Controls →
       Lens, Mic, Zoom, Torch, Focus lock and the sound meter. With guests watching, the Studio's viewer line and the
-      phone's health light show "about N s behind live". The guest site's Worker must be redeployed for guests on
-      `watch.` to report the delay.
+      phone's health light show "about N s behind live".
 - [ ] **Guest site (0.19.0, D-117):** code and tests done. Deployed on 16 Dec with the owner's go-ahead: KV
       `eventstudio-guest` (id `4bc71998f08445eca055346770ff1258`), Worker `eventstudio-guest` (Durable Object
       `EventRoom`, built with `--fetch-hls` from 14df68c) on `watch.pureheartevents.com.au`. CORS origin
