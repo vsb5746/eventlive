@@ -3,7 +3,7 @@
 Update this file at the end of every piece of work, so the next chat knows where things stand. Newest state first.
 Rules: `docs/INSTRUCTIONS.md`. Reasons: `docs/DECISIONS.md`.
 
-_Last updated: 2026-12-16: code review of 0.20.0 written (`docs/REVIEW-2026-12-16.md`, no code changed); 0.20.0 (backup camera phone D-121, camera controls D-122, delay readout D-123) merged, guest Worker redeployed; 0.19.2 (guest pages move to the cloud copy, D-120, Worker redeployed) on a PR; 0.19.1 (guest links D-118, phone preview D-119) merged and tested; 0.19.0 (guest site, D-117) merged, Worker deployed; 0.18.9 (review batch 3, D-112–D-116) on a PR; 0.18.8 merged._
+_Last updated: 2026-12-16: 0.21.0 (review design fixes D1–D8 → D-124–D-131) on branch `claude/design-fixes-2026-12-16`, not merged, nothing deployed; code review of 0.20.0 written (`docs/REVIEW-2026-12-16.md`); 0.20.0 (backup camera phone D-121, camera controls D-122, delay readout D-123) merged, guest Worker redeployed; 0.19.2 (guest pages move to the cloud copy, D-120, Worker redeployed) on a PR; 0.19.1 (guest links D-118, phone preview D-119) merged and tested; 0.19.0 (guest site, D-117) merged, Worker deployed; 0.18.9 (review batch 3, D-112–D-116) on a PR; 0.18.8 merged._
 
 ## Where things stand
 
@@ -20,6 +20,18 @@ _Last updated: 2026-12-16: code review of 0.20.0 written (`docs/REVIEW-2026-12-1
 | Cloudflare | Everything in the new account and zone `pureheartevents.com.au` since 8 Dec (D-094). Addresses: `docs/INSTRUCTIONS.md` §1 |
 
 ## Waiting on the owner
+
+- [ ] **0.21.0 (D-124–D-131, review Part 2 D1–D8):** on branch `claude/design-fixes-2026-12-16` (not merged). All
+      tests pass, and both changed Workers were run in workerd (`tools/cloudflare/workerd-check`). **Nothing is
+      deployed.** Owner's steps, in this order (commands in `tools/cloudflare/README.md`, "Deploying with Wrangler"):
+      1. Merge, install 0.21.0 on the PC.
+      2. Redeploy the guest Worker (`guest.jsonc`): new `/pc/events`, room index and daily clean-up, cookie version 2.
+         Guests on PIN events enter the PIN once more after this.
+      3. Deploy the control Worker with `control.jsonc`: adds the Durable Object `SignInGuard` (`SIGN_IN`, migration v1).
+      4. In the dashboard, change `UPLOAD_KEY` (`eventstudio-upload`) and `LOG_KEY` (`eventstudio-logs`) from plain
+         text to type **Secret** (same values; they are plain text now, found 16 Dec).
+      Test: change a link's PIN while a guest watches (they are asked for it again, chat closes); delete an event while
+      the guest site is off, then turn it on (the event goes within the hour).
 
 - [ ] **0.20.0 (D-121–D-123):** merged (PR 56); guest Worker redeployed on 16 Dec from f8bc3a2 (`--fetch-hls`). To test after install: pair two phones to one event, set one to **Backup
       camera**, go live, then close the main phone's page: the backup should be on air within about 2 s (Studio line
@@ -72,8 +84,9 @@ _Last updated: 2026-12-16: code review of 0.20.0 written (`docs/REVIEW-2026-12-1
 
 ## Next steps (proposed, not started; owner to choose)
 
-0. **Code review of 16 Dec (0.20.0): `docs/REVIEW-2026-12-16.md`.** 10 problems found, 8 proven by a test run, nothing
-   changed yet. Most important: a changed or added guest PIN doesn't lock out guests already in (PC and guest site);
+0. **Code review of 16 Dec (0.20.0): `docs/REVIEW-2026-12-16.md`.** 10 problems found, 8 proven by a test run. Part 2's
+   D1–D8 are done in 0.21.0 (D-124–D-131; fixes Part 1 items 1–6). Still open from Part 1: items 7–11 (camera log
+   without pairing, a revoked guest chatting on the PC's hub, certificate loop, malformed URL → 500, smaller notes). Most important: a changed or added guest PIN doesn't lock out guests already in (PC and guest site);
    the control page's wrong-PIN limit can be bypassed and its lock-out advice doesn't work; after a crash while paused,
    guests stay on "We'll be right back"; deleted events can stay on the guest site. Suggested order at the end of the
    review.
@@ -122,6 +135,7 @@ See `docs/CHANGELOG.md`. Recent:
 | 0.18.8 | One Go live/pause/End service for Studio and phone; session lock; review batch 2 |
 | 0.19.2 | Guest-site pages move to the cloud copy once it is ready (D-120; Worker redeployed) |
 | 0.19.1 | Guest links work on the guest site (Worker redeployed); phone preview after Go live (D-118, D-119) |
+| 0.21.0 | Review fixes: PIN changes, exact sign-in lock-out, one live state, sync list and outbox, room clean-up, Wrangler files (D-124–D-131) |
 | 0.19.0 | Guest site on Cloudflare: pages, links, PINs, chat, viewers (D-117); Worker deployed 16 Dec |
 | 0.18.3 | Qualities upload to the cloud at the same time |
 | 0.18.4 | Review fixes: per-quality cloud health, quicker retries, control-page auto-off |
