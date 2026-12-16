@@ -23,9 +23,9 @@ _Last updated: 2026-12-16: 0.19.0 (guest site on Cloudflare, D-117) on a PR, Wor
 
 - [ ] **Guest site (0.19.0, D-117):** code and tests done. Deployed on 16 Dec with the owner's go-ahead: KV
       `eventstudio-guest` (id `4bc71998f08445eca055346770ff1258`), Worker `eventstudio-guest` (Durable Object
-      `EventRoom`, built with `--fetch-hls` from 14df68c) on `watch.pureheartevents.com.au`. Left: the owner adds the
-      secret `PC_KEY` (= upload key); the CORS origin `https://watch.pureheartevents.com.au` on bucket `eventstudio-live`
-      (an existing resource: only with the owner's approval); install 0.19.0 and set Settings → Guest site address. Then test: a link with the PC off
+      `EventRoom`, built with `--fetch-hls` from 14df68c) on `watch.pureheartevents.com.au`. CORS origin
+      `https://watch.pureheartevents.com.au` added to bucket `eventstudio-live` (GET, HEAD; owner approved, the
+      `live.` origin kept). Left: the owner adds the secret `PC_KEY` (= upload key); install 0.19.0 and set Settings → Guest site address. Then test: a link with the PC off
       (countdown), a PIN, chat from two phones with moderation from the Studio, the health light and the report.
 
 - [ ] **Auto-off (0.18.4, D-103):** the new control Worker and its Cron Trigger (`*/15 * * * *`) were deployed on

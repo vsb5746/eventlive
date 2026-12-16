@@ -86,7 +86,7 @@ Tests: `node --test tests/web/guest-worker.test.mjs` (also run by `dotnet test`)
 | R2 CORS | bucket `eventstudio-live` must also allow origin `https://watch.pureheartevents.com.au` (GET, HEAD), or guests there fall back to the PC for the video |
 
 Deployed on 16 Dec 2026 (step 1 done: KV id `4bc71998f08445eca055346770ff1258`, Durable Object namespace
-`3b7a1148555e43f3a421d46da3edfebe`, workers.dev off). Switching it on (each Cloudflare step changes the account, so only
+`3b7a1148555e43f3a421d46da3edfebe`, workers.dev off; step 3 done: CORS origin added). Switching it on (each Cloudflare step changes the account, so only
 with the owner's go-ahead):
 1. Create the KV namespace, then upload the built Worker as an ES module with the bindings above and the migration,
    and add the custom domain `watch.pureheartevents.com.au`.
