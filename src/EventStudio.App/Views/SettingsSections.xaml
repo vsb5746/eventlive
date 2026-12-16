@@ -112,7 +112,7 @@
       <TextBlock Style="{StaticResource H}" Text="Cloud delivery (Cloudflare R2)" />
       <CheckBox IsChecked="{Binding CloudDelivery}" Content="Guests download the video from the cloud, not from this PC" />
       <TextBlock Style="{StaticResource Note}" TextWrapping="Wrap" Margin="0,4,0,8"
-                 Text="This PC uploads one copy of the video; Cloudflare sends it to every guest, so your upload speed no longer limits how many can watch. Adds about 1 second of delay. If the cloud stops working, guests switch back to this PC by themselves. Chat and the event page still come from this PC." />
+                 Text="This PC uploads one copy of the video; Cloudflare sends it to every guest, so your upload speed no longer limits how many can watch. Adds about 1 second of delay. If the cloud stops working, guests switch back to this PC by themselves. Chat and the event page come from this PC, or from the guest site below." />
       <TextBlock Text="Upload address (the upload Worker)" />
       <TextBox Text="{Binding CloudUploadUrl, UpdateSourceTrigger=PropertyChanged}" Width="420" HorizontalAlignment="Left" Margin="0,4,0,6" />
       <TextBlock Text="Media address (the bucket's public address)" />
@@ -131,6 +131,14 @@
       <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
         <Button Style="{StaticResource Btn}" Content="Test log copies" Command="{Binding TestLogsCommand}" Padding="10,4" />
         <TextBlock Text="{Binding LogsTestResult}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="10,0,0,0" MaxWidth="520" />
+      </StackPanel>
+      <TextBlock Text="Guest site address (optional)" Margin="0,12,0,0" />
+      <TextBox Text="{Binding GuestSiteUrl, UpdateSourceTrigger=PropertyChanged}" Width="420" HorizontalAlignment="Left" Margin="0,4,0,2" />
+      <TextBlock Style="{StaticResource Note}" TextWrapping="Wrap" MaxWidth="620"
+                 Text="Guest pages, links, PINs, chat and the viewer count run on Cloudflare, so guests can open their link and see the countdown while this PC is off. New links start with this address; links sent before still work while this PC is on. The video still comes from the cloud copy, or from this PC. Uses the upload key above. Empty: guests use this PC, as before." />
+      <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+        <Button Style="{StaticResource Btn}" Content="Test guest site" Command="{Binding TestGuestSiteCommand}" Padding="10,4" />
+        <TextBlock Text="{Binding GuestSiteTestResult}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="10,0,0,0" MaxWidth="520" />
       </StackPanel>
     </StackPanel></Border>
 

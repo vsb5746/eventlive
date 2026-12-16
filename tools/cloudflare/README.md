@@ -68,3 +68,34 @@ Created 8 Dec 2026 in the new account (D-094; first made on 7 Dec in the old one
 `eventstudio-control.eventspureheart.workers.dev` for EventStudio's Settings (D-091). Added by the owner in the dashboard: text `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`,
 `AZURE_SUBSCRIPTION_ID`, `AZURE_RESOURCE_GROUP`, `AZURE_VM_NAME`; secrets `AZURE_CLIENT_SECRET`, `CONTROL_KEY`.
 When redeploying the code through the API, keep them: metadata `keep_bindings: ["secret_text", "plain_text"]`.
+
+## Guest site (D-117, 16 Dec 2026)
+
+Guest pages, private links, PINs, chat, reactions and the viewer count on Cloudflare, so guests can open their link
+and see the countdown or the replay page while the PC is off. The video still comes from the cloud copy (above) or
+the PC. Design and reasons: [docs/proposals/guest-site-cloudflare.md](../../docs/proposals/guest-site-cloudflare.md).
+Tests: `node --test tests/web/guest-worker.test.mjs` (also run by `dotnet test`).
+
+| Piece | Value |
+|---|---|
+| Worker | `eventstudio-guest`, built from `guest-worker.js` by `node tools/cloudflare/build-guest-worker.mjs --fetch-hls` (writes `dist/guest-worker.js`, about 115 KB: one file with the guest page files inside; rebuild after any change in `/web/guest`, `/web/assets/guest*.js`, `room-socket.js` or `guest.css`). With `--fetch-hls` the video player (hls.js) is left out: the Worker fetches the same npm file once from jsDelivr (or unpkg), checks its SHA-256 against `/web/vendor/hls.js`, and keeps it in KV |
+| Address | custom domain `watch.pureheartevents.com.au` (new; nothing existing changes) |
+| KV namespace | `eventstudio-guest`, bound as `GUEST` (address → event, covers, business name, logo) |
+| Durable Object | class `EventRoom` (SQLite storage, Workers Free), bound as `ROOMS`; migration tag `v1`, `new_sqlite_classes: ["EventRoom"]` |
+| Secret | `PC_KEY` = **the same value as the upload key** (as `LOG_KEY`) |
+| R2 CORS | bucket `eventstudio-live` must also allow origin `https://watch.pureheartevents.com.au` (GET, HEAD), or guests there fall back to the PC for the video |
+
+Deployed on 16 Dec 2026 (step 1 done: KV id `4bc71998f08445eca055346770ff1258`, Durable Object namespace
+`3b7a1148555e43f3a421d46da3edfebe`, workers.dev off; step 3 done: CORS origin added). Switching it on (each Cloudflare step changes the account, so only
+with the owner's go-ahead):
+1. Create the KV namespace, then upload the built Worker as an ES module with the bindings above and the migration,
+   and add the custom domain `watch.pureheartevents.com.au`.
+2. The owner adds the secret `PC_KEY` in the dashboard (Workers → `eventstudio-guest` → Settings → Variables and
+   Secrets → type **Secret**).
+3. Add the CORS origin to `eventstudio-live` (an existing bucket: needs the owner's approval).
+4. In EventStudio: Settings → Cloud delivery → **Guest site address** `https://watch.pureheartevents.com.au` → Test
+   guest site → Save settings. Events are published within seconds; new links and invites start with the new address;
+   links sent before are redirected there by the PC while it is on.
+
+To switch it off, empty the address in Settings: links point to the PC again (links sent with the new address stop
+working while it is off). Redeploying the code keeps the secret (`keep_bindings: ["secret_text"]`).

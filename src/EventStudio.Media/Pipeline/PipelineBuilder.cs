@@ -354,6 +354,9 @@ public static class PipelineBuilder
     {
         var args = EncoderArgs(encoder, kbps, live: true);
         args.AddRange(["-g", "600", "-force_key_frames", "source", "-fps_mode", "vfr"]);
+        // D-112: x264 picks the H.264 level from the frame rate, and after a restart FFmpeg guesses 90000 fps from the
+        // SRT/MPEG-TS input, so the copies declared level 6.2 (some players refuse that). 4.0 covers 720p60 and below.
+        if (encoder == EncoderKind.X264) args.AddRange(["-level:v", "4.0"]);
         return args;
     }
 

@@ -67,6 +67,7 @@ working name is **EventStudio** (D-001).
 | Control page (phones) | `https://livesetup.pureheartevents.com.au` | Worker `eventstudio-control` + KV (D-090/D-092) |
 | Control page (EventStudio Settings) | `https://eventstudio-control.eventspureheart.workers.dev` | same Worker (D-091: Bot Fight Mode) |
 | Log copies | `https://eventstudio-logs.eventspureheart.workers.dev` → R2 bucket `eventstudio-logs`, private | Worker `eventstudio-logs` (D-079) |
+| Guest site (deployed 16 Dec; on once the owner adds `PC_KEY` and sets it in Settings) | `https://watch.pureheartevents.com.au` (`/e/…`) | Worker `eventstudio-guest` + KV + Durable Object `EventRoom` (D-117) |
 
 All of it is in the Cloudflare account "Eventspureheart's Account" (id `00008179058c73fc47aaccf2bbe1b124`), zone
 `pureheartevents.com.au`, since 8 Dec 2026 (D-094). The zone's root and `www` records are the owner's website: leave them.
@@ -116,6 +117,8 @@ The owner's rule: *"Fix and validate, do not break it. Tests built reasonably, n
 - Run the tests for the area you changed, then the full suite before pushing. To run one project:
   `dotnet test --project tests/EventStudio.Web.Tests`.
 - Control Worker: `node --test tools/cloudflare/control-worker.test.mjs` (fakes for Azure, the PC and KV).
+- Guest player and camera page decisions: `node --test tests/web/*.test.mjs` (also run by `dotnet test`, D-116). Keep
+  new rules in `web/assets/guest-logic.js` / `camera-logic.js` with a test; tests stay out of `/web` (it is served).
 - Web page changes (guest, camera, control page):
   - drive the page with Playwright on phone screens, both **844×390** (sideways) and **390×844** (upright);
   - use the fake camera (`--use-fake-device-for-media-stream`) and a small mock server;
@@ -130,7 +133,7 @@ The owner's rule: *"Fix and validate, do not break it. Tests built reasonably, n
   - Zone `pureheartevents.com.au`: leave the website's records (root, `www`, `_domainconnect`, `_dmarc`) and the
     zone's security settings alone. Only add new names.
   - Changing **our own** Workers' code is allowed when the owner wants it: `eventstudio-control`,
-    `eventstudio-upload`, `eventstudio-logs`.
+    `eventstudio-upload`, `eventstudio-logs`, and `eventstudio-guest` (D-117).
 - Deploying the control Worker from a chat, with the Cloudflare connector:
   1. Its sandbox can't fetch GitHub, so split `tools/cloudflare/control-worker.js` into about 5 chunks. Put each
      chunk in KV `eventstudio-control` (id `cd7e05aa38f946ed9ea40192f1c27315`) as `deploy-chunk-N`, and check each chunk's SHA-256.

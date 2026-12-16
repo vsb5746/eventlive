@@ -77,6 +77,13 @@ public sealed class AppSettings
     /// </summary>
     public string? ControlPageUrl { get; set; }
 
+    /// <summary>
+    /// D-117: the guest site on Cloudflare (e.g. https://watch.example.com): guest pages, links, PINs, chat and viewers
+    /// run there, so guests can open their link while this PC is off; only the video comes from here (or the cloud).
+    /// Uses the cloud upload key. Empty: guests use this PC, as before.
+    /// </summary>
+    public string? GuestSiteUrl { get; set; }
+
     /// <summary>Upload speed from the ISP plan or a speed test, in Mbps (FR-NET-07 Mode A). 0 = unknown.</summary>
     public double UploadMbps { get; set; }
 

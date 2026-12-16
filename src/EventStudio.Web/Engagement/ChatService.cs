@@ -33,6 +33,9 @@ public sealed class ChatService
 
     public IGuestBroadcaster Broadcaster { get; set; } = NullBroadcaster.Instance;
 
+    /// <summary>D-117: the guest site's rooms, when it is set up.</summary>
+    public IChatRoom? Room { get; set; }
+
     /// <summary>FR-MOD-03 editable word list (from Settings).</summary>
     public Func<IReadOnlyList<string>> WordFilter { get; set; } = () => [];
 
@@ -86,6 +89,7 @@ public sealed class ChatService
         {
             EventId = eventId, AuthorName = CleanName(hostName) ?? "Host", Text = body, IsHost = true,
         }, ct);
+        if (Room?.Handles(eventId) == true) Room.HostPosted(eventId, stored.Id);
         await PublishAsync(stored);
         return new(true, Message: ChatDto.From(stored));
     }
@@ -95,6 +99,7 @@ public sealed class ChatService
     {
         var m = await _store.DeleteMessageAsync(messageId, ct);
         if (m is null || m.EventId != eventId) return;
+        if (Room?.Handles(eventId) == true) Room.Deleted(eventId, messageId); // unpins there too
         await Broadcaster.ChatDeletedAsync(eventId, messageId);
         MessageDeleted?.Invoke(eventId, messageId);
         if (m.IsPinned) await PinAsync(eventId, null, ct);
@@ -103,13 +108,27 @@ public sealed class ChatService
     public async Task PinAsync(Guid eventId, long? messageId, CancellationToken ct = default)
     {
         var pinned = await _store.PinAsync(eventId, messageId, ct);
+        if (Room?.Handles(eventId) == true) Room.Pinned(eventId, pinned?.Id);
         await Broadcaster.PinnedAsync(eventId, pinned is null ? null : ChatDto.From(pinned));
         PinnedChanged?.Invoke(eventId, pinned);
     }
 
     /// <summary>FR-MOD-02: mute a guest by session (they keep watching).</summary>
-    public Task MuteAsync(Guid eventId, string viewerId, bool muted, CancellationToken ct = default) =>
-        _store.SetMutedAsync(eventId, viewerId, muted, ct);
+    public async Task MuteAsync(Guid eventId, string viewerId, bool muted, CancellationToken ct = default)
+    {
+        await _store.SetMutedAsync(eventId, viewerId, muted, ct);
+        if (Room?.Handles(eventId) == true) Room.Muted(eventId, viewerId, muted);
+    }
+
+    /// <summary>
+    /// D-117: a message from the event's room on the guest site, where the chat rules were already applied. Kept once
+    /// (by its number there) and shown in the Studio.
+    /// </summary>
+    public async Task ImportAsync(ChatMessage fromRoom, CancellationToken ct = default)
+    {
+        var (stored, isNew) = await _store.ImportMessageAsync(fromRoom, ct);
+        if (isNew && stored.DeletedAtUtc is null) MessagePosted?.Invoke(stored);
+    }
 
     public Task<IReadOnlyList<ChatMessage>> RecentAsync(Guid eventId, CancellationToken ct = default) => _store.RecentAsync(eventId, ct: ct);
     public Task<ChatMessage?> PinnedAsync(Guid eventId, CancellationToken ct = default) => _store.GetPinnedAsync(eventId, ct);

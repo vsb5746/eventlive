@@ -71,6 +71,7 @@ public sealed class WebHostController(
             LogoPath = settings.LogoFile is { } logo ? Path.Combine(paths.DataRoot, "assets", logo) : null,
             // D-090: the control page's Worker reaches /control/* with this key, once its address is set in Settings.
             ControlKey = () => string.IsNullOrWhiteSpace(settings.ControlPageUrl) ? null : EventStudio.Web.Host.ControlEndpoints.Key(secrets),
+            GuestSite = () => App.GuestSite(settings, secrets), // D-117
             PhoneFallbackPort = () => settings.PhoneVideoOverHttpsPort && phoneRelay.UnavailableReason is null
                 ? phoneRelay.Options.MediaPort : null,
         };

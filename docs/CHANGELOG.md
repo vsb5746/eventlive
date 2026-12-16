@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.19.0 — 2026-12-16 — Guest site on Cloudflare (off until switched on)
+
+- **Guest site (D-117):** guest pages, private links, PINs, chat, reactions and the viewer count can now run on
+  Cloudflare (`watch.pureheartevents.com.au`), so guests can open their link, see the countdown and add the event to
+  their calendar while the PC is off. The video still comes from the cloud copy or the PC. New in Settings → Cloud
+  delivery: **Guest site address** (empty = as before). New links and invites use it; old links are redirected by the
+  PC while it is on.
+- **The Studio works as before with it:** chat and moderation (post as host, delete, pin, mute), the viewer count, the
+  phone's health light, the playback log and the report are read from the guest site every 2 seconds while live.
+- **Video for guests there:** the cloud copy as before; the PC's fallback address carries a 12-hour ticket instead of
+  the PC's cookie (checked by the PC, which allows the guest site's address to read it).
+- **Database:** chat messages remember their number on the guest site (one new column, added on start-up).
+- **Cloudflare:** a new Worker (`tools/cloudflare/guest-worker.js`, built with `build-guest-worker.mjs`), a KV namespace
+  and a Durable Object. **Not deployed yet:** waits for the owner's go-ahead (tools/cloudflare/README.md).
+- **Tests:** the Worker and its event room (links, cookies, PIN lockout, revoked links, chat rules, moderation, viewer
+  cap, players' reports), the page's room connection, and the PC's side (tickets made by the Worker, what is published,
+  following the room, moderation, the redirect and the ticketed video).
+
+## 0.18.9 — 2026-12-16 — Correct H.264 level on the lower qualities, FFmpeg check works again (review batch 3)
+
+- **720p/480p copies:** after an automatic restart they declared H.264 level 6.2 (FFmpeg guessed 90,000 frames a
+  second from the phone's stream), which some players and TVs refuse. They now always state level 4.0.
+- **FFmpeg check (SEC-10):** since 0.18.5 the start-up check of ffmpeg.exe said "no pinned hash" and checked nothing.
+  The hash is pinned again, and the build fails if it is ever missing or wrong.
+- **Fewer playlist clashes:** the cloud upload, the guest server and the restart checks now share one read of each
+  live playlist per change, so FFmpeg is blocked less often when it replaces a playlist (seen once on 16 Dec).
+- **Quieter log:** "Device change detected while live" is now information, not a warning.
+- **Tests:** the guest player's and the camera page's decisions are in two small files with fast unit tests
+  (no change in what the pages do).
+
 ## 0.18.8 — 2026-12-15 — One place for Go live, pause and End (review batch 2)
 
 - **Phone buttons no longer go through the Studio screen:** the phone's Go live, Be right back and End, and the

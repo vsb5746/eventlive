@@ -282,7 +282,12 @@ public class PipelineBuilderTests
     [InlineData(EncoderKind.Qsv, "h264_qsv")]
     [InlineData(EncoderKind.Amf, "h264_amf")]
     public void Lower_copies_use_the_PCs_encoder(EncoderKind encoder, string expected) =>
-        PipelineBuilder.RenditionEncoderArgs(encoder, 1200).Should().Contain(expected).And.ContainInOrder("-force_key_frames", "source").And.ContainInOrder("-fps_mode", "vfr"); // D-110
+        PipelineBuilder.RenditionEncoderArgs(encoder, 1200).Should().Contain(expected).And.ContainInOrder("-force_key_frames", "source").And.ContainInOrder("-fps_mode", "vfr") // D-110
+            .And.NotContain("-level:v", "the hardware encoders weren't measured with a fixed level (D-112)");
+
+    [Fact]
+    public void Lower_copies_with_x264_state_a_fixed_level() =>
+        PipelineBuilder.RenditionEncoderArgs(EncoderKind.X264, 1200).Should().ContainInOrder("-level:v", "4.0"); // D-112
 
     [Fact]
     public void Phone_without_pass_through_is_re_encoded_exactly_as_before()

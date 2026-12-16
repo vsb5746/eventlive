@@ -124,6 +124,53 @@ public sealed class EngagementStore(IDbContextFactory<EventStudioDbContext> dbFa
         return pinned;
     }
 
+    // ---- the guest site's room (D-117) ----
+
+    /// <summary>Keeps a message from the room once (by its number there). Returns it and whether it is new here.</summary>
+    public async Task<(ChatMessage Message, bool IsNew)> ImportMessageAsync(ChatMessage m, CancellationToken ct = default)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var existing = await db.ChatMessages.AsNoTracking().FirstOrDefaultAsync(x => x.EventId == m.EventId && x.CloudId == m.CloudId, ct);
+        if (existing is not null) return (existing, false);
+        db.ChatMessages.Add(m);
+        await db.SaveChangesAsync(ct);
+        return (m, true);
+    }
+
+    public async Task<ChatMessage?> GetMessageAsync(long id, CancellationToken ct = default)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        return await db.ChatMessages.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
+    }
+
+    public async Task SetCloudIdAsync(long id, long cloudId, CancellationToken ct = default)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var m = await db.ChatMessages.FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (m is null) return;
+        m.CloudId = cloudId;
+        await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>A viewer as the room knows them (the room counts their watch time).</summary>
+    public async Task SyncViewerAsync(Viewer from, CancellationToken ct = default)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var v = await db.Viewers.FirstOrDefaultAsync(x => x.EventId == from.EventId && x.Id == from.Id, ct);
+        if (v is null)
+        {
+            v = new Viewer { EventId = from.EventId, Id = from.Id, FirstSeenUtc = from.FirstSeenUtc };
+            db.Viewers.Add(v);
+        }
+        v.DisplayName = from.DisplayName ?? v.DisplayName;
+        v.LastSeenUtc = from.LastSeenUtc > v.LastSeenUtc ? from.LastSeenUtc : v.LastSeenUtc;
+        v.WatchSeconds = Math.Max(v.WatchSeconds, from.WatchSeconds);
+        v.IpHash = from.IpHash ?? v.IpHash;
+        v.UserAgentFamily = from.UserAgentFamily ?? v.UserAgentFamily;
+        v.Muted = from.Muted;
+        await db.SaveChangesAsync(ct);
+    }
+
     // ---- report ----
     public async Task<EventReport?> BuildReportAsync(Guid eventId, CancellationToken ct = default)
     {

@@ -77,6 +77,7 @@ public sealed class EventStudioDbContext(DbContextOptions<EventStudioDbContext> 
             e.ToTable("ChatMessages");
             e.HasKey(x => x.Id);
             e.HasIndex(x => new { x.EventId, x.Id });
+            e.HasIndex(x => new { x.EventId, x.CloudId });
             e.Property(x => x.AuthorName).HasMaxLength(40);
             e.Property(x => x.Text).HasMaxLength(300);
             e.Property(x => x.ViewerId).HasMaxLength(32);

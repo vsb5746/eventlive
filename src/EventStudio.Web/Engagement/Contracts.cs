@@ -32,3 +32,17 @@ public sealed class NullBroadcaster : IGuestBroadcaster
     public Task ViewerCountAsync(Guid eventId, int count) => Task.CompletedTask;
     public Task ChatSettingsAsync(Guid eventId, ChatSettingsDto settings) => Task.CompletedTask;
 }
+
+/// <summary>
+/// D-117: with the guest site on, guests chat in the event's room there; the host's messages and moderation are passed
+/// on to it (queued, so a slow or failed request never holds up the Studio).
+/// </summary>
+public interface IChatRoom
+{
+    /// <summary>True while this event's guests are on the guest site.</summary>
+    bool Handles(Guid eventId);
+    void HostPosted(Guid eventId, long messageId);
+    void Deleted(Guid eventId, long messageId);
+    void Pinned(Guid eventId, long? messageId);
+    void Muted(Guid eventId, string viewerId, bool muted);
+}

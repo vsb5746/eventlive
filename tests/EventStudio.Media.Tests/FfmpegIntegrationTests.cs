@@ -94,4 +94,20 @@ public class FfmpegIntegrationTests
         results.Should().HaveCount(4);
         results.Single(r => r.Encoder == EncoderKind.X264).Available.Should().BeTrue();
     }
+
+    [Fact]
+    public async Task Lower_copy_keeps_a_normal_level_when_FFmpeg_guesses_90000_fps()
+    {
+        // D-112: after a restart FFmpeg guessed 90000 fps from SRT and x264 then declared level 6.2 on the copies.
+        Assert.SkipWhen(Locator.FindFfmpeg() is null, "FFmpeg not installed");
+        var file = Path.Combine(Directory.CreateTempSubdirectory("es-lvl").FullName, "copy.h264");
+        string[] args = ["-hide_banner", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=90000", "-frames:v", "10",
+            .. PipelineBuilder.RenditionEncoderArgs(EncoderKind.X264, 2500), "-f", "h264", file];
+        var r = await FfmpegRunner.RunAsync(Locator.RequireFfmpeg(), args, TimeSpan.FromMinutes(1), TestContext.Current.CancellationToken);
+        r.ExitCode.Should().Be(0, r.Stderr);
+
+        var bytes = await File.ReadAllBytesAsync(file, TestContext.Current.CancellationToken);
+        var sps = Enumerable.Range(0, bytes.Length - 7).First(i => bytes[i] == 0 && bytes[i + 1] == 0 && bytes[i + 2] == 1 && (bytes[i + 3] & 0x1f) == 7);
+        bytes[sps + 6].Should().Be(40, "level_idc (profile, constraints, level follow the SPS NAL header)");
+    }
 }

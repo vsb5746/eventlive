@@ -268,7 +268,7 @@ public sealed partial class StudioViewModel : ObservableObject
     {
         if (SelectedEvent is not { } e) { GuestUrl = ""; return; }
         var access = await _events.GetActiveAccessAsync(e.Id);
-        GuestUrl = access is null ? "" : _events.LinkUrl(_links.BaseUrl, e, access);
+        GuestUrl = access is null ? "" : _events.LinkUrl(_links.GuestBaseUrl, e, access);
     }
 
     public void ReportError(string message, string whatToDo)

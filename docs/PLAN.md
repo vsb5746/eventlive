@@ -3,11 +3,11 @@
 Update this file at the end of every piece of work, so the next chat knows where things stand. Newest state first.
 Rules: `docs/INSTRUCTIONS.md`. Reasons: `docs/DECISIONS.md`.
 
-_Last updated: 2026-12-15: 0.18.8 (review batch 2: one Go live/pause/End service, session lock, Studio split, D-111) on a PR; 0.18.7 merged._
+_Last updated: 2026-12-16: 0.19.0 (guest site on Cloudflare, D-117) on a PR, Worker deployed; 0.18.9 (review batch 3, D-112–D-116) on a PR; 0.18.8 merged._
 
 ## Where things stand
 
-**Version 0.17.2 is merged to `main`** (`release.yml` publishes it as GitHub Release `v0.17.2`). **0.18.7 is merged** (review batch 1, D-110; not yet tested on a real phone); **0.18.8 (review batch 2, D-111) is on a PR.** Review batch 3 (guest.js/camera.js unit tests, one playlist reader per folder) waits for the owner's go-ahead.
+**Version 0.17.2 is merged to `main`** (`release.yml` publishes it as GitHub Release `v0.17.2`). **0.18.7 and 0.18.8 are merged** (review batches 1–2, D-110/D-111; both checked in the owner's 16 Dec phone tests). **0.18.9 (review batch 3, D-112–D-116) is on a PR:** the 720p/480p copies keep H.264 level 4.0 after a restart, the FFmpeg integrity check works again, one shared playlist reader, the device-change line is information, and unit tests for the guest player's and camera page's decisions.
 
 | Area | State |
 |---|---|
@@ -20,6 +20,13 @@ _Last updated: 2026-12-15: 0.18.8 (review batch 2: one Go live/pause/End service
 | Cloudflare | Everything in the new account and zone `pureheartevents.com.au` since 8 Dec (D-094). Addresses: `docs/INSTRUCTIONS.md` §1 |
 
 ## Waiting on the owner
+
+- [ ] **Guest site (0.19.0, D-117):** code and tests done. Deployed on 16 Dec with the owner's go-ahead: KV
+      `eventstudio-guest` (id `4bc71998f08445eca055346770ff1258`), Worker `eventstudio-guest` (Durable Object
+      `EventRoom`, built with `--fetch-hls` from 14df68c) on `watch.pureheartevents.com.au`. CORS origin
+      `https://watch.pureheartevents.com.au` added to bucket `eventstudio-live` (GET, HEAD; owner approved, the
+      `live.` origin kept). Left: the owner adds the secret `PC_KEY` (= upload key); install 0.19.0 and set Settings → Guest site address. Then test: a link with the PC off
+      (countdown), a PIN, chat from two phones with moderation from the Studio, the health light and the report.
 
 - [ ] **Auto-off (0.18.4, D-103):** the new control Worker and its Cron Trigger (`*/15 * * * *`) were deployed on
       15 Dec with the owner's approval. Left for the owner: turn Azure's daily auto-shutdown **off** (CONTROL-PAGE-SETUP
@@ -36,8 +43,9 @@ _Last updated: 2026-12-15: 0.18.8 (review batch 2: one Go live/pause/End service
       phone, check that Start camera goes full screen and Controls → Exit full screen works.
 - [ ] With 0.18.7: in the next phone test check that the log has no `Non-monotonic DTS` lines and the recording's
       sound matches the picture all the way through (D-110).
-- [ ] With 0.18.8: Go live, Be right back and End once from the phone and once from the Studio; the other side should
-      follow each time (D-111).
+- [x] With 0.18.8: Go live, Be right back and End from the phone and the Studio (16 Dec test: both followed, D-111).
+- [ ] With 0.18.9: after the next test the log should say the FFmpeg check is **Verified** (D-113), and the cloud's
+      720p/480p chunks level 4.0 also after a restart (D-112; read from R2 `eventstudio-live`).
 - [ ] Run a test at **720p** (Studio quality preset) to compare guest buffering with 1080p (see below).
 - [ ] Calendar reminder: the Azure client secret expires 24 months after it was made (CONTROL-PAGE-SETUP A3).
 
@@ -72,11 +80,9 @@ _Last updated: 2026-12-15: 0.18.8 (review batch 2: one Go live/pause/End service
 3. Turn the `-10053` warning after "Stop camera pressed" into an information line, so the logs show only real
    problems.
 4. Real code-signing certificate (D-063: self-signed for now).
-5. **Guest pages from Cloudflare (proposed, D-105/D-108; owner to decide):** today the guest page, invite countdown
-   and replay page come from the PC, so with auto-off they don't open after an event. Serve the page and its files
-   from Cloudflare, with the PC uploading a small event info file at each state change (as it does playlists) and a
-   Worker checking the guest PIN; the PC is then needed only while live (chat and the PC fallback stay on it).
-   A medium-sized change to how guests get in; needs a short design first.
+5. **Guest pages from Cloudflare:** built in 0.19.0 (D-117), with chat and viewers there too; waiting to be deployed
+   (see "Waiting on the owner"). Still on the PC after it: the video's fallback and replays older than the cloud's
+   7 days.
 6. Later option (review, D-104): run the Studio's media part (FFmpeg, MediaMTX, web server) as a Windows service so a
    UI crash or a Windows sign-out can't stop a live event. A large change; only if that is ever seen.
 
@@ -104,6 +110,7 @@ See `docs/CHANGELOG.md`. Recent:
 | 0.18.2 | Phone preview shown again when it freezes |
 | 0.18.7 | Phone read over SRT (sound in step); clear restart reasons; review batch 1 |
 | 0.18.8 | One Go live/pause/End service for Studio and phone; session lock; review batch 2 |
+| 0.19.0 | Guest site on Cloudflare: pages, links, PINs, chat, viewers (D-117); Worker deployed 16 Dec |
 | 0.18.3 | Qualities upload to the cloud at the same time |
 | 0.18.4 | Review fixes: per-quality cloud health, quicker retries, control-page auto-off |
 | 0.18.5 | Review round 2: rehearsal-safe auto-off, pinned FFmpeg, simpler cloud upload, 480p from 720p |

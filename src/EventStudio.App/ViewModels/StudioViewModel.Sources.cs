@@ -55,7 +55,8 @@ public sealed partial class StudioViewModel
     {
         if (IsLive)
         {
-            _logger.LogWarning("Device change detected while live"); // FR-SRC-09 auto-reconnect is M3
+            // D-114: Windows reports any USB/audio change (headsets, phones charging); the watchdog handles a lost source.
+            _logger.LogInformation("Device change detected while live"); // FR-SRC-09
             return;
         }
         if (RefreshDevicesCommand.CanExecute(null)) RefreshDevicesCommand.Execute(null);

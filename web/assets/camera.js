@@ -5,6 +5,7 @@
 (function () {
   'use strict';
   var $ = function (id) { return document.getElementById(id); };
+  var C = window.EsCameraLogic; // the decisions (camera-logic.js, D-116)
 
   // Problems on the phone are shown on the page and reported to the PC's log (support can't see the phone).
   function report(what) {
@@ -205,12 +206,9 @@
   // H.264 only: the PC copies the phone's video into the recording as is (MP4), and every phone browser has it.
   function preferH264(transceiver) {
     if (!transceiver.setCodecPreferences || !window.RTCRtpSender || !RTCRtpSender.getCapabilities) return true;
-    var codecs = RTCRtpSender.getCapabilities('video').codecs;
-    var h264 = codecs.filter(function (c) { return /h264/i.test(c.mimeType) && /packetization-mode=1/.test(c.sdpFmtpLine || ''); });
-    if (!h264.length) h264 = codecs.filter(function (c) { return /h264/i.test(c.mimeType); });
-    if (!h264.length) return false;
-    var extras = codecs.filter(function (c) { return /rtx|red|ulpfec/i.test(c.mimeType); });
-    try { transceiver.setCodecPreferences(h264.concat(extras)); } catch (e) { return true; } // let the PC choose
+    var order = C.h264First(RTCRtpSender.getCapabilities('video').codecs);
+    if (!order) return false;
+    try { transceiver.setCodecPreferences(order); } catch (e) { return true; } // let the PC choose
     return true;
   }
 
@@ -421,22 +419,7 @@
   // The picture size never changes (D-075: a copied recording handles that worst), only the bitrate. The operator is
   // told when the signal is weak, and the PC's log gets a line a minute about the connection while live, so a
   // buffering complaint can be traced to the phone's upload or not.
-  var LINK = { HEADROOM: 0.8, FLOOR: 0.35, DOWN_AFTER: 2, UP_AFTER: 8, UP_AFTER_MAX: 60, UP_STEP: 1.25, LOSS: 0.05, HINT_EVERY_MS: 120000 };
-  // Pure, for the E2E test: the new maximum given the 2-s samples so far ({avail: bps or null, loss: 0–1, limited}).
-  function nextCap(full, cap, samples, upAfter) {
-    upAfter = upAfter || LINK.UP_AFTER;
-    var floor = Math.round(full * LINK.FLOOR), recent = samples.slice(-LINK.DOWN_AFTER);
-    if (recent.length === LINK.DOWN_AFTER && recent.every(function (x) { return x.loss > LINK.LOSS || (x.limited && x.avail); })) {
-      var room = Math.min.apply(null, recent.map(function (x) { return x.limited && x.avail ? x.avail * LINK.HEADROOM : cap; }));
-      var lossy = recent.some(function (x) { return x.loss > LINK.LOSS; });
-      var down = Math.max(floor, Math.round(Math.min(room, lossy ? cap * 0.85 : room)));
-      return down < cap * 0.9 ? down : cap; // small differences aren't worth a change
-    }
-    var calm = samples.slice(-upAfter);
-    if (cap < full && calm.length === upAfter && calm.every(function (x) { return x.loss <= 0.01 && !x.limited && (!x.avail || x.avail >= cap); }))
-      return Math.min(full, Math.round(cap * LINK.UP_STEP));
-    return cap;
-  }
+  var LINK = C.LINK, nextCap = C.nextCap; // the rules: camera-logic.js
   window.esNextCap = nextCap;
   var link = {
     cap: null, samples: [], minute: [], lastBytes: null, lastAt: 0, weak: false, hintAt: 0, minuteAt: 0,
@@ -444,7 +427,7 @@
     reset: function () { this.cap = null; this.samples = []; this.upAfter = LINK.UP_AFTER; },
     connected: function () { this.samples = []; this.lastBytes = null; this.minute = []; this.minuteAt = Date.now(); },
   };
-  function mbps(bps) { return (bps / 1e6).toFixed(1) + ' Mbps'; }
+  var mbps = C.mbps;
   function setCap(cap, why) {
     if (!videoSender || cap === link.cap) return;
     link.cap = cap;
@@ -477,14 +460,13 @@
     if (next > cap) link.upAt = now;
     if (next < cap) {
       // A step up taken back within 30 s: wait twice as long before the next one; one that held: back to the start.
-      link.upAfter = now - link.upAt < 30000 ? Math.min(LINK.UP_AFTER_MAX, link.upAfter * 2) : LINK.UP_AFTER;
+      link.upAfter = C.upAfterTakenBack(link.upAfter, now, link.upAt);
     }
     if (next !== cap) {
       setCap(next, next > cap ? 'no trouble for ' + Math.round(link.upAfter * 2) + ' s'
         : x.loss > LINK.LOSS ? Math.round(x.loss * 100) + '% of packets lost' : 'the connection carries about ' + mbps(x.avail));
     }
-    // Weak: the browser itself is held back by the connection, or we lowered the maximum by more than a tenth.
-    var weak = limited || (link.cap != null && link.cap < full * 0.9);
+    var weak = C.isWeak(limited, link.cap, full);
     if (weak !== link.weak) {
       link.weak = weak;
       report('info: signal ' + (weak ? 'weak' : 'good again') + linkLine([x]));
@@ -499,19 +481,7 @@
       link.minuteAt = now;
     }
   }
-  // " sent 4.2 Mbps (max 4.5 Mbps), upload about 6.6 Mbps, lost 0.3%, 45 ms, 30 fps, held back 0% of the time"
-  function linkLine(xs) {
-    var avg = function (f) {
-      var v = xs.map(f).filter(function (n) { return n != null && isFinite(n); });
-      return v.length ? v.reduce(function (a, b) { return a + b; }, 0) / v.length : null;
-    };
-    var sent = avg(function (x) { return x.sent; }), avail = avg(function (x) { return x.avail; }), loss = avg(function (x) { return x.loss; });
-    var rtt = avg(function (x) { return x.rtt; }), fps = avg(function (x) { return x.fps; }), held = avg(function (x) { return x.limited ? 1 : 0; });
-    return (sent != null ? ' sent ' + mbps(sent) : '') + ' (max ' + mbps(sendBps()) + ')' +
-      (avail != null ? ', upload about ' + mbps(avail) : '') + (loss != null ? ', lost ' + (loss * 100).toFixed(1) + '%' : '') +
-      (rtt != null ? ', ' + Math.round(rtt * 1000) + ' ms' : '') + (fps != null ? ', ' + Math.round(fps) + ' fps' : '') +
-      (held != null ? ', held back ' + Math.round(held * 100) + '% of the time' : '');
-  }
+  function linkLine(xs) { return C.linkLine(xs, sendBps()); }
 
   // WebRTC lowers quality on a weak connection by itself; tell the operator when it does.
   // Every 2 s: connection quality for the badge, the picture size the phone actually sends (logged on the PC when it
@@ -779,11 +749,9 @@
     return !!preview.srcObject && !!t && t.readyState === 'live' && !t.muted && !document.hidden && !changing;
   }
   setInterval(function () {
-    if (!preview.requestVideoFrameCallback || !previewShouldMove() || stillTries >= 3) {
-      if (!previewShouldMove()) lastFrameAt = Date.now();
-      return;
-    }
-    if (Date.now() - lastFrameAt < 2500) return;
+    var d = C.previewStep(!!preview.requestVideoFrameCallback, previewShouldMove(), stillTries, Date.now() - lastFrameAt);
+    if (d.resetClock) lastFrameAt = Date.now();
+    if (d.step !== 'fix') return;
     stillTries++;
     previewFixes++;
     if (previewFixes <= 5) report('info: the phone\'s own preview stood still for ' + Math.round((Date.now() - lastFrameAt) / 1000) + ' s; shown again (the video to the PC was not affected)');
@@ -921,18 +889,16 @@
   // D-089: red only when it lasts. One ask can land in a second-long gap in the phone's upload (the 0.15.0 test showed
   // red for under a second after "Back live" while guests watched smoothly from their buffer); red is shown when the
   // PC still says red 3 s later. Green and amber show at once.
-  var RED_AFTER_MS = 3000, redSince = 0, redRecheck = null;
+  var redSince = 0, redRecheck = null;
   function showHealth(h) {
     var el = $('health');
     if (!h || !/^(green|amber|red)$/.test(h.level)) { el.hidden = true; return; }
-    if (h.level !== 'red') { redSince = 0; clearTimeout(redRecheck); redRecheck = null; }
-    else if (healthLevel !== 'red') {
-      if (!redSince) redSince = Date.now();
-      var wait = RED_AFTER_MS - (Date.now() - redSince);
-      if (wait > 0) {
-        if (!redRecheck) redRecheck = setTimeout(function () { redRecheck = null; askHealth(); }, Math.min(wait, 1500));
-        return; // keep showing the last light meanwhile
-      }
+    var d = C.healthStep(h.level, healthLevel, redSince, Date.now());
+    redSince = d.redSince;
+    if (h.level !== 'red') { clearTimeout(redRecheck); redRecheck = null; }
+    if (!d.show) {
+      if (!redRecheck) redRecheck = setTimeout(function () { redRecheck = null; askHealth(); }, d.recheckIn);
+      return; // keep showing the last light meanwhile
     }
     el.hidden = false;
     el.classList.remove('green', 'amber', 'red');
@@ -951,9 +917,8 @@
   // Up to 20 s before going live: upload speed (on the open video connection, so the real path to the PC), battery,
   // whether the screen stays on, and the network. It never blocks: "Go live now" works at any time. The result goes
   // to the PC's log.
-  var PREFLIGHT_MS = 20000, MIN_UPLOAD_MS = 5000, preflight = null;
+  var PREFLIGHT_MS = 20000, preflight = null;
   var MARKS = { ok: '✓', warn: '!', bad: '✗', info: '–', wait: '…' };
-  function mbps(bps) { return (bps / 1e6).toFixed(bps < 1e7 ? 1 : 0) + ' Mbps'; }
   function pfMark(run, id, level, text) {
     run.results[id] = { level: level, text: text };
     var li = $(id);
@@ -1027,32 +992,14 @@
   // Upload: what the connection to the PC can carry (the browser's own estimate) against what this quality needs;
   // "quality lowered for bandwidth" from the encoder counts against it. True when the answer is settled.
   function pfUpload(run) {
-    var s = run.samples, first = s[0], last = s[s.length - 1];
-    if (!first || last.t - first.t < 2000) { pfMark(run, 'pf-upload', 'wait', 'measuring…'); return false; }
-    var need = currentQuality().bps;
-    var sent = (last.bytes - first.bytes) * 8 / ((last.t - first.t) / 1000);
-    var avails = s.map(function (x) { return x.avail; }).filter(function (x) { return x > 0; }).sort(function (a, b) { return a - b; });
-    var avail = avails.length ? avails[Math.floor(avails.length / 2)] : null;
-    var limitedShare = s.filter(function (x) { return x.limited; }).length / s.length;
-    var level = limitedShare >= 0.5 || (avail && avail < 0.6 * need) ? 'bad'
-      : limitedShare > 0 || (avail && avail < need) ? 'warn' : 'ok';
-    var text = (avail ? mbps(avail) + ' available' : mbps(sent) + ' sending') + ', needs ' + mbps(need) +
-      (limitedShare > 0 ? ' — the phone lowered the quality for a slow connection' : '') +
-      (level === 'bad' ? '. Move closer to the Wi-Fi or choose 720p.' : '');
-    pfMark(run, 'pf-upload', level, text);
-    return last.t - first.t >= MIN_UPLOAD_MS && level === 'ok';
+    var g = C.uploadGrade(run.samples, currentQuality().bps);
+    if (!g) { pfMark(run, 'pf-upload', 'wait', 'measuring…'); return false; }
+    pfMark(run, 'pf-upload', g.level, g.text);
+    return g.settled;
   }
   function pfNetwork(run, local) {
-    var c = navigator.connection || {};
-    var type = c.type || (local && local.networkType) || '';
-    var name = /wifi|wlan/.test(type) ? 'Wi-Fi' : /cellular/.test(type) ? 'Mobile data' : /ethernet/.test(type) ? 'Cable' : 'Type unknown (this phone doesn\'t say)';
-    var tcp = local && local.protocol === 'tcp';
-    var slow = /^(slow-2g|2g|3g)$/.test(c.effectiveType || '');
-    var level = tcp || slow ? 'warn' : 'ok';
-    var text = name + (tcp ? ' · video over the HTTPS port (the venue blocks the video port) — may lag on a weak signal'
-      : ' · direct video connection') + (slow ? ' · slow signal (' + c.effectiveType + ')' : '') +
-      (name === 'Mobile data' ? ' · about ' + (currentQuality().bps * 3600 / 8 / 1e9).toFixed(1) + ' GB per hour' : '');
-    pfMark(run, 'pf-network', level, text);
+    var g = C.networkGrade(navigator.connection || {}, local, currentQuality().bps);
+    pfMark(run, 'pf-network', g.level, g.text);
   }
   function pfSummary(run) {
     return ['pf-upload', 'pf-battery', 'pf-screen', 'pf-network'].map(function (id) {
