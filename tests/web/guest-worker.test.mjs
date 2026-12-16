@@ -2,7 +2,7 @@
 // and WebSockets: node --test tests/web/*.test.mjs (also run by `dotnet test`, WebScriptTests).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, mkdtempSync } from 'node:fs';
+import { writeFileSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -69,10 +69,10 @@ const ACCESS = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const TOKEN = 'AbCdEfGhIjKlMnOpQrStUv'; // 22 characters
 const sha = (s) => createHash('sha256').update(s).digest('hex');
 
-async function load() {
+async function load(options) {
   const dir = mkdtempSync(join(tmpdir(), 'gw-'));
   const file = join(dir, 'guest-worker.mjs');
-  writeFileSync(file, build());
+  writeFileSync(file, build(options));
   return import(pathToFileURL(file).href);
 }
 const W = await load();
@@ -438,4 +438,23 @@ test('names and words are cleaned as on the PC', () => {
   assert.equal(W.cleanName('   '), null);
   assert.equal(W.cleanText('a\n\n\n\nb'), 'a\n\nb');
   assert.equal(W.mask('Café café cafés', ['café']), '**** **** cafés');
+});
+
+test('without the player inside, the Worker fetches it once, checks its SHA-256 and keeps it', async () => {
+  const S = await load({ fetchHls: true });
+  const real = readFileSync(new URL('../../web/vendor/hls.js/hls.light.min.js', import.meta.url));
+  const env = { PC_KEY, GUEST: new FakeKV() };
+  const urls = [];
+  const saved = globalThis.fetch;
+  try {
+    globalThis.fetch = async (url) => { urls.push(url); return new BaseResponse(urls.length === 1 ? 'tampered' : real); };
+    const r = await S.default.fetch(new Request(origin + '/vendor/hls.js/hls.light.min.js'), env);
+    assert.equal(r.status, 200);
+    assert.equal(Buffer.from(await r.arrayBuffer()).length, real.length);
+    assert.match(urls[0], /^https:\/\/cdn\.jsdelivr\.net\/npm\/hls\.js@[\d.]+\/dist\/hls\.light\.min\.js$/);
+    assert.equal(urls.length, 2, 'the tampered copy was refused, the second address used');
+    globalThis.fetch = async () => { throw new Error('no network'); };
+    assert.equal((await S.default.fetch(new Request(origin + '/vendor/hls.js/hls.light.min.js'), env)).status, 200, 'kept in KV');
+    assert.equal((await S.default.fetch(new Request(origin + '/vendor/hls.js/hls.light.min.js'), { PC_KEY, GUEST: new FakeKV() })).status, 503);
+  } finally { globalThis.fetch = saved; }
 });

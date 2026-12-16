@@ -78,7 +78,7 @@ Tests: `node --test tests/web/guest-worker.test.mjs` (also run by `dotnet test`)
 
 | Piece | Value |
 |---|---|
-| Worker | `eventstudio-guest`, built from `guest-worker.js` by `node tools/cloudflare/build-guest-worker.mjs` (writes `dist/guest-worker.js`: one file with the guest page files inside; rebuild after any change in `/web/guest`, `/web/assets/guest*.js`, `room-socket.js`, `guest.css` or hls.js) |
+| Worker | `eventstudio-guest`, built from `guest-worker.js` by `node tools/cloudflare/build-guest-worker.mjs --fetch-hls` (writes `dist/guest-worker.js`, about 115 KB: one file with the guest page files inside; rebuild after any change in `/web/guest`, `/web/assets/guest*.js`, `room-socket.js` or `guest.css`). With `--fetch-hls` the video player (hls.js) is left out: the Worker fetches the same npm file once from jsDelivr (or unpkg), checks its SHA-256 against `/web/vendor/hls.js`, and keeps it in KV |
 | Address | custom domain `watch.pureheartevents.com.au` (new; nothing existing changes) |
 | KV namespace | `eventstudio-guest`, bound as `GUEST` (address → event, covers, business name, logo) |
 | Durable Object | class `EventRoom` (SQLite storage, Workers Free), bound as `ROOMS`; migration tag `v1`, `new_sqlite_classes: ["EventRoom"]` |

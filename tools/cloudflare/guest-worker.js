@@ -18,6 +18,11 @@
 
 export const ASSETS = /*ASSETS*/{}/*ASSETS*/;
 
+// The video player (hls.js, 390 KB) when it isn't inside this file (build-guest-worker.mjs --fetch-hls, to keep the
+// upload small): the same file from the npm package, fetched once by this Worker, checked against the SHA-256 of
+// /web/vendor/hls.js, and kept in KV. Guests' browsers still load it only from this site (NFR-08).
+export const VENDOR = /*VENDOR*/null/*VENDOR*/;
+
 const COOKIE_DAYS = 30, VIEWER_DAYS = 90, TICKET_HOURS = 12;
 const PIN_FAILS = 5, PIN_WINDOW_MS = 10 * 60000, PIN_LOCK_MS = 10 * 60000;
 const MAX_TEXT = 300, MAX_NAME = 40, MIN_POST_MS = 2000, RECENT = 200, REACTION_MS = 700;
@@ -48,6 +53,7 @@ export default {
 async function route(request, env) {
   const url = new URL(request.url), path = url.pathname, method = request.method;
   if (path.startsWith('/pc/')) return pcApi(request, env, path);
+  if (method === 'GET' && VENDOR && path === '/' + VENDOR.name && !ASSETS[VENDOR.name]) return vendor(env);
   if (method === 'GET' && (path.startsWith('/assets/') || path.startsWith('/vendor/hls.js/'))) return asset(path.slice(1));
   if (method === 'GET' && path === '/privacy') return asset('guest/privacy.html');
   if (method === 'GET' && path === '/brand/logo') return logo(env);
@@ -186,6 +192,26 @@ export function asset(name, status = 200) {
   return new Response(body, { status, headers: { 'Content-Type': TYPES[ext] || 'application/octet-stream',
     'Cache-Control': ext === 'html' ? 'no-store' : 'public, max-age=300' } });
 }
+async function vendor(env) {
+  const key = 'vendor:' + VENDOR.sha256;
+  let bytes = await env.GUEST.get(key, 'arrayBuffer');
+  if (!bytes) {
+    for (const url of VENDOR.urls) {
+      try {
+        const r = await fetch(url);
+        if (!r.ok) continue;
+        const body = await r.arrayBuffer();
+        if (toHex(await crypto.subtle.digest('SHA-256', body)) !== VENDOR.sha256) { console.log('vendor file mismatch', url); continue; }
+        await env.GUEST.put(key, body);
+        bytes = body;
+        break;
+      } catch (err) { console.log('vendor file fetch failed', url, String(err)); }
+    }
+  }
+  if (!bytes) return new Response('The video player is not available right now. Please try again in a minute.', { status: 503 });
+  return new Response(bytes, { headers: { 'Content-Type': TYPES.js, 'Cache-Control': 'public, max-age=86400' } });
+}
+
 function notFound() { return asset('guest/notfound.html', 404); }
 
 function withHeaders(response) {
