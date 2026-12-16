@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.19.2 — 2026-12-16 — Guests on the guest site move to the cloud copy
+
+- **Guest site (D-120):** a guest who opened the page in the first seconds after Go live, before the cloud copy was
+  ready, watched from the PC for the whole event (16 Dec test: first picture 7.4 s, stalled 62% of the first minute;
+  earlier tests from the cloud: 3–5 s, 0–14%). The guest site now tells open pages when the video's address changes,
+  as the PC's own guest server does, so they move to the cloud a few seconds later. Redeployed on 16 Dec: nothing to
+  install for this (the version number only keeps the repository's record).
+- **Tests:** a guest who opened the page before the cloud was ready is told when it is (unit test; also run in
+  Cloudflare's own runtime).
+
 ## 0.19.1 — 2026-12-16 — Guest links open on the guest site; the phone's preview no longer freezes after Go live
 
 - **Guest site (D-118):** every guest link showed "Something went wrong" in the first real test. The Worker followed

@@ -823,7 +823,9 @@ export class EventRoom {
     this._snap = next;
     if (old) {
       const now = this.now();
-      if (guestState(old, now) !== guestState(next, now)) this.broadcast('State', guestState(next, now));
+      // The video's address counts too (D-120): guests who opened the page before the cloud copy was ready get the PC
+      // and move to the cloud once the PC says so, as the PC's own guest server does (D-065).
+      if (guestState(old, now) !== guestState(next, now) || mediaKey(old) !== mediaKey(next)) this.broadcast('State', guestState(next, now));
       const a = chatSettings(old), b = chatSettings(next);
       if (a.enabled !== b.enabled || a.slowModeSec !== b.slowModeSec) this.broadcast('ChatSettings', b);
       const live = new Set(next.access.filter((x) => !x.revoked).map((x) => x.id));
@@ -862,4 +864,5 @@ export class EventRoom {
 function send(ws, obj) { try { ws.send(JSON.stringify(obj)); } catch { /* gone */ } }
 function dto(m) { return { id: m.id, author: m.author, text: m.text, sentAtUtc: m.at, isHost: !!m.host }; }
 function chatSettings(s) { return { enabled: !!(s.chat && s.chat.enabled), slowModeSec: Math.max(0, (s.chat && s.chat.slowModeSec) | 0) }; }
+function mediaKey(s) { return [s.cloudMediaUrl || '', s.pcMediaUrl || '', s.useCloud !== false, s.cloudUntil || ''].join(' '); }
 function origin(u) { try { return u ? new URL(u).origin : null; } catch { return null; } }
