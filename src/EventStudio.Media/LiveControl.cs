@@ -43,8 +43,11 @@ public sealed class LiveControl : IPhoneCameraController
     /// <summary>The live event (also while the stream restarts itself), or null.</summary>
     public Guid? LiveEventId => _live.LiveEventId;
 
-    /// <summary>The operator's "We'll be right back" (FR-LIVE-06); self-healing's own pause isn't included.</summary>
-    public bool IsPaused { get; private set; }
+    /// <summary>
+    /// The operator's "We'll be right back" (FR-LIVE-06); self-healing's own pause isn't included. D-126: read from the live
+    /// session (one state), so it is right after a resume too.
+    /// </summary>
+    public bool IsPaused => _live.Pause == PauseReason.Operator;
 
     /// <summary>What the live stream was started with (the Studio shows the phone as the source when the phone started it).</summary>
     public StreamProfile? Profile { get; private set; }
@@ -67,7 +70,6 @@ public sealed class LiveControl : IPhoneCameraController
             try
             {
                 await _live.SetPausedAsync(paused, ct);
-                IsPaused = paused;
                 return null;
             }
             catch (InvalidOperationException ex)
@@ -128,7 +130,6 @@ public sealed class LiveControl : IPhoneCameraController
         {
             await _live.GoLiveAsync(eventId, profile, ct);
             Profile = profile;
-            IsPaused = false;
             return null;
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or FileNotFoundException or KeyNotFoundException
@@ -155,7 +156,6 @@ public sealed class LiveControl : IPhoneCameraController
         }
         finally
         {
-            IsPaused = false;
             if (_live.LiveEventId is null)
             {
                 Profile = null;

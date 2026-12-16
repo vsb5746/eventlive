@@ -5,8 +5,10 @@
 // script and its style are served by this Worker (strict CSP: no inline script or style, nothing from elsewhere).
 //
 // Bindings (Workers → Settings → Variables and Secrets / Bindings):
-//   CONTROL               KV namespace: the PIN's hash, failed sign-in counters, since when the PC is idle (D-103) and
-//                         when the page was last open (D-105).
+//   CONTROL               KV namespace: the PIN's hash, since when the PC is idle (D-103) and when the page was last open
+//                         (D-105); also the failed sign-in counters while SIGN_IN isn't bound.
+//   SIGN_IN               optional Durable Object namespace, class SignInGuard (D-125): exact wrong-PIN counting. Needs
+//                         a migration that adds the class (new_sqlite_classes), see wrangler.jsonc.
 //   CONTROL_KEY           secret: the control key from EventStudio Settings → Control page → Copy control key.
 //   AZURE_CLIENT_SECRET   secret: the app registration's client secret.
 //   AZURE_TENANT_ID, AZURE_CLIENT_ID, AZURE_SUBSCRIPTION_ID, AZURE_RESOURCE_GROUP, AZURE_VM_NAME: text variables.
@@ -181,29 +183,111 @@ async function route(request, env) {
 
 async function login(request, env, url) {
   const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
-  const [ipFails, allFails] = await Promise.all([count(env, 'fail:ip:' + ip), count(env, 'fail:all')]);
-  if (ipFails >= FAILS_PER_IP || allFails >= FAILS_ALL)
-    return json({ error: 'Too many wrong PINs. Wait 15 minutes, or set a new PIN in EventStudio.' }, 429);
-
   const record = await env.CONTROL.get('pin', 'json');
   if (!record) return json({ error: 'No PIN set yet. In EventStudio: Settings → Control page → Set PIN.' }, 409);
+  // D-125: the try is counted BEFORE the PIN is checked, in one step, so guesses sent at the same moment all count;
+  // the counters belong to this PIN (its gen), so a new PIN set in EventStudio starts with none (D-124).
+  const guard = signInGuard(env);
+  const begun = await guard.begin(ip, record.gen);
+  if (begun.locked) return json({ error: 'Too many wrong PINs. Wait 15 minutes, or set a new PIN in EventStudio.' }, 429);
+
   const body = await readJson(request);
   const pin = body && typeof body.pin === 'string' ? body.pin.trim() : '';
   const ok = /^[0-9]{6,8}$/.test(pin) && equal(await pinHash(pin, unb64url(record.salt)), unb64url(record.hash));
   if (!ok) {
-    await Promise.all([
-      env.CONTROL.put('fail:ip:' + ip, String(ipFails + 1), { expirationTtl: FAILS_PER_IP_TTL }),
-      env.CONTROL.put('fail:all', String(allFails + 1), { expirationTtl: FAILS_ALL_TTL }),
-    ]);
-    const left = FAILS_PER_IP - ipFails - 1;
+    const left = FAILS_PER_IP - begun.ipFails;
     return json({ error: left > 0 ? `Wrong PIN. ${left} ${left === 1 ? 'try' : 'tries'} left.` : 'Wrong PIN. Wait 15 minutes.' }, 401);
   }
-  if (ipFails) await env.CONTROL.delete('fail:ip:' + ip);
+  await guard.succeeded(ip, record.gen);
   const expires = Math.floor(Date.now() / 1000) + SESSION_HOURS * 3600;
   const payload = b64url(new TextEncoder().encode(JSON.stringify({ exp: expires, gen: record.gen })));
   const token = payload + '.' + b64url(await hmac(env, payload));
   return json({ ok: true }, 200, { 'Set-Cookie': cookie(token, SESSION_HOURS * 3600) });
 }
+
+/**
+ * D-125: wrong-PIN counting. With the SIGN_IN binding (Durable Object SignInGuard) every try is counted exactly; without
+ * it (the Worker deployed before the binding was added) KV is used as before, with the counters per PIN (D-124).
+ * begin(ip, gen) → { locked, ipFails } counts the try (ipFails includes it); succeeded(ip, gen) takes it back.
+ */
+function signInGuard(env) {
+  if (env.SIGN_IN) {
+    const stub = env.SIGN_IN.get(env.SIGN_IN.idFromName('sign-in'));
+    const ask = async (op, ip, gen) => (await stub.fetch('https://guard/' + op, { method: 'POST', body: JSON.stringify({ ip, gen }) })).json();
+    return { begin: (ip, gen) => ask('begin', ip, gen), succeeded: (ip, gen) => ask('succeeded', ip, gen) };
+  }
+  const ipKey = (ip, gen) => `fail:${gen}:ip:${ip}`, allKey = (gen) => `fail:${gen}:all`;
+  return {
+    async begin(ip, gen) {
+      const [ipFails, allFails] = await Promise.all([count(env, ipKey(ip, gen)), count(env, allKey(gen))]);
+      if (ipFails >= FAILS_PER_IP || allFails >= FAILS_ALL) return { locked: true, ipFails };
+      await Promise.all([
+        env.CONTROL.put(ipKey(ip, gen), String(ipFails + 1), { expirationTtl: FAILS_PER_IP_TTL }),
+        env.CONTROL.put(allKey(gen), String(allFails + 1), { expirationTtl: FAILS_ALL_TTL }),
+      ]);
+      return { locked: false, ipFails: ipFails + 1 };
+    },
+    async succeeded(ip, gen) {
+      const allFails = await count(env, allKey(gen));
+      await env.CONTROL.delete(ipKey(ip, gen));
+      if (allFails > 0) await env.CONTROL.put(allKey(gen), String(allFails - 1), { expirationTtl: FAILS_ALL_TTL });
+      return { ok: true };
+    },
+  };
+}
+
+/**
+ * D-125: one Durable Object for the control page's wrong-PIN counters. A Durable Object handles one request at a time
+ * and its storage calls don't let another request in between, so "read, check, add one" can't be split by a guess sent
+ * at the same moment (KV can't do this, review 2026-12-16 item 2). Counters: per address (5 → wait 15 min from the
+ * last one) and in total (30 → 1 hour), for the current PIN only; a new PIN (new gen) clears them.
+ */
+export class SignInGuard {
+  constructor(ctx, env) { this.ctx = ctx; this.storage = ctx.storage; this.env = env; }
+  now() { return Date.now(); }
+
+  async fetch(request) {
+    const op = new URL(request.url).pathname.slice(1);
+    const body = await request.json().catch(() => ({}));
+    const ip = String(body && body.ip || 'unknown').slice(0, 64), gen = String(body && body.gen || '');
+    if ((await this.storage.get('gen')) !== gen) {
+      await this.storage.deleteAll();
+      await this.storage.put('gen', gen);
+    }
+    const now = this.now();
+    const read = async (key) => {
+      const c = await this.storage.get(key);
+      return c && c.until > now ? c : { n: 0, until: 0 };
+    };
+    const ipC = await read('ip:' + ip), allC = await read('all');
+    if (op === 'begin') {
+      if (ipC.n >= FAILS_PER_IP || allC.n >= FAILS_ALL) return Response.json({ locked: true, ipFails: ipC.n });
+      await this.storage.put({
+        ['ip:' + ip]: { n: ipC.n + 1, until: now + FAILS_PER_IP_TTL * 1000 },
+        all: { n: allC.n + 1, until: now + FAILS_ALL_TTL * 1000 },
+      });
+      await this.tidy(now);
+      return Response.json({ locked: false, ipFails: ipC.n + 1 });
+    }
+    if (op === 'succeeded') {
+      await this.storage.delete('ip:' + ip);
+      if (allC.n > 0) await this.storage.put('all', { n: allC.n - 1, until: allC.until });
+      return Response.json({ ok: true });
+    }
+    return new Response('Not found', { status: 404 });
+  }
+
+  /** Drops expired per-address counters now and then, so storage doesn't grow. */
+  async tidy(now) {
+    if (now - ((await this.storage.get('tidied')) || 0) < 3600000) return;
+    const all = await this.storage.list({ prefix: 'ip:' });
+    const gone = [...all].filter(([, c]) => !(c && c.until > now)).map(([k]) => k);
+    if (gone.length) await this.storage.delete(gone.slice(0, 128));
+    await this.storage.put('tidied', now);
+  }
+}
+
+// ---------------------------------------------------------------- sessions
 
 async function validSession(request, env, record) {
   if (!record) return false;
@@ -1107,4 +1191,4 @@ const MANIFEST = JSON.stringify({
 });
 
 // For tests (node --test tools/cloudflare/control-worker.test.mjs).
-export const _test = { route, autoOff, pinHash, b64url, unb64url, resetAzureToken: () => { azureToken = null; } };
+export const _test = { route, autoOff, pinHash, b64url, unb64url, signInGuard, resetAzureToken: () => { azureToken = null; } };

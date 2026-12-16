@@ -12,8 +12,11 @@ public sealed record GuestSnapshot(
     string Id, string Slug, string Title, string Type, DateTime StartsAtUtc, string TimeZoneId, int DurationMin,
     string? HostMessage, string Accent, bool HasCover, string State, DateTime? ReplayUntil, DateTime? CloudUntil,
     string? CloudMediaUrl, string? PcMediaUrl, GuestSnapshot.ChatInfo Chat, bool ShowViewerCount, int ViewerCap,
-    IReadOnlyList<string> Words, IReadOnlyList<GuestSnapshot.AccessInfo> Access)
+    IReadOnlyList<string> Words, IReadOnlyList<GuestSnapshot.AccessInfo> Access, DateTime? DataUntil = null)
 {
+    // DataUntil (D-129): after this the guest site removes the event's chat, viewers and players' reports, as the PC's
+    // RetentionService does here (PRIV-03): when the replay expires, whether or not a replay is offered. Null: kept.
+
     public sealed record ChatInfo(bool Enabled, int SlowModeSec);
     public sealed record AccessInfo(string Id, string TokenHash, string? PinHash, bool Revoked, string Kind);
 
@@ -37,7 +40,8 @@ public sealed record GuestSnapshot(
             new ChatInfo(e.ChatEnabled, e.SlowModeSec), e.ShowViewerCount, e.ViewerCap ?? 0,
             [.. words.Select(w => w.Trim()).Where(w => w.Length > 0)],
             [.. links.Where(a => a.Kind == AccessKind.View && a.RevokedAtUtc is null)
-                .Select(a => new AccessInfo(a.Id.ToString("N"), a.TokenHash, a.PinHash, false, "View"))]);
+                .Select(a => new AccessInfo(a.Id.ToString("N"), a.TokenHash, a.PinHash, false, "View"))],
+            e.State is EventState.Ended or EventState.Archived ? e.ReplayExpiresAtUtc : null);
     }
 
     public string ToJson() => JsonSerializer.Serialize(this, Json);

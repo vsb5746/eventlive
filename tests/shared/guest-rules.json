@@ -1,0 +1,452 @@
+{
+  "about": "D-128 (review 2026-12-16, D5): the guest rules written twice (C# on the PC, JavaScript in the guest-site Worker) must give the same answers. Both test suites read this file: tests/web/guest-rules.test.mjs and EventStudio.Web.Tests/SharedGuestRulesTests.cs. Add a case here when a rule changes.",
+  "names": [
+    [
+      "  a\u0007b   c  ",
+      "ab c"
+    ],
+    [
+      "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    ],
+    [
+      "   ",
+      null
+    ],
+    [
+      "Ann Lee",
+      "Ann Lee"
+    ],
+    [
+      "﻿Ann",
+      "Ann"
+    ],
+    [
+      "Zoë Ray",
+      "Zoë Ray"
+    ],
+    [
+      "Sam​Alex",
+      "Sam​Alex"
+    ],
+    [
+      "",
+      null
+    ],
+    [
+      "ab",
+      "ab"
+    ],
+    [
+      "A﻿B",
+      "A B"
+    ],
+    [
+      "　Ann　",
+      "Ann"
+    ]
+  ],
+  "texts": [
+    [
+      "a\n\n\n\nb",
+      "a\n\nb"
+    ],
+    [
+      "a\r\nb",
+      "a\nb"
+    ],
+    [
+      "\t hi x",
+      "hi x"
+    ],
+    [
+      "   ",
+      null
+    ],
+    [
+      "line1\nline2",
+      "line1\nline2"
+    ],
+    [
+      "﻿hi",
+      "hi"
+    ],
+    [
+      "hi",
+      "hi"
+    ],
+    [
+      "a b",
+      "a b"
+    ]
+  ],
+  "masks": [
+    [
+      "Café café cafés",
+      [
+        "café"
+      ],
+      "**** **** cafés"
+    ],
+    [
+      "DARN it, darned",
+      [
+        "darn"
+      ],
+      "**** it, darned"
+    ],
+    [
+      "a.b a-b",
+      [
+        "a.b"
+      ],
+      "*** a-b"
+    ],
+    [
+      "no words",
+      [],
+      "no words"
+    ],
+    [
+      "  ",
+      [
+        "  "
+      ],
+      "  "
+    ],
+    [
+      "darn9 9darn darn",
+      [
+        "darn"
+      ],
+      "darn9 9darn ****"
+    ],
+    [
+      "Straße STRASSE",
+      [
+        "straße"
+      ],
+      "****** STRASSE"
+    ],
+    [
+      "İstanbul istanbul",
+      [
+        "istanbul"
+      ],
+      "İstanbul ********"
+    ],
+    [
+      "ÉCOLE école",
+      [
+        "école"
+      ],
+      "***** *****"
+    ]
+  ],
+  "links": [
+    [
+      "nana-s-90th-AbCdEfGhIjKlMnOpQrStUv",
+      "nana-s-90th",
+      "AbCdEfGhIjKlMnOpQrStUv"
+    ],
+    [
+      "x-AbCdEfGhIjKlMnOpQrStU",
+      null,
+      null
+    ],
+    [
+      "-AbCdEfGhIjKlMnOpQrStUv",
+      null,
+      null
+    ],
+    [
+      "nana_AbCdEfGhIjKlMnOpQrStUv",
+      null,
+      null
+    ],
+    [
+      "nana-AbCdEfGhIjKlMnOpQrSt!v",
+      null,
+      null
+    ]
+  ],
+  "pins": [
+    [
+      "4821",
+      "pbkdf2-sha256$1000$ABEiM0RVZneImaq7zN3u/w==$VhkSCrQJdjOhLwzrwoF8dD7RH8aVlPBzsq1HI59ZyCc=",
+      true
+    ],
+    [
+      "4822",
+      "pbkdf2-sha256$1000$ABEiM0RVZneImaq7zN3u/w==$VhkSCrQJdjOhLwzrwoF8dD7RH8aVlPBzsq1HI59ZyCc=",
+      false
+    ],
+    [
+      "4821",
+      "pbkdf2-sha256$1000$/+7dzLuqmYh3ZlVEMyIRAA==$Gl7a24MjH0PmVqYOwsJYWAq8guhixSq/Sg3SQqqt51A=",
+      true
+    ],
+    [
+      "4821",
+      "pbkdf2-sha1$1000$AA==$AA==",
+      false
+    ],
+    [
+      "4821",
+      "nonsense",
+      false
+    ]
+  ],
+  "cookie": {
+    "keyHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "eventId": "0123456789abcdef0123456789abcdef",
+    "accessId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "expiresAtUtc": "2027-01-01T00:00:00Z",
+    "nowUtc": "2026-12-20T00:00:00Z",
+    "pinHashA": "pbkdf2-sha256$1000$ABEiM0RVZneImaq7zN3u/w==$VhkSCrQJdjOhLwzrwoF8dD7RH8aVlPBzsq1HI59ZyCc=",
+    "pinHashB": "pbkdf2-sha256$1000$/+7dzLuqmYh3ZlVEMyIRAA==$Gl7a24MjH0PmVqYOwsJYWAq8guhixSq/Sg3SQqqt51A=",
+    "stampA": "207e70da8140c207",
+    "noPin": "ASNFZ4mrze8BI0VniavN76qqqqqqqqqqqqqqqqqqqqoCAAAAAGs27IAAAAAAAAAAAN6VrrlQxhlH8W5o164fwO8",
+    "withPinA": "ASNFZ4mrze8BI0VniavN76qqqqqqqqqqqqqqqqqqqqoCAAAAAGs27IAgfnDagUDCB-3mxd9hEgbA1FBEcuqA_tY",
+    "legacyPinOk": "ASNFZ4mrze8BI0VniavN76qqqqqqqqqqqqqqqqqqqqoBAAAAAGs27IDJyBT7bMUl2N_iZmyvMsHo",
+    "legacyNoPin": "ASNFZ4mrze8BI0VniavN76qqqqqqqqqqqqqqqqqqqqoAAAAAAGs27ICLrsT80s4nL2qWJBgXWRmu"
+  },
+  "tickets": [
+    {
+      "pcKey": "test-upload-key-0123456789",
+      "eventId": "0123456789abcdef0123456789abcdef",
+      "expiresAtUtc": "2026-12-20T12:00:00Z",
+      "ticket": "ASNFZ4mrze8BI0VniavN7wAAAABrJ8NAlUU04Yan3CPXdR5M9ZEjjA"
+    }
+  ],
+  "purposeKeys": [
+    {
+      "pcKey": "test-upload-key-0123456789",
+      "purpose": "guest-cookie",
+      "keyHex": "732871606e859cad17c7f409361b2d7c05651ab37668f42d091a9b51e46bf77f"
+    }
+  ],
+  "beacons": [
+    {
+      "beacon": {
+        "session": "0123456789abcdef",
+        "stalls": 0,
+        "stalledS": 0,
+        "watchedS": 0,
+        "source": "pc",
+        "player": "native"
+      },
+      "valid": true
+    },
+    {
+      "beacon": {
+        "session": "0123456789abcdef",
+        "stalls": -1,
+        "stalledS": 0,
+        "watchedS": 0,
+        "source": "pc",
+        "player": "native"
+      },
+      "valid": false
+    },
+    {
+      "beacon": {
+        "session": "0123456789abcdef",
+        "stalls": 100001,
+        "stalledS": 0,
+        "watchedS": 0,
+        "source": "pc",
+        "player": "native"
+      },
+      "valid": false
+    },
+    {
+      "beacon": {
+        "session": "0123456789abcdef",
+        "stalls": 0,
+        "stalledS": 0,
+        "watchedS": 172801,
+        "source": "pc",
+        "player": "native"
+      },
+      "valid": false
+    },
+    {
+      "beacon": {
+        "session": "0123456789abcdef",
+        "stalls": 0,
+        "stalledS": 0,
+        "watchedS": 0,
+        "source": "x",
+        "player": "native"
+      },
+      "valid": false
+    },
+    {
+      "beacon": {
+        "session": "0123456789abcdef",
+        "stalls": 0,
+        "stalledS": 0,
+        "watchedS": 0,
+        "source": "pc",
+        "player": "vlc"
+      },
+      "valid": false
+    },
+    {
+      "beacon": {
+        "session": "0123456789abcdef",
+        "stalls": 0,
+        "stalledS": 0,
+        "watchedS": 0,
+        "source": "pc",
+        "player": "native",
+        "firstFrameMs": 600001
+      },
+      "valid": false
+    },
+    {
+      "beacon": {
+        "session": "0123456789abcdef",
+        "stalls": 0,
+        "stalledS": 0,
+        "watchedS": 0,
+        "source": "pc",
+        "player": "native",
+        "firstFrameMs": 1234.5
+      },
+      "valid": true
+    },
+    {
+      "beacon": {
+        "session": "0123456789abcdef",
+        "stalls": 0,
+        "stalledS": 0,
+        "watchedS": 0,
+        "source": "pc",
+        "player": "native",
+        "picked": 4321
+      },
+      "valid": false
+    },
+    {
+      "beacon": {
+        "session": "0123456789abcdef",
+        "stalls": 0,
+        "stalledS": 0,
+        "watchedS": 0,
+        "source": "pc",
+        "player": "native",
+        "picked": 0
+      },
+      "valid": true
+    },
+    {
+      "beacon": {
+        "session": "0123456789abcdef",
+        "stalls": 0,
+        "stalledS": 0,
+        "watchedS": 0,
+        "source": "pc",
+        "player": "native",
+        "quality": 0
+      },
+      "valid": false
+    },
+    {
+      "beacon": {
+        "session": "0123456789abcdef",
+        "stalls": 0,
+        "stalledS": 0,
+        "watchedS": 0,
+        "source": "pc",
+        "player": "native",
+        "quality": 720
+      },
+      "valid": true
+    },
+    {
+      "beacon": {
+        "session": "0123456789abcdef",
+        "stalls": 0,
+        "stalledS": 0,
+        "watchedS": 0,
+        "source": "pc",
+        "player": "native",
+        "behindS": 7.4
+      },
+      "valid": true
+    },
+    {
+      "beacon": {
+        "session": "0123456789abcdef",
+        "stalls": 0,
+        "stalledS": 0,
+        "watchedS": 0,
+        "source": "pc",
+        "player": "native",
+        "behindS": -1
+      },
+      "valid": false
+    },
+    {
+      "beacon": {
+        "session": "0123456789abcdef",
+        "stalls": 0,
+        "stalledS": 0,
+        "watchedS": 0,
+        "source": "pc",
+        "player": "native",
+        "behindS": 601
+      },
+      "valid": false
+    },
+    {
+      "beacon": {
+        "session": "0123456789abcdef",
+        "stalls": 0,
+        "stalledS": 0,
+        "watchedS": 0,
+        "source": "pc",
+        "player": "native",
+        "fallbacks": 2,
+        "fallbackWhy": "networkError:fragLoadError"
+      },
+      "valid": true
+    },
+    {
+      "beacon": {
+        "session": "0123456789abcdef",
+        "stalls": 0,
+        "stalledS": 0,
+        "watchedS": 0,
+        "source": "pc",
+        "player": "native",
+        "fallbackWhy": "bad reason!"
+      },
+      "valid": false
+    },
+    {
+      "beacon": {
+        "session": "0123456789ABCDEF",
+        "stalls": 0,
+        "stalledS": 0,
+        "watchedS": 0,
+        "source": "pc",
+        "player": "native"
+      },
+      "valid": false
+    },
+    {
+      "beacon": {
+        "session": "short",
+        "stalls": 0,
+        "stalledS": 0,
+        "watchedS": 0,
+        "source": "pc",
+        "player": "native"
+      },
+      "valid": false
+    }
+  ]
+}

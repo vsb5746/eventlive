@@ -11,7 +11,7 @@ public sealed record ChatResult(bool Ok, string? Error = null, ChatDto? Message 
 /// Guest chat and operator moderation (FR-WEB-05, FR-MOD-01…05, SEC-06/07). Shared by the guest hub and the
 /// desktop moderation panel (same process), so both see every change immediately.
 /// </summary>
-public sealed class ChatService
+public sealed partial class ChatService
 {
     public const int MaxLength = 300;          // FR-WEB-05
     public const int MaxNameLength = 40;
@@ -150,10 +150,22 @@ public sealed class ChatService
     }
 
     // ---- text rules ----
+    // D-128: "space" is JavaScript's set (String.trim, \s), so the guest site's Worker, which has the same rules, gives the
+    // same answers (shared cases: tests/shared/guest-rules.json). .NET's differs: it leaves U+FEFF (an invisible mark
+    // some phones put first) and counts U+0085.
+    private static readonly char[] Spaces =
+        ['\t', '\n', '\v', '\f', '\r', ' ', '\u00a0', '\u1680', '\u2000', '\u2001', '\u2002', '\u2003', '\u2004', '\u2005', '\u2006',
+         '\u2007', '\u2008', '\u2009', '\u200a', '\u2028', '\u2029', '\u202f', '\u205f', '\u3000', '\ufeff'];
+
+    [GeneratedRegex(@"[\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+")]
+    private static partial Regex SpaceRun();
+
+    private static bool IsBlank(string? s) => s is null || s.AsSpan().Trim(Spaces).IsEmpty;
+
     public static string? CleanName(string? name)
     {
-        if (string.IsNullOrWhiteSpace(name)) return null;
-        var n = Regex.Replace(name.Trim(), @"\s+", " ");
+        if (IsBlank(name)) return null;
+        var n = SpaceRun().Replace(name!.Trim(Spaces), " ");
         n = new string(n.Where(c => !char.IsControl(c)).ToArray());
         if (n.Length > MaxNameLength) n = n[..MaxNameLength];
         return n.Length == 0 ? null : n;
@@ -161,8 +173,8 @@ public sealed class ChatService
 
     public static string? CleanText(string? text)
     {
-        if (string.IsNullOrWhiteSpace(text)) return null;
-        var t = new string(text.Trim().Where(c => !char.IsControl(c) || c == '\n').ToArray());
+        if (IsBlank(text)) return null;
+        var t = new string(text!.Trim(Spaces).Where(c => !char.IsControl(c) || c == '\n').ToArray());
         t = Regex.Replace(t, @"\n{3,}", "\n\n");
         return t.Length == 0 ? null : t;
     }

@@ -35,19 +35,44 @@ class FakeSocket {
 globalThis.WebSocketPair = class { constructor() { this[0] = new FakeSocket(); this[1] = new FakeSocket(); } };
 
 class FakeStorage {
-  constructor() { this.map = new Map(); }
-  async get(k) { return this.map.has(k) ? structuredClone(this.map.get(k)) : undefined; }
+  constructor() { this.map = new Map(); this.alarm = null; this.lists = []; this.sqlRows = new Map(); this.sql = new FakeSql(this.sqlRows); }
+  async get(k) {
+    if (Array.isArray(k)) return new Map(k.filter((x) => this.map.has(x)).map((x) => [x, structuredClone(this.map.get(x))]));
+    return this.map.has(k) ? structuredClone(this.map.get(k)) : undefined;
+  }
   async put(k, v) {
     if (typeof k === 'object') { for (const [a, b] of Object.entries(k)) this.map.set(a, structuredClone(b)); return; }
     this.map.set(k, structuredClone(v));
   }
-  async delete(k) { return this.map.delete(k); }
-  async deleteAll() { this.map.clear(); }
+  async delete(k) { if (Array.isArray(k)) { let n = 0; for (const x of k) n += this.map.delete(x) ? 1 : 0; return n; } return this.map.delete(k); }
+  async deleteAll() { this.map.clear(); this.sqlRows.clear(); }
   async list({ prefix = '', start, reverse, limit } = {}) {
+    this.lists.push(prefix);
     let keys = [...this.map.keys()].filter((k) => k.startsWith(prefix) && (!start || k >= start)).sort();
     if (reverse) keys.reverse();
     if (limit) keys = keys.slice(0, limit);
     return new Map(keys.map((k) => [k, structuredClone(this.map.get(k))]));
+  }
+  async getAlarm() { return this.alarm; }
+  async setAlarm(t) { this.alarm = t; }
+  async deleteAlarm() { this.alarm = null; }
+}
+
+/** Just the statements the room's index uses (D-129); the real thing runs in workerd (tools/cloudflare/workerd-check). */
+class FakeSql {
+  constructor(rows) { this.rows = rows; }
+  exec(q, ...a) {
+    const out = (rows) => ({ toArray: () => rows });
+    if (/^CREATE/.test(q)) return out([]);
+    if (/^INSERT INTO changed/.test(q)) { this.rows.set(a[0], a[1]); return out([]); }
+    if (q === 'SELECT key FROM changed WHERE updated > ?') return out([...this.rows].filter(([, u]) => u > a[0]).map(([key]) => ({ key })));
+    if (/^SELECT key FROM changed WHERE key >= 'b:'/.test(q)) {
+      const b = [...this.rows].filter(([k]) => k.startsWith('b:')).sort((x, y) => x[1] - y[1]);
+      return out(b.slice(0, 1).map(([key]) => ({ key })));
+    }
+    if (q === 'DELETE FROM changed WHERE key = ?') { this.rows.delete(a[0]); return out([]); }
+    if (q === 'DELETE FROM changed') { this.rows.clear(); return out([]); }
+    throw new Error('FakeSql: unexpected ' + q);
   }
 }
 
@@ -61,6 +86,12 @@ class FakeKV {
   async getWithMetadata(k) { const v = this.map.get(k); return v ? { value: v.value, metadata: v.metadata } : { value: null, metadata: null }; }
   async put(k, value, opts) { this.map.set(k, { value, metadata: opts && opts.metadata }); }
   async delete(k) { this.map.delete(k); }
+  // As KV: pages of keys (2 per page here, so paging is tested), sorted.
+  async list({ prefix = '', cursor } = {}) {
+    const all = [...this.map.keys()].filter((k) => k.startsWith(prefix)).sort();
+    const from = cursor ? Number(cursor) : 0, keys = all.slice(from, from + 2).map((name) => ({ name }));
+    return from + 2 >= all.length ? { keys, list_complete: true } : { keys, list_complete: false, cursor: String(from + 2) };
+  }
 }
 
 const PC_KEY = 'test-upload-key-0123456789';
@@ -161,6 +192,21 @@ test('publishing maps the address to the event; a new address drops the old one;
 
 // ---- guests: links, cookies, PIN (SEC-03/04/05, D-018)
 
+test('D-127: the PC can ask which events the site holds (all pages of KV), and only with the key', async () => {
+  const t = setup();
+  assert.equal((await call(t.env, '/pc/events')).status, 401);
+  const ids = ['0123456789abcdef0123456789abcdef', '11111111111111111111111111111111', '22222222222222222222222222222222'];
+  for (const [n, id] of ids.entries()) {
+    assert.equal((await pc(t.env, '/pc/events/' + id, 'PUT', snapshot({ id, slug: 'event-' + n }))).status, 204);
+  }
+  t.env.GUEST.map.set('cover:33333333333333333333333333333333', { value: 'x' }); // a cover left without an address
+  const r = await pc(t.env, '/pc/events');
+  assert.equal(r.status, 200);
+  assert.deepEqual((await r.json()).ids, [...ids, '33333333333333333333333333333333']);
+  assert.equal((await pc(t.env, '/pc/events/' + ids[1], 'DELETE')).status, 204);
+  assert.deepEqual((await (await pc(t.env, '/pc/events')).json()).ids, [ids[0], ids[2], '33333333333333333333333333333333']);
+});
+
 test('a private link sets the cookie and opens the page; without it the page is "not found"', async () => {
   const t = setup();
   await publish(t.env);
@@ -230,7 +276,7 @@ test('a cookie made with another key or for another event is refused', async () 
   await publish(t.env);
   const good = await guestCookie(t.env);
   const value = good.split(';')[0].split('=')[1];
-  const forged = await W.protectCookie(new TextEncoder().encode('other'), ID, ACCESS, true, Date.now() + 86400000);
+  const forged = await W.protectCookie(new TextEncoder().encode('other'), ID, ACCESS, null, Date.now() + 86400000);
   assert.equal((await call(t.env, '/e/sam-and-alex/info', { headers: { Cookie: `es_${ID}=${forged}` } })).status, 404);
   const tampered = value.slice(0, -2) + (value.endsWith('AA') ? 'BB' : 'AA');
   assert.equal((await call(t.env, '/e/sam-and-alex/info', { headers: { Cookie: `es_${ID}=${tampered}` } })).status, 404);
@@ -266,6 +312,69 @@ test('PIN: the right one opens the event; 5 wrong ones lock that address for 10 
   // The address is never stored, only a keyed hash of it (PRIV-01).
   assert.ok([...t.room().ctx.storage.map.keys()].every((k) => !k.includes('198.51')));
 });
+
+test('D-124: a PIN added or changed later asks guests already in for it; their chat socket is closed', async () => {
+  const t = setup();
+  await publish(t.env);
+  const cookie = await guestCookie(t.env);
+  assert.equal((await call(t.env, '/e/sam-and-alex/info', { headers: { Cookie: cookie } })).status, 200);
+  const ws = await connect(t, cookie);
+  await ws.call('Join', 'sam-and-alex', 'Ann');
+  // A PIN is added: the old cookie no longer opens the event, the open socket is closed.
+  const first = await pinHash('4821');
+  await publish(t.env, { access: [{ ...snapshot().access[0], pinHash: first }] });
+  assert.equal(ws.closed, 4003);
+  const info = await call(t.env, '/e/sam-and-alex/info', { headers: { Cookie: cookie } });
+  assert.equal(info.status, 401);
+  assert.equal((await info.json()).state, 'pin');
+  const tryPin = (c, pin) => call(t.env, '/e/sam-and-alex/pin', {
+    method: 'POST', headers: { Cookie: c, 'CF-Connecting-IP': '198.51.100.9', 'Content-Type': 'application/json' }, body: JSON.stringify({ pin }),
+  });
+  const ok = await tryPin(cookie, '4821');
+  assert.equal(ok.status, 200);
+  const withPin = cookieFrom(ok);
+  assert.equal((await call(t.env, '/e/sam-and-alex/info', { headers: { Cookie: withPin } })).status, 200);
+  // Opening the link again keeps the PIN entered.
+  const again = cookieFrom(await call(t.env, '/e/sam-and-alex-' + TOKEN, { redirect: 'manual', headers: { Cookie: withPin } }));
+  assert.equal((await call(t.env, '/e/sam-and-alex/info', { headers: { Cookie: again } })).status, 200);
+  const ws2 = await connect(t, withPin);
+  await ws2.call('Join', 'sam-and-alex', 'Ann');
+  // The PIN changes (same digits: a new hash): asked again, socket closed.
+  await publish(t.env, { access: [{ ...snapshot().access[0], pinHash: await pinHash('4821') }] });
+  assert.equal(ws2.closed, 4003);
+  assert.equal((await call(t.env, '/e/sam-and-alex/info', { headers: { Cookie: withPin } })).status, 401);
+  // Publishing the same PIN again closes nothing.
+  const now = cookieFrom(await tryPin(withPin, '4821'));
+  const ws3 = await connect(t, now);
+  await ws3.call('Join', 'sam-and-alex', 'Ann');
+  const snap = t.room().room._snap;
+  await publish(t.env, { access: snap.access, title: 'Sam & Alex (renamed)' });
+  assert.equal(ws3.closed, null);
+  // PIN removed: everyone in.
+  await publish(t.env);
+  assert.equal((await call(t.env, '/e/sam-and-alex/info', { headers: { Cookie: cookie } })).status, 200);
+});
+
+test('D-124: a cookie from before (PIN ok byte, no stamp) still opens an event without a PIN, and asks for the PIN otherwise', async () => {
+  const t = setup();
+  await publish(t.env);
+  const key = await W.purposeKey(PC_KEY, 'guest-cookie');
+  const legacy = await legacyCookie(key, true);
+  assert.equal((await call(t.env, '/e/sam-and-alex/info', { headers: { Cookie: `es_${ID}=${legacy}` } })).status, 200);
+  await publish(t.env, { access: [{ ...snapshot().access[0], pinHash: await pinHash('4821') }] });
+  assert.equal((await call(t.env, '/e/sam-and-alex/info', { headers: { Cookie: `es_${ID}=${legacy}` } })).status, 401);
+});
+
+async function legacyCookie(key, pinOk) {
+  const buf = new Uint8Array(57);
+  buf.set(Buffer.from(ID, 'hex'), 0);
+  buf.set(Buffer.from(ACCESS, 'hex'), 16);
+  buf[32] = pinOk ? 1 : 0;
+  new DataView(buf.buffer).setBigInt64(33, BigInt(Math.floor(Date.parse('2027-01-01T00:00:00Z') / 1000)));
+  const k = await webcrypto.subtle.importKey('raw', key, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  buf.set(new Uint8Array(await webcrypto.subtle.sign('HMAC', k, buf.subarray(0, 41))).subarray(0, 16), 41);
+  return Buffer.from(buf).toString('base64url');
+}
 
 test('the calendar file and the privacy page', async () => {
   const t = setup();
@@ -318,6 +427,98 @@ test('join, chat with the rules from ChatService, and the PC sees it all', async
   await a.closing;
   const left = await (await pc(t.env, `/pc/events/${ID}/room?since=${after.now - 1000}`)).json();
   assert.equal(left.viewers[0].watchS, 32);
+});
+
+test('D-129: after the first follow, the PC gets only what changed, read from the index, not every viewer and report', async () => {
+  const t = setup();
+  await publish(t.env);
+  const a = await connect(t, await guestCookie(t.env), '203.0.113.5'), b = await connect(t, await guestCookie(t.env), '203.0.113.6');
+  await a.call('Join', 'sam-and-alex', 'Ann');
+  await b.call('Join', 'sam-and-alex', 'Bob');
+  const beacon = { session: '0123456789abcdef', stalls: 0, stalledS: 0, watchedS: 10, source: 'cloud', player: 'hlsjs' };
+  await a.call('PlayerStats', beacon);
+  const first = await (await pc(t.env, `/pc/events/${ID}/room?after=0&since=0`)).json();
+  assert.equal(first.beacons.length, 1);
+  t.room().room.clock += 5000;
+  b.close(1000);
+  await b.closing; // Bob leaves: his record changes
+  const storage = t.room().ctx.storage;
+  storage.lists = [];
+  const next = await (await pc(t.env, `/pc/events/${ID}/room?after=0&since=${first.now}`)).json();
+  assert.deepEqual(storage.lists.filter((p) => p === 'v:' || p === 'b:'), [], 'no whole-list reads');
+  assert.equal(next.beacons.length, 0, 'the report did not change');
+  assert.equal(next.viewers.length, 2, 'Bob (changed) and Ann (still watching)');
+  await a.call('PlayerStats', { ...beacon, watchedS: 20 });
+  const third = await (await pc(t.env, `/pc/events/${ID}/room?after=0&since=${next.now - 1}`)).json();
+  assert.deepEqual(third.beacons.map((x) => x.watchedS), [20]);
+});
+
+test('D-129: a new player\u2019s report is counted, not listed; at the limit the oldest goes', async () => {
+  const t = setup();
+  await publish(t.env);
+  const ws = await connect(t, await guestCookie(t.env));
+  await ws.call('Join', 'sam-and-alex', 'Ann');
+  const beacon = (session) => ({ session, stalls: 0, stalledS: 0, watchedS: 1, source: 'pc', player: 'native' });
+  await ws.call('PlayerStats', beacon('000000000000000a'));
+  t.room().room.clock += 1000;
+  await ws.call('PlayerStats', beacon('000000000000000b'));
+  const storage = t.room().ctx.storage;
+  assert.equal(storage.map.get('bcount'), 2);
+  storage.lists = [];
+  storage.map.set('bcount', 5000); // as if full
+  t.room().room.clock += 1000;
+  await ws.call('PlayerStats', beacon('000000000000000c'));
+  assert.deepEqual(storage.lists, [], 'no list');
+  assert.ok(!storage.map.has('b:000000000000000a'), 'the oldest report went');
+  assert.ok(storage.map.has('b:000000000000000c'));
+  assert.equal(storage.map.get('bcount'), 5000);
+});
+
+test('D-129: once the replay has expired the room removes guests\u2019 data (PRIV-03); address hashes go after 30 days (PRIV-01)', async () => {
+  const t = setup();
+  await publish(t.env);
+  const cookie = await guestCookie(t.env);
+  const ws = await connect(t, cookie);
+  await ws.call('Join', 'sam-and-alex', 'Ann');
+  await ws.call('SendChat', 'Lovely');
+  const room = t.room().room, storage = t.room().ctx.storage;
+  assert.equal(storage.alarm, room.clock + 24 * 3600000, 'the daily check is set once there is data');
+  ws.close(1000);
+  await ws.closing;
+
+  // 31 days later, still before the replay ends: only the address hash goes.
+  await publish(t.env, { state: 'Ended', replayUntil: '2027-03-01T00:00:00Z', dataUntil: '2027-03-01T00:00:00Z' });
+  room.clock += 31 * 86400000;
+  await room.alarm();
+  const viewer = [...storage.map].find(([k]) => k.startsWith('v:'))[1];
+  assert.equal(viewer.ip, null);
+  assert.equal(viewer.name, 'Ann');
+  assert.ok([...storage.map.keys()].some((k) => k.startsWith('m:')), 'chat kept until the replay expires');
+  assert.ok(storage.alarm > room.clock, 'checks again tomorrow');
+
+  // After the replay's end: chat, viewers, reports go; the event stays (its page says it has ended).
+  room.clock = Date.parse('2027-03-01T00:00:01Z');
+  await room.alarm();
+  assert.deepEqual([...storage.map.keys()].filter((k) => k !== 'snap'), []);
+  assert.equal(storage.sqlRows.size, 0);
+  const info = await call(t.env, '/e/sam-and-alex/info', { headers: { Cookie: await guestCookie(t.env) } }); // the first cookie has expired by now
+  assert.equal(info.status, 200);
+  assert.equal((await info.json()).state, 'ended');
+});
+
+test('D-129: without dataUntil (a PC from before), the replay\u2019s end is used; deleting the event removes its timer', async () => {
+  const t = setup();
+  await publish(t.env, { state: 'Ended', replayUntil: '2027-01-10T00:00:00Z' });
+  const room = t.room().room, storage = t.room().ctx.storage;
+  await room.addMessage({ author: 'Host', text: 'Thanks', host: true });
+  room.clock = Date.parse('2027-01-10T00:00:01Z');
+  await room.alarm();
+  assert.ok(![...storage.map.keys()].some((k) => k.startsWith('m:')));
+  await room.addMessage({ author: 'Host', text: 'Again', host: true });
+  assert.ok(storage.alarm);
+  assert.equal((await pc(t.env, '/pc/events/' + ID, 'DELETE')).status, 204);
+  assert.equal(storage.alarm, null);
+  assert.equal(storage.map.size, 0);
 });
 
 test('host moderation from the PC: post, delete, pin, mute', async () => {

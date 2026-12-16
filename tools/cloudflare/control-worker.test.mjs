@@ -2,15 +2,35 @@
 // Azure, the PC and KV are fakes; nothing leaves this machine.
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import worker, { _test } from './control-worker.js';
+import worker, { _test, SignInGuard } from './control-worker.js';
 
 const ORIGIN = 'https://control.example.com';
 const KEY = 'k'.repeat(64);
-let kv, power, studio, calls, pcCalls;
+let kv, power, studio, calls, pcCalls, guard;
 const EID = '0d5c6f9e-1b2a-4c3d-8e9f-a0b1c2d3e4f5';
+
+/** As the runtime: a Durable Object gets one request at a time (requests wait their turn). */
+function fakeGuardNamespace() {
+  const map = new Map();
+  const storage = {
+    get: async (k) => map.get(k),
+    put: async (k, v) => { if (typeof k === 'object') for (const [a, b] of Object.entries(k)) map.set(a, b); else map.set(k, v); },
+    delete: async (k) => { for (const x of [k].flat()) map.delete(x); },
+    deleteAll: async () => map.clear(),
+    list: async ({ prefix }) => new Map([...map].filter(([k]) => k.startsWith(prefix))),
+  };
+  const obj = new SignInGuard({ storage }, {});
+  let queue = Promise.resolve();
+  return {
+    map, obj,
+    idFromName: (n) => n,
+    get: () => ({ fetch: (url, init) => (queue = queue.then(() => obj.fetch(new Request(url, init)))) }),
+  };
+}
 
 function env() {
   return {
+    ...(guard ? { SIGN_IN: guard } : {}),
     CONTROL: {
       get: async (k, type) => (kv.has(k) ? (type === 'json' ? JSON.parse(kv.get(k)) : kv.get(k)) : null),
       put: async (k, v) => { kv.set(k, v); },
@@ -22,7 +42,7 @@ function env() {
 }
 
 beforeEach(() => {
-  kv = new Map(); power = 'deallocated'; studio = null; calls = []; pcCalls = [];
+  kv = new Map(); power = 'deallocated'; studio = null; calls = []; pcCalls = []; guard = null;
   _test.resetAzureToken();
   globalThis.fetch = async (url, opts = {}) => {
     const u = String(url);
@@ -91,6 +111,49 @@ test('wrong PINs are limited per address, and a new PIN signs everyone out', asy
   await req('POST', '/api/pin', { key: KEY, body: { pin: '13579135' } });
   assert.equal((await req('GET', '/api/session', { cookie })).status, 401);
   assert.equal((await req('GET', '/api/session', { cookie: cookie.slice(0, -2) + 'xx' })).status, 401);
+});
+
+test('D-124: without the SIGN_IN binding (KV), a new PIN starts with no wrong-PIN counts', async () => {
+  await signIn();
+  for (let i = 0; i < 5; i++) await req('POST', '/api/login', { body: { pin: '999999' }, ip: '2.2.2.2' });
+  assert.equal((await req('POST', '/api/login', { body: { pin: '246810' }, ip: '2.2.2.2' })).status, 429);
+  await req('POST', '/api/pin', { key: KEY, body: { pin: '13579135' } });
+  assert.equal((await req('POST', '/api/login', { body: { pin: '13579135' }, ip: '2.2.2.2' })).status, 200, 'the message says so: "or set a new PIN"');
+});
+
+test('D-125: with the SignInGuard, 50 guesses at once are all counted: 5 per address, then locked', async () => {
+  guard = fakeGuardNamespace();
+  await signIn();
+  const answers = await Promise.all(Array.from({ length: 50 }, () => req('POST', '/api/login', { body: { pin: '999999' }, ip: '2.2.2.2' })));
+  const codes = answers.map((r) => r.status);
+  assert.equal(codes.filter((c) => c === 401).length, 5);
+  assert.equal(codes.filter((c) => c === 429).length, 45);
+  assert.equal((await req('POST', '/api/login', { body: { pin: '246810' }, ip: '2.2.2.2' })).status, 429, 'even the right PIN waits');
+  assert.equal((await req('POST', '/api/login', { body: { pin: '246810' }, ip: '3.3.3.3' })).status, 200, 'another address is not locked');
+  assert.equal(kv.size, 1, 'nothing but the PIN in KV');
+});
+
+test('D-125: the total lock-out (30 wrong in all) holds an hour; a right PIN takes its own try back; a new PIN clears all', async () => {
+  guard = fakeGuardNamespace();
+  await signIn();
+  for (let a = 0; a < 6; a++) for (let i = 0; i < 5; i++) await req('POST', '/api/login', { body: { pin: '999999' }, ip: '10.0.0.' + a });
+  assert.equal((await req('POST', '/api/login', { body: { pin: '246810' }, ip: '10.9.9.9' })).status, 429, '30 in total: everyone waits');
+  guard.obj.now = () => Date.now() + 60 * 60000 + 1000;
+  assert.equal((await req('POST', '/api/login', { body: { pin: '246810' }, ip: '10.9.9.9' })).status, 200, 'after an hour');
+  assert.equal(guard.map.get('all').n, 0, 'the right PIN did not count');
+  guard.obj.now = () => Date.now();
+  for (let i = 0; i < 5; i++) await req('POST', '/api/login', { body: { pin: '999999' }, ip: '2.2.2.2' });
+  assert.equal((await req('POST', '/api/login', { body: { pin: '246810' }, ip: '2.2.2.2' })).status, 429);
+  await req('POST', '/api/pin', { key: KEY, body: { pin: '13579135' } });
+  assert.equal((await req('POST', '/api/login', { body: { pin: '13579135' }, ip: '2.2.2.2' })).status, 200);
+});
+
+test('D-125: wrong-PIN messages count down the tries left', async () => {
+  guard = fakeGuardNamespace();
+  await signIn();
+  const msgs = [];
+  for (let i = 0; i < 5; i++) msgs.push((await (await req('POST', '/api/login', { body: { pin: '999999' }, ip: '4.4.4.4' })).json()).error);
+  assert.deepEqual(msgs, ['Wrong PIN. 4 tries left.', 'Wrong PIN. 3 tries left.', 'Wrong PIN. 2 tries left.', 'Wrong PIN. 1 try left.', 'Wrong PIN. Wait 15 minutes.']);
 });
 
 test('actions need the session and the same origin', async () => {

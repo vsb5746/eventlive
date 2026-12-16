@@ -1,0 +1,20 @@
+// D-131: the eventstudio-control Worker (control page, D-090), as deployed on 16 Dec 2026 plus, NEW in 0.21.0, the
+// SIGN_IN Durable Object (D-125: exact wrong-PIN counting). Deploying this creates that Durable Object (migration v1);
+// until then the Worker counts in KV, as before. Everything else here is what the account already has.
+// Deploy: npx wrangler deploy -c tools/cloudflare/wrangler/control.jsonc
+// Not here: the secrets AZURE_CLIENT_SECRET and CONTROL_KEY, and the text variables AZURE_TENANT_ID, AZURE_CLIENT_ID,
+// AZURE_SUBSCRIPTION_ID, AZURE_RESOURCE_GROUP, AZURE_VM_NAME (set in the dashboard; keep_vars keeps them).
+{
+  "$schema": "https://unpkg.com/wrangler/config-schema.json",
+  "name": "eventstudio-control",
+  "main": "../control-worker.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "keep_vars": true,
+  "routes": [{ "pattern": "livesetup.pureheartevents.com.au", "custom_domain": true }],
+  "triggers": { "crons": ["*/15 * * * *"] },
+  "vars": { "STUDIO_URL": "https://live.pureheartevents.com.au" },
+  "kv_namespaces": [{ "binding": "CONTROL", "id": "cd7e05aa38f946ed9ea40192f1c27315" }],
+  "durable_objects": { "bindings": [{ "name": "SIGN_IN", "class_name": "SignInGuard" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["SignInGuard"] }]
+}

@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.21.0 — 2026-12-16 — Review fixes: PIN changes, sign-in lock-out, sync, guest-site data
+
+- **PIN changes count at once (D-124):** a PIN added or changed on a link now asks guests who entered the old one (or
+  none) again, on the PC and on the guest site, and closes their open chat. Guests on PIN events enter the PIN once more
+  after this update.
+- **Control page sign-in (D-125):** wrong PINs are counted exactly, also when many are sent at once (after the control
+  Worker is redeployed with its new file).
+- **Pause after a restart (D-126):** Go live after an app restart resumes a pause the right way (operator or
+  self-healing).
+- **Guest site sync (D-127):** events deleted while the guest site was unreachable are removed from it later; host
+  actions (delete message, mute) are kept in a file until sent.
+- **Same rules on the PC and the guest site (D-128):** shared test cases; names and chat text treat spaces the same.
+- **Guest-site rooms (D-129):** the PC's follow reads only what changed; guests' data is removed after the event's
+  data date (after the guest Worker is redeployed).
+- **Faster catch-up of the cloud copy (D-130):** three chunks at a time after a break.
+- **Cloudflare files (D-131):** a Wrangler file per Worker, and deploy steps in `tools/cloudflare/README.md`.
+- **Tests:** new unit and node tests for each, and a check of both changed Workers in Cloudflare's runtime (workerd).
+
 ## 0.20.0 — 2026-12-16 — Backup camera phone, camera controls, delay readout
 
 - **Backup camera (D-121):** pair a second phone and choose **Backup camera** on it. If the main phone stops sending

@@ -9,7 +9,33 @@ using Microsoft.Extensions.Logging;
 namespace EventStudio.Media;
 
 /// <summary>Written while live so a crash or power cut can be resumed on the next start (FR-OPS-04).</summary>
-public sealed record LiveMarker(Guid EventId, StreamProfile Profile, bool ClosedByOperator);
+public sealed record LiveMarker(Guid EventId, StreamProfile Profile, bool ClosedByOperator)
+{
+    /// <summary>D-126: who had paused the event when the marker was last written (None in markers from before).</summary>
+    public PauseReason Pause { get; init; }
+}
+
+/// <summary>D-126: who put the event on "We'll be right back" (FR-LIVE-06).</summary>
+public enum PauseReason
+{
+    /// <summary>Not paused.</summary>
+    None,
+    /// <summary>The operator (Studio or phone): only the operator takes it off.</summary>
+    Operator,
+    /// <summary>Self-healing (the camera seems gone): taken off by itself once new video comes (D-035, D-073).</summary>
+    SelfHealing,
+}
+
+/// <summary>D-126: what the live pipeline is doing.</summary>
+public enum PipelinePhase
+{
+    /// <summary>Running normally (or not live at all).</summary>
+    Running,
+    /// <summary>It stopped without the operator asking; restarting with back-off until it runs steadily again.</summary>
+    Restarting,
+    /// <summary>Restarting, but the source can't send video yet (phone not connected): waiting for it (D-056).</summary>
+    WaitingForSource,
+}
 
 /// <summary>
 /// Orchestrates Go Live / Pause / End for one event at a time (§10.3, FR-LIVE-02, FR-EVT-10) and keeps the stream
@@ -43,14 +69,45 @@ public sealed class LiveSessionService
     private DateTimeOffset _startedAt;
     private long _lastFrame;
     private DateTimeOffset _lastFrameAt;
-    // _autoPaused, _healing and _waitingForSource change only under _gate (D-111); some reads are without it.
-    private volatile bool _autoPaused;
+    // D-126 (review 2026-12-16, D3): the session's state is these two values, not separate flags; they change only under
+    // _gate (D-111), through SetPauseAsync and MoveTo; some reads are without it. LiveControl reads Pause instead of
+    // keeping its own copy (review item 4: the two copies disagreed after a resume).
+    private volatile PauseReason _pause;
+    private volatile PipelinePhase _phase;
     private bool _masterStopped;
-    private volatile bool _healing;
     private bool _killedByWatchdog;
     private string? _stallReason; // D-110: why the watchdog stopped FFmpeg (its own last line is often unrelated)
-    private volatile bool _waitingForSource;
     private bool _warmStart;
+
+    /// <summary>D-126: the moves the pipeline phase may make; anything else is logged (and still made, so live never stops).</summary>
+    private static readonly HashSet<(PipelinePhase From, PipelinePhase To)> AllowedMoves =
+    [
+        (PipelinePhase.Running, PipelinePhase.Restarting),            // stopped unexpectedly
+        (PipelinePhase.Restarting, PipelinePhase.Restarting),         // failed again
+        (PipelinePhase.Restarting, PipelinePhase.WaitingForSource),   // no source to restart with
+        (PipelinePhase.WaitingForSource, PipelinePhase.Restarting),   // the source is back
+        (PipelinePhase.Restarting, PipelinePhase.Running),            // ran steadily: healed
+    ];
+
+    /// <summary>D-126: true when the pipeline phase may move from <paramref name="from"/> to <paramref name="to"/>.</summary>
+    public static bool CanMove(PipelinePhase from, PipelinePhase to) => (from == to && from == PipelinePhase.Running) || AllowedMoves.Contains((from, to));
+
+    private void MoveTo(PipelinePhase to)
+    {
+        if (!CanMove(_phase, to)) _logger.LogWarning("Unexpected live pipeline move {From} -> {To}", _phase, to);
+        _phase = to;
+    }
+
+    /// <summary>A new live session or the end: the phase starts over.</summary>
+    private void ResetPhase() => _phase = PipelinePhase.Running;
+
+    /// <summary>D-126: who paused, kept in the resume marker too so a resumed event comes back the same way.</summary>
+    private void SetPause(PauseReason pause)
+    {
+        if (_pause == pause) return;
+        _pause = pause;
+        if (LiveEventId is { } id && ReadMarker(_paths) is { } m && m.EventId == id) WriteMarker(m with { Pause = pause });
+    }
 
     /// <summary>
     /// Whether the source can deliver video now (the phone camera: a phone is connected). While it can't, self-healing
@@ -106,7 +163,13 @@ public sealed class LiveSessionService
 
     public Guid? LiveEventId { get; private set; }
     public bool IsStreaming => _runner.IsRunning;
-    public bool IsHealing => _healing;
+    public bool IsHealing => _phase != PipelinePhase.Running;
+
+    /// <summary>D-126: who has the live event on "We'll be right back" (None when it isn't, or nothing is live).</summary>
+    public PauseReason Pause => LiveEventId is null ? PauseReason.None : _pause;
+
+    /// <summary>D-126: what the live pipeline is doing.</summary>
+    public PipelinePhase Phase => _phase;
 
     /// <summary>D-086: FFmpeg is running and got new video frames in the last <see cref="FlowingWithin"/>.</summary>
     public bool VideoFlowing => _runner.IsRunning && _lastFrame > 0 && _time.GetUtcNow() - _lastFrameAt <= FlowingWithin;
@@ -183,10 +246,17 @@ public sealed class LiveSessionService
             _healCts = new CancellationTokenSource();
             _profile = profile;
             _attempt = 0;
-            _autoPaused = false;
-            _healing = false;
-            _waitingForSource = false;
+            ResetPhase();
             _masterStopped = false;
+            // D-126 (review item 4): resuming a paused event keeps it paused, by whoever paused it. Self-healing's pause
+            // ends by itself once new video comes; the operator's (or an older marker that didn't say) stays until the
+            // operator takes it off, and the Studio shows it as paused.
+            _pause = resuming && e.State == EventState.Paused
+                ? ReadMarker(_paths) is { EventId: var markerId, Pause: PauseReason.SelfHealing } && markerId == eventId ? PauseReason.SelfHealing : PauseReason.Operator
+                : PauseReason.None;
+            var before = _pause == PauseReason.SelfHealing
+                ? LivePlaylist.NewestSegment(await PlaylistFile.ReadAsync(Path.Combine(_paths.EventLiveDir(eventId), PipelineBuilder.PlaylistName)))
+                : -1;
             LiveEventId = eventId;
             var cmd = StartPipeline(eventId);
             Mirror?.Start(eventId);
@@ -200,8 +270,13 @@ public sealed class LiveSessionService
                 Encoder = profile.Encoder.ToString(),
                 Device = profile.Source.Kind == SourceKind.DirectShow ? profile.Source.VideoDevice ?? "" : profile.Source.Kind.ToString(),
             }, ct);
-            WriteMarker(new LiveMarker(eventId, profile, ClosedByOperator: false));
+            WriteMarker(new LiveMarker(eventId, profile, ClosedByOperator: false) { Pause = _pause });
             _watchdog.Change(TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2));
+            if (_pause == PauseReason.SelfHealing)
+            {
+                var token = _healCts.Token;
+                InBackground(() => BackToLiveOnFirstChunkAsync(eventId, before, token), "Back to Live after the resume");
+            }
             _logger.LogInformation("{Action} event {EventId}", resuming ? "Resumed" : "Went live with", eventId);
 
             InBackground(() => NotifyWhenPlayableAsync(eventId, cmd.HlsPlaylistPath!), "Telling guests the stream is up");
@@ -270,14 +345,14 @@ public sealed class LiveSessionService
             return;
         }
 
-        if (_healing && now - _startedAt > StableAfter && _lastFrameAt > _startedAt)
+        if (_phase == PipelinePhase.Restarting && now - _startedAt > StableAfter && _lastFrameAt > _startedAt)
         {
-            _healing = false;
+            MoveTo(PipelinePhase.Running);
             Interlocked.Exchange(ref _attempt, 0);
             _logger.LogInformation("Stream healed for {EventId}", eventId);
-            if (_autoPaused)
+            if (_pause == PauseReason.SelfHealing)
             {
-                _autoPaused = false;
+                SetPause(PauseReason.None);
                 await SetStateIfAsync(eventId, EventState.Paused, EventState.Live);
             }
             Healed?.Invoke(eventId);
@@ -307,7 +382,7 @@ public sealed class LiveSessionService
             try
             {
                 if (LiveEventId != eventId) return; // ended meanwhile
-                _healing = true;
+                MoveTo(PipelinePhase.Restarting);
                 var attempt = Interlocked.Increment(ref _attempt);
                 delay = Backoff[Math.Min(attempt - 1, Backoff.Length - 1)];
                 token = _healCts.Token;
@@ -316,8 +391,8 @@ public sealed class LiveSessionService
                 Healing?.Invoke(eventId, attempt, delay, detail);
                 // Repeated failed runs (no video at all, stalled, or died at once): the camera is probably gone —
                 // show guests "We'll be right back" (D-035).
-                if (failedRun && attempt >= 2 && !_autoPaused && await SetStateIfAsync(eventId, EventState.Live, EventState.Paused))
-                    _autoPaused = true;
+                if (failedRun && attempt >= 2 && _pause == PauseReason.None && await SetStateIfAsync(eventId, EventState.Live, EventState.Paused))
+                    SetPause(PauseReason.SelfHealing);
             }
             finally
             {
@@ -340,11 +415,11 @@ public sealed class LiveSessionService
             if (_profile is { } profile && SourceReady is { } ready && !ready(profile.Source.Kind))
             {
                 // No source yet (phone not connected): wait quietly, guests see "We'll be right back" (D-056).
-                if (!_waitingForSource)
+                if (_phase != PipelinePhase.WaitingForSource)
                 {
-                    _waitingForSource = true;
+                    MoveTo(PipelinePhase.WaitingForSource);
                     _logger.LogInformation("Waiting for the {Source} to send video before restarting {EventId}", Describe(profile.Source.Kind), eventId);
-                    if (!_autoPaused && await SetStateIfAsync(eventId, EventState.Live, EventState.Paused)) _autoPaused = true;
+                    if (_pause == PauseReason.None && await SetStateIfAsync(eventId, EventState.Live, EventState.Paused)) SetPause(PauseReason.SelfHealing);
                 }
                 InBackground(async () =>
                 {
@@ -353,15 +428,15 @@ public sealed class LiveSessionService
                 }, "Waiting for the source");
                 return;
             }
-            if (_waitingForSource)
+            if (_phase == PipelinePhase.WaitingForSource)
             {
-                _waitingForSource = false;
+                MoveTo(PipelinePhase.Restarting);
                 _logger.LogInformation("The source is back: restarting {EventId}", eventId);
             }
             _logger.LogInformation("Restarting pipeline for {EventId} (attempt {Attempt})", eventId, _attempt);
             var before = LivePlaylist.NewestSegment(await PlaylistFile.ReadAsync(Path.Combine(_paths.EventLiveDir(eventId), PipelineBuilder.PlaylistName)));
             StartPipeline(eventId);
-            if (_autoPaused) InBackground(() => BackToLiveOnFirstChunkAsync(eventId, before, token), "Back to Live after the restart");
+            if (_pause == PauseReason.SelfHealing) InBackground(() => BackToLiveOnFirstChunkAsync(eventId, before, token), "Back to Live after the restart");
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -385,8 +460,9 @@ public sealed class LiveSessionService
         try
         {
             var eventId = LiveEventId ?? throw new InvalidOperationException("Nothing is live.");
-            _autoPaused = false; // the operator now owns the pause state
+            // The operator now owns the pause state (D-126: also when self-healing had paused, or a resume kept a pause).
             await SetStateIfAsync(eventId, paused ? EventState.Live : EventState.Paused, paused ? EventState.Paused : EventState.Live, ct);
+            SetPause(paused ? PauseReason.Operator : PauseReason.None);
         }
         finally
         {
@@ -459,7 +535,7 @@ public sealed class LiveSessionService
     /// </summary>
     public void SourceMayBeReady()
     {
-        if (!_waitingForSource || LiveEventId is not { } eventId || _runner.IsRunning) return;
+        if (_phase != PipelinePhase.WaitingForSource || LiveEventId is not { } eventId || _runner.IsRunning) return;
         if (_profile is not { } profile || SourceReady is not { } ready || !ready(profile.Source.Kind)) return;
         InBackground(() => RestartAsync(eventId, _healCts.Token), "Restart when the source came back");
     }
@@ -474,7 +550,7 @@ public sealed class LiveSessionService
         var playlist = Path.Combine(_paths.EventLiveDir(eventId), PipelineBuilder.PlaylistName);
         try
         {
-            for (var i = 0; i < 80 && !token.IsCancellationRequested && _autoPaused; i++)
+            for (var i = 0; i < 80 && !token.IsCancellationRequested && _pause == PauseReason.SelfHealing; i++)
             {
                 await Task.Delay(FirstChunkPoll, token);
                 if (!_runner.IsRunning) return; // failed again: the back-off path takes over
@@ -485,8 +561,8 @@ public sealed class LiveSessionService
                 await _gate.WaitAsync(token);
                 try
                 {
-                    if (!_autoPaused || LiveEventId != eventId || !_runner.IsRunning) return;
-                    _autoPaused = false;
+                    if (_pause != PauseReason.SelfHealing || LiveEventId != eventId || !_runner.IsRunning) return;
+                    SetPause(PauseReason.None);
                     _logger.LogInformation("New video after the restart: back to Live for {EventId}", eventId);
                     await SetStateIfAsync(eventId, EventState.Paused, EventState.Live);
                 }
@@ -533,7 +609,8 @@ public sealed class LiveSessionService
             _healCts.Cancel();
             _watchdog.Change(Timeout.Infinite, Timeout.Infinite);
             LiveEventId = null; // from here on, exits are not healed
-            _healing = false;
+            ResetPhase();
+            _pause = PauseReason.None;
             await _runner.StopAsync();
             await HlsPlaylist.EnsureEndedAsync(Path.Combine(_paths.EventLiveDir(eventId), PipelineBuilder.PlaylistName), ct);
             await HlsPlaylist.EnsureCopiesEndedAsync(_paths.EventLiveDir(eventId), ct);
@@ -713,7 +790,7 @@ public sealed class LiveSessionService
         {
             var e = await _store.GetAsync(eventId, ct);
             if (e?.State != from) return false;
-            await _store.SetStateAsync(eventId, to, from == EventState.Live && to == EventState.Paused && _healing ? "System" : "Operator", ct);
+            await _store.SetStateAsync(eventId, to, from == EventState.Live && to == EventState.Paused && _phase != PipelinePhase.Running ? "System" : "Operator", ct);
             await SafeNotify(eventId, to);
             return true;
         }

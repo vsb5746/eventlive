@@ -1,0 +1,12 @@
+// D-131: the eventstudio-logs Worker as it is deployed (read from the account, 16 Dec 2026).
+// Deploy: npx wrangler deploy -c tools/cloudflare/wrangler/logs.jsonc
+// LOG_KEY is not here (it is a key): it stays as set in the dashboard.
+{
+  "$schema": "https://unpkg.com/wrangler/config-schema.json",
+  "name": "eventstudio-logs",
+  "main": "../logs-worker.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "keep_vars": true,
+  "r2_buckets": [{ "binding": "LOGS", "bucket_name": "eventstudio-logs" }]
+}

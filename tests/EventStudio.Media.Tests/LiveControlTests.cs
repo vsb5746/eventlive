@@ -118,9 +118,73 @@ public class LiveControlTests
         store.Events[ev.Id].State.Should().Be(EventState.Ended);
     }
 
-    private static (LiveControl, LiveSessionService, LiveSessionServiceTests.FakeStore, FakePhone, LivePipelineRunner) Create(string name)
+    [Theory]
+    [InlineData(PauseReason.Operator)]
+    [InlineData(PauseReason.None)] // a marker from before D-126 doesn't say who paused: kept paused, as the operator's
+    public async Task D126_resuming_an_event_the_operator_paused_keeps_it_paused_and_the_studio_shows_it(PauseReason inMarker)
     {
-        var paths = new AppPaths(Directory.CreateTempSubdirectory(name).FullName);
+        Assert.SkipWhen(Locator.FindFfmpeg() is null, "FFmpeg not installed");
+        var ct = TestContext.Current.CancellationToken;
+        var paths = new AppPaths(Directory.CreateTempSubdirectory("es-resume").FullName);
+        var (control, live, store, _, runner) = Create(paths);
+        await using var _r = runner;
+        var ev = store.Add(new LiveEvent { Title = "Paused at the crash", State = EventState.Paused });
+        WriteMarker(paths, new LiveMarker(ev.Id, Pattern, ClosedByOperator: false) { Pause = inMarker });
+
+        (await control.GoLiveAsync(ev.Id, Pattern, ct)).Should().BeNull();
+        store.Events[ev.Id].State.Should().Be(EventState.Paused, "guests still see We'll be right back");
+        control.IsPaused.Should().BeTrue("review item 4: the Studio and the phone show it as paused, so one press takes it off");
+        live.Pause.Should().Be(PauseReason.Operator);
+        LiveSessionService.ReadMarker(paths)!.Pause.Should().Be(PauseReason.Operator);
+
+        (await control.SetPausedAsync(ev.Id, false, ct)).Should().BeNull();
+        store.Events[ev.Id].State.Should().Be(EventState.Live);
+        control.IsPaused.Should().BeFalse();
+        LiveSessionService.ReadMarker(paths)!.Pause.Should().Be(PauseReason.None);
+        (await control.EndAsync(ct)).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task D126_resuming_an_event_self_healing_paused_goes_back_live_by_itself_when_video_comes()
+    {
+        Assert.SkipWhen(Locator.FindFfmpeg() is null, "FFmpeg not installed");
+        var ct = TestContext.Current.CancellationToken;
+        var paths = new AppPaths(Directory.CreateTempSubdirectory("es-resume-heal").FullName);
+        var (control, live, store, _, runner) = Create(paths);
+        await using var _r = runner;
+        var ev = store.Add(new LiveEvent { Title = "Camera lost at the crash", State = EventState.Paused });
+        WriteMarker(paths, new LiveMarker(ev.Id, Pattern, ClosedByOperator: false) { Pause = PauseReason.SelfHealing });
+
+        (await control.GoLiveAsync(ev.Id, Pattern, ct)).Should().BeNull();
+        control.IsPaused.Should().BeFalse("self-healing's pause isn't the operator's");
+        for (var i = 0; i < 150 && store.Events[ev.Id].State != EventState.Live; i++) await Task.Delay(200, ct);
+        store.Events[ev.Id].State.Should().Be(EventState.Live, "the first new chunk takes the pause off (D-073)");
+        live.Pause.Should().Be(PauseReason.None);
+        (await control.EndAsync(ct)).Should().BeNull();
+    }
+
+    [Fact]
+    public void D126_the_pipeline_phase_moves_only_along_the_allowed_paths()
+    {
+        LiveSessionService.CanMove(PipelinePhase.Running, PipelinePhase.Restarting).Should().BeTrue();
+        LiveSessionService.CanMove(PipelinePhase.Restarting, PipelinePhase.WaitingForSource).Should().BeTrue();
+        LiveSessionService.CanMove(PipelinePhase.WaitingForSource, PipelinePhase.Restarting).Should().BeTrue();
+        LiveSessionService.CanMove(PipelinePhase.Restarting, PipelinePhase.Running).Should().BeTrue();
+        LiveSessionService.CanMove(PipelinePhase.WaitingForSource, PipelinePhase.Running).Should().BeFalse("it must restart first");
+        LiveSessionService.CanMove(PipelinePhase.Running, PipelinePhase.WaitingForSource).Should().BeFalse("it must stop first");
+    }
+
+    private static void WriteMarker(AppPaths paths, LiveMarker m)
+    {
+        Directory.CreateDirectory(paths.DataRoot);
+        File.WriteAllText(Path.Combine(paths.DataRoot, "live-session.json"), System.Text.Json.JsonSerializer.Serialize(m));
+    }
+
+    private static (LiveControl, LiveSessionService, LiveSessionServiceTests.FakeStore, FakePhone, LivePipelineRunner) Create(string name) =>
+        Create(new AppPaths(Directory.CreateTempSubdirectory(name).FullName));
+
+    private static (LiveControl, LiveSessionService, LiveSessionServiceTests.FakeStore, FakePhone, LivePipelineRunner) Create(AppPaths paths)
+    {
         var store = new LiveSessionServiceTests.FakeStore();
         var runner = new LivePipelineRunner(Locator, paths, NullLoggerFactory.Instance);
         var live = new LiveSessionService(store, runner, Locator, paths, NullLogger<LiveSessionService>.Instance);

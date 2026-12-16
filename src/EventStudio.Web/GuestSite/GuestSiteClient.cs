@@ -26,6 +26,18 @@ public sealed class GuestSiteClient(HttpClient http)
     public async Task DeleteEventAsync(GuestSiteTarget t, Guid eventId, CancellationToken ct) =>
         await SendAsync(t, HttpMethod.Delete, $"/pc/events/{eventId:N}", null, ct);
 
+    /// <summary>
+    /// D-127: the events the guest site holds; null when it can't say (a guest Worker from before 0.21.0 answers 404).
+    /// </summary>
+    public async Task<IReadOnlyList<Guid>?> ListEventsAsync(GuestSiteTarget t, CancellationToken ct)
+    {
+        using var r = await SendAsync(t, HttpMethod.Get, "/pc/events", null, ct, allowNotFound: true);
+        if (r.StatusCode == HttpStatusCode.NotFound) return null;
+        using var doc = JsonDocument.Parse(await r.Content.ReadAsStringAsync(ct));
+        return [.. doc.RootElement.GetProperty("ids").EnumerateArray()
+            .Select(x => Guid.TryParseExact(x.GetString(), "N", out var id) ? id : Guid.Empty).Where(id => id != Guid.Empty)];
+    }
+
     /// <summary>A cover or the logo; null removes it.</summary>
     public async Task PutImageAsync(GuestSiteTarget t, string path, string? file, CancellationToken ct)
     {
