@@ -9,7 +9,7 @@
   it: lens, microphone, zoom, torch and focus lock (long press on the picture to focus there). iPhone browsers allow
   only the meter and lens choice.
 - **Delay readout (D-123):** guests' pages measure how many seconds behind live they watch. The Studio's viewer line,
-  the phone's health light and the log show it. The guest site's Worker needs a redeploy to pass it on.
+  the phone's health light and the log show it. The guest site's Worker was redeployed on 16 Dec for this.
 - **Tests:** backup switching rule and a real two-phone pipeline test, pairing of two phones, camera-logic and
   guest-logic node tests, delay measurement on the PC and in the Worker.
 
