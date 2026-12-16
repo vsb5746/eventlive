@@ -88,7 +88,8 @@ function setup() {
         const room = new W.EventRoom(ctx, env);
         room.clock = Date.parse('2026-12-20T10:00:00Z');
         room.now = () => room.clock;
-        rooms.set(id, { room, ctx, sockets, fetch: (r) => room.fetch(r) });
+        // As the real stub: its fetch follows the room's redirects unless the request says 'manual'.
+        rooms.set(id, { room, ctx, sockets, fetch: (r) => { assert.equal(r.redirect, 'manual', 'a room request must not follow redirects'); return room.fetch(r); } });
       }
       return rooms.get(id);
     },
@@ -457,4 +458,13 @@ test('without the player inside, the Worker fetches it once, checks its SHA-256 
     assert.equal((await S.default.fetch(new Request(origin + '/vendor/hls.js/hls.light.min.js'), env)).status, 200, 'kept in KV');
     assert.equal((await S.default.fetch(new Request(origin + '/vendor/hls.js/hls.light.min.js'), { PC_KEY, GUEST: new FakeKV() })).status, 503);
   } finally { globalThis.fetch = saved; }
+});
+
+test('the file to upload exports only what the Workers runtime accepts (the handler and the room class)', async () => {
+  const code = build({ fetchHls: true, deploy: true });
+  assert.deepEqual(code.match(/^export \S+ \S+/gm), ['export default {', 'export class EventRoom']);
+  const dir = mkdtempSync(join(tmpdir(), 'gw-'));
+  writeFileSync(join(dir, 'w.mjs'), code);
+  const D = await import(pathToFileURL(join(dir, 'w.mjs')).href);
+  assert.deepEqual(Object.keys(D).sort(), ['EventRoom', 'default']);
 });

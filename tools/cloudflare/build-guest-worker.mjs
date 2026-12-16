@@ -43,19 +43,25 @@ export function vendor() {
   return { name: HLS, sha256, urls: [`https://cdn.jsdelivr.net/npm/hls.js@${version}/${file}`, `https://unpkg.com/hls.js@${version}/${file}`] };
 }
 
-export function build({ fetchHls = false } = {}) {
+/**
+ * deploy: the Workers runtime accepts only handlers and classes as a module's named exports ("Incorrect type for map
+ * entry 'CSP'"), so the uploaded file keeps just `export default` and `export class EventRoom`; the others are there for
+ * the unit tests.
+ */
+export function build({ fetchHls = false, deploy = false } = {}) {
   const src = readFileSync(join(here, 'guest-worker.js'), 'utf8');
   const marker = /\/\*ASSETS\*\/\{\}\/\*ASSETS\*\//, vendorMarker = /\/\*VENDOR\*\/null\/\*VENDOR\*\//;
   if (!marker.test(src) || !vendorMarker.test(src)) throw new Error('guest-worker.js: an /*ASSETS*/ or /*VENDOR*/ marker is missing');
-  return src.replace(marker, () => JSON.stringify(assets({ fetchHls })))
+  const out = src.replace(marker, () => JSON.stringify(assets({ fetchHls })))
     .replace(vendorMarker, () => (fetchHls ? JSON.stringify(vendor()) : 'null'));
+  return deploy ? out.replace(/^export (const|function|async function) /gm, '$1 ') : out;
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2), fetchHls = args.includes('--fetch-hls');
   const out = resolve(args.find((a) => !a.startsWith('--')) || join(here, 'dist', 'guest-worker.js'));
   mkdirSync(dirname(out), { recursive: true });
-  const code = build({ fetchHls });
+  const code = build({ fetchHls, deploy: true });
   writeFileSync(out, code);
   console.log(`${out}: ${(code.length / 1024).toFixed(0)} KB`);
 }

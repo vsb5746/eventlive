@@ -96,7 +96,7 @@
       // Leaving this page ends the phone's video: while on air, guests would see "We'll be right back" (0.10.1).
       $('host-link').addEventListener('click', function (e) {
         if (!wantCamera || !(state === 'live' || state === 'paused')) return;
-        if (!window.confirm('Leave the camera?\n\nThis stops the camera — guests see "We\'ll be right back" until you start it again.')) e.preventDefault();
+        if (!ask('Leave the camera?\n\nThis stops the camera — guests see "We\'ll be right back" until you start it again.')) e.preventDefault();
       });
       setState(res.body.state);
       connectHub();
@@ -711,13 +711,24 @@
   // iPhone Safari can stop drawing the live preview after the page re-lays out (turning the phone): the camera and the
   // stream carry on, only the preview freezes. Hand it its stream again after each turn (no effect on what is sent).
   var kickTimer = null, lastWide = window.innerWidth > window.innerHeight;
+  var previewShown = 0;
+  window.esPreviewShown = function () { return previewShown; }; // read by the E2E test
   function showPreviewAgain() {
     var v = $('preview'), src = v.srcObject;
     if (!src) return;
+    previewShown++;
     v.srcObject = null;
     v.srcObject = src;
     var p = v.play();
     if (p && p.catch) p.catch(function () { /* autoplay: muted + playsinline, retried by the watchdog below */ });
+  }
+  // The phone's own pop-up (confirm) can leave the preview standing still too: in the 15 and 16 Dec tests it froze right
+  // after "Go live now?" every time while the video went on to the PC, and the frame watch below didn't notice. After
+  // each pop-up the preview gets its stream again (what is sent doesn't change).
+  function ask(message) {
+    var ok = window.confirm(message);
+    setTimeout(showPreviewAgain, 300);
+    return ok;
   }
   function kickPreview() {
     var wide = window.innerWidth > window.innerHeight;
@@ -833,7 +844,7 @@
   $('camera-toggle').addEventListener('click', function () {
     // D-075: stopping the camera on air drops the connection, and everything restarts when it comes back; "Be right
     // back" keeps it open and is back in about a second.
-    if (wantCamera && state === 'live' && !window.confirm('Stop the camera? Guests will see "We\'ll be right back" until you start it again.\n\nTip: "Be right back" pauses without stopping the camera, and comes back faster.')) return;
+    if (wantCamera && state === 'live' && !ask('Stop the camera? Guests will see "We\'ll be right back" until you start it again.\n\nTip: "Be right back" pauses without stopping the camera, and comes back faster.')) return;
     if (wantCamera) stopCamera('Stop camera pressed');
     else { clearWarn(); if (phoneSized.matches) enterFullscreen(); startCamera(); }
   });
@@ -843,7 +854,7 @@
   });
   $('pause').addEventListener('click', function () { call('SetPaused', state !== 'paused'); });
   $('end').addEventListener('click', function () {
-    if (window.confirm('End the event for everyone? Guests will see the replay (if enabled). This can\'t be undone.')) call('End');
+    if (ask('End the event for everyone? Guests will see the replay (if enabled). This can\'t be undone.')) call('End');
   });
   $('flip').addEventListener('click', function () {
     facing = facing === 'environment' ? 'user' : 'environment';
@@ -1023,7 +1034,7 @@
     if (run && !run.finished) report('info: pre-flight check skipped after ' + Math.round((Date.now() - run.at) / 1000) + ' s: ' + pfSummary(run));
     stopPreflight();
     // PRIV-04: the same consent confirmation the PC's pre-flight checklist asks for, every time.
-    if (!window.confirm('Go live now?\n\nI confirm the hosts know this event is being streamed and recorded, ' +
+    if (!ask('Go live now?\n\nI confirm the hosts know this event is being streamed and recorded, ' +
         'and guests have been told (consent).')) return;
     call('GoLive');
   });
@@ -1092,7 +1103,7 @@
     pin.addEventListener('click', function () { call('PinChat', m.id); });
     var del = document.createElement('button');
     del.type = 'button'; del.className = 'act'; del.textContent = '🗑'; del.setAttribute('aria-label', 'Delete for everyone');
-    del.addEventListener('click', function () { if (window.confirm('Delete this message for everyone?')) call('DeleteChat', m.id); });
+    del.addEventListener('click', function () { if (ask('Delete this message for everyone?')) call('DeleteChat', m.id); });
     li.appendChild(body); li.appendChild(pin); li.appendChild(del);
     var list = $('messages');
     var atBottom = list.scrollTop + list.clientHeight >= list.scrollHeight - 30;
