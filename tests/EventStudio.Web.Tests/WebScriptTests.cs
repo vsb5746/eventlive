@@ -18,6 +18,7 @@ public class WebScriptTests
 
         var start = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = root.FullName };
         start.ArgumentList.Add("--test");
+        start.ArgumentList.Add("--test-reporter=tap"); // the same output on every Node version
         foreach (var t in tests) start.ArgumentList.Add(t);
         Process? node;
         try { node = Process.Start(start); }
