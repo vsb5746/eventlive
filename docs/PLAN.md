@@ -3,7 +3,7 @@
 Update this file at the end of every piece of work, so the next chat knows where things stand. Newest state first.
 Rules: `docs/INSTRUCTIONS.md`. Reasons: `docs/DECISIONS.md`.
 
-_Last updated: 2026-12-16: 0.20.0 (backup camera phone D-121, camera controls D-122, delay readout D-123) merged, guest Worker redeployed; 0.19.2 (guest pages move to the cloud copy, D-120, Worker redeployed) on a PR; 0.19.1 (guest links D-118, phone preview D-119) merged and tested; 0.19.0 (guest site, D-117) merged, Worker deployed; 0.18.9 (review batch 3, D-112–D-116) on a PR; 0.18.8 merged._
+_Last updated: 2026-12-16: code review of 0.20.0 written (`docs/REVIEW-2026-12-16.md`, no code changed); 0.20.0 (backup camera phone D-121, camera controls D-122, delay readout D-123) merged, guest Worker redeployed; 0.19.2 (guest pages move to the cloud copy, D-120, Worker redeployed) on a PR; 0.19.1 (guest links D-118, phone preview D-119) merged and tested; 0.19.0 (guest site, D-117) merged, Worker deployed; 0.18.9 (review batch 3, D-112–D-116) on a PR; 0.18.8 merged._
 
 ## Where things stand
 
@@ -72,6 +72,11 @@ _Last updated: 2026-12-16: 0.20.0 (backup camera phone D-121, camera controls D-
 
 ## Next steps (proposed, not started; owner to choose)
 
+0. **Code review of 16 Dec (0.20.0): `docs/REVIEW-2026-12-16.md`.** 10 problems found, 8 proven by a test run, nothing
+   changed yet. Most important: a changed or added guest PIN doesn't lock out guests already in (PC and guest site);
+   the control page's wrong-PIN limit can be bypassed and its lock-out advice doesn't work; after a crash while paused,
+   guests stay on "We'll be right back"; deleted events can stay on the guest site. Suggested order at the end of the
+   review.
 1. **Find where guest buffering comes from** with the next test's logs: once a minute the phone's upload (D-098), the
    cloud upload's delay and load ("Cloud upload last minute", D-099), and the guests' quality and stalls. In the 15 Dec
    test a guest stalled 30% of one minute while the phone and FFmpeg were fine.
