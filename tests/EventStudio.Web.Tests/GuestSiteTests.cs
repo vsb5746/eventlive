@@ -285,6 +285,32 @@ public sealed class GuestSiteTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task D132_an_empty_database_or_another_PC_never_deletes_the_site_s_events()
+    {
+        // The guest site already holds events this database has never had: a new or rebuilt PC, a restored or empty
+        // database, a test laptop set to the same guest site and key.
+        Guid[] others = [Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid()];
+        foreach (var id in others) _site.Held.Add(id);
+
+        await _sync.PassAsync(default); // empty database: first check right after start
+        _site.Held.Should().BeEquivalentTo(others);
+
+        var mine = await NewEventAsync("Mine");
+        _time.Advance(GuestSiteSync.SweepEvery);
+        await _sync.PassAsync(default);
+        _site.Held.Should().BeEquivalentTo([.. others, mine.Id]);
+        _site.Requests.Should().NotContain(r => r.Method == "DELETE" && others.Any(o => r.Path == $"/pc/events/{o:N}"));
+
+        // Its own deletions still go, also across a restart, and the others still stay.
+        await _events.DeleteAsync(mine.Id, deleteRecordings: true);
+        await _sync.DisposeAsync();
+        await using var restarted = NewSync();
+        _site.Held.Add(mine.Id); // as if the delete had not reached the site before the restart
+        await restarted.PassAsync(default);
+        _site.Held.Should().BeEquivalentTo(others);
+    }
+
+    [Fact]
     public async Task D127_with_a_guest_site_that_cant_list_its_events_nothing_breaks()
     {
         _site.CanList = false;

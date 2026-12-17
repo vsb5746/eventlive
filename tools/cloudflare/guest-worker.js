@@ -27,6 +27,9 @@ const COOKIE_DAYS = 30, VIEWER_DAYS = 90, TICKET_HOURS = 12;
 const PIN_FAILS = 5, PIN_WINDOW_MS = 10 * 60000, PIN_LOCK_MS = 10 * 60000;
 const MAX_TEXT = 300, MAX_NAME = 40, MIN_POST_MS = 2000, RECENT = 200, REACTION_MS = 700;
 const REACTIONS = ['heart', 'party', 'clap'];
+// D-137: reactions go out together every 250 ms as counts ({heart: 3, clap: 1}): one message per guest per window
+// instead of one per reaction (200 guests reacting at once were 40,000 messages and 3 s of the room's time).
+const REACTION_FLUSH_MS = 250;
 const PLAYER_STATES = ['loading', 'playing', 'holding', 'recovering', 'fallback', 'away'];
 const SLOW_LOADING_MS = 8000, MAX_SESSIONS = 5000, MAX_COVER = 5 * 1024 * 1024;
 // D-129: guests' data is kept as on the PC (RetentionService): chat, viewers and players' reports until the replay expires
@@ -744,8 +747,19 @@ export class EventRoom {
     const att = ws.deserializeAttachment(), now = this.now();
     if (!att.joined || !REACTIONS.includes(kind) || now - att.lastReaction < REACTION_MS) return null; // SEC-06
     ws.serializeAttachment({ ...att, lastReaction: now });
-    this.broadcast('Reaction', kind);
+    this.reactions = this.reactions || {};
+    this.reactions[kind] = (this.reactions[kind] || 0) + 1;
+    if (!this.reactionTimer) this.reactionTimer = setTimeout(() => this.flushReactions(), REACTION_FLUSH_MS);
     return null;
+  }
+
+  /** D-137: the reactions of the last 250 ms, as counts, to every guest. */
+  flushReactions() {
+    clearTimeout(this.reactionTimer);
+    this.reactionTimer = null;
+    const counts = this.reactions;
+    this.reactions = null;
+    if (counts) this.broadcast('Reactions', counts);
   }
 
   playerState(ws, state) {

@@ -148,3 +148,12 @@ test('zoom, light and focus lock follow what the camera can do (D-122)', () => {
     { focusMode: 'single-shot', exposureMode: 'single-shot', pointsOfInterest: [{ x: 0.5, y: 0.25 }] });
   assert.deepEqual(C.lockConstraints(android, false), { focusMode: 'continuous', exposureMode: 'continuous', whiteBalanceMode: 'continuous' });
 });
+
+test('D-134: a backup phone on standby sends at most 1 Mbps; on air, or as the main phone, the full bitrate', () => {
+  assert.equal(C.standbyCap('main', null), null);
+  assert.equal(C.standbyCap('main', { active: 'Backup' }), null, 'the main phone is never held back');
+  assert.equal(C.standbyCap('backup', null), 1000000, 'not told yet: standby');
+  assert.equal(C.standbyCap('backup', { active: 'Main' }), 1000000);
+  assert.equal(C.standbyCap('backup', { active: 'Backup' }), null, 'on air: full bitrate at once');
+  assert.equal(C.standbyCap('backup', { active: 'backup' }), null);
+});

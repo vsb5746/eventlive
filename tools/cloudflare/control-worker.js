@@ -189,14 +189,14 @@ async function login(request, env, url) {
   // the counters belong to this PIN (its gen), so a new PIN set in EventStudio starts with none (D-124).
   const guard = signInGuard(env);
   const begun = await guard.begin(ip, record.gen);
-  if (begun.locked) return json({ error: 'Too many wrong PINs. Wait 15 minutes, or set a new PIN in EventStudio.' }, 429);
+  if (begun.locked) return json({ error: `Too many wrong PINs. ${waitText(begun.waitS)}, or set a new PIN in EventStudio.` }, 429);
 
   const body = await readJson(request);
   const pin = body && typeof body.pin === 'string' ? body.pin.trim() : '';
   const ok = /^[0-9]{6,8}$/.test(pin) && equal(await pinHash(pin, unb64url(record.salt)), unb64url(record.hash));
   if (!ok) {
     const left = FAILS_PER_IP - begun.ipFails;
-    return json({ error: left > 0 ? `Wrong PIN. ${left} ${left === 1 ? 'try' : 'tries'} left.` : 'Wrong PIN. Wait 15 minutes.' }, 401);
+    return json({ error: !begun.waitS && left > 0 ? `Wrong PIN. ${left} ${left === 1 ? 'try' : 'tries'} left.` : `Wrong PIN. ${waitText(begun.waitS)}.` }, 401);
   }
   await guard.succeeded(ip, record.gen);
   const expires = Math.floor(Date.now() / 1000) + SESSION_HOURS * 3600;
@@ -208,7 +208,8 @@ async function login(request, env, url) {
 /**
  * D-125: wrong-PIN counting. With the SIGN_IN binding (Durable Object SignInGuard) every try is counted exactly; without
  * it (the Worker deployed before the binding was added) KV is used as before, with the counters per PIN (D-124).
- * begin(ip, gen) → { locked, ipFails } counts the try (ipFails includes it); succeeded(ip, gen) takes it back.
+ * begin(ip, gen) → { locked, ipFails, waitS } counts the try (ipFails includes it); waitS: seconds until this address
+ * may try again (0: it may), the per-address or the overall wait, whichever is longer. succeeded(ip, gen) takes it back.
  */
 function signInGuard(env) {
   if (env.SIGN_IN) {
@@ -219,13 +220,14 @@ function signInGuard(env) {
   const ipKey = (ip, gen) => `fail:${gen}:ip:${ip}`, allKey = (gen) => `fail:${gen}:all`;
   return {
     async begin(ip, gen) {
+      // KV can't say when a key expires: the full wait is given (each wrong try restarts it).
       const [ipFails, allFails] = await Promise.all([count(env, ipKey(ip, gen)), count(env, allKey(gen))]);
-      if (ipFails >= FAILS_PER_IP || allFails >= FAILS_ALL) return { locked: true, ipFails };
+      if (ipFails >= FAILS_PER_IP || allFails >= FAILS_ALL) return { locked: true, ipFails, waitS: lockWait(ipFails, allFails, FAILS_PER_IP_TTL, FAILS_ALL_TTL) };
       await Promise.all([
         env.CONTROL.put(ipKey(ip, gen), String(ipFails + 1), { expirationTtl: FAILS_PER_IP_TTL }),
         env.CONTROL.put(allKey(gen), String(allFails + 1), { expirationTtl: FAILS_ALL_TTL }),
       ]);
-      return { locked: false, ipFails: ipFails + 1 };
+      return { locked: false, ipFails: ipFails + 1, waitS: lockWait(ipFails + 1, allFails + 1, FAILS_PER_IP_TTL, FAILS_ALL_TTL) };
     },
     async succeeded(ip, gen) {
       const allFails = await count(env, allKey(gen));
@@ -261,13 +263,14 @@ export class SignInGuard {
     };
     const ipC = await read('ip:' + ip), allC = await read('all');
     if (op === 'begin') {
-      if (ipC.n >= FAILS_PER_IP || allC.n >= FAILS_ALL) return Response.json({ locked: true, ipFails: ipC.n });
+      const left = (c) => Math.ceil((c.until - now) / 1000);
+      if (ipC.n >= FAILS_PER_IP || allC.n >= FAILS_ALL) return Response.json({ locked: true, ipFails: ipC.n, waitS: lockWait(ipC.n, allC.n, left(ipC), left(allC)) });
       await this.storage.put({
         ['ip:' + ip]: { n: ipC.n + 1, until: now + FAILS_PER_IP_TTL * 1000 },
         all: { n: allC.n + 1, until: now + FAILS_ALL_TTL * 1000 },
       });
       await this.tidy(now);
-      return Response.json({ locked: false, ipFails: ipC.n + 1 });
+      return Response.json({ locked: false, ipFails: ipC.n + 1, waitS: lockWait(ipC.n + 1, allC.n + 1, FAILS_PER_IP_TTL, FAILS_ALL_TTL) });
     }
     if (op === 'succeeded') {
       await this.storage.delete('ip:' + ip);
@@ -285,6 +288,17 @@ export class SignInGuard {
     if (gone.length) await this.storage.delete(gone.slice(0, 128));
     await this.storage.put('tidied', now);
   }
+}
+
+/** Seconds until an address with these counts may try again: the longer of the waits that apply (0: none). */
+function lockWait(ipFails, allFails, ipLeftS, allLeftS) {
+  return Math.max(ipFails >= FAILS_PER_IP ? ipLeftS : 0, allFails >= FAILS_ALL ? allLeftS : 0, 0);
+}
+
+/** "Wait 15 minutes", "Wait 1 hour", "Wait 1 minute": the real wait, rounded up to the minute (D-135). */
+function waitText(seconds) {
+  const m = Math.max(1, Math.ceil((seconds || 0) / 60));
+  return m === 60 ? 'Wait 1 hour' : `Wait ${m} ${m === 1 ? 'minute' : 'minutes'}`;
 }
 
 // ---------------------------------------------------------------- sessions

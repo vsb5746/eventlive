@@ -41,7 +41,12 @@
     return QUALITY[$('quality').value] || QUALITY['720'];
   }
   // D-097: what the phone may send now: the chosen quality's maximum, lowered while the connection can't carry it.
-  function sendBps() { var full = currentQuality().bps; return link.cap ? Math.min(full, link.cap) : full; }
+  function sendBps() {
+    var bps = currentQuality().bps;
+    if (link.cap) bps = Math.min(bps, link.cap);
+    var standby = C.standbyCap(role, lastFeeds); // D-134
+    return standby ? Math.min(bps, standby) : bps;
+  }
   function applyLimits(l) {
     var same = JSON.stringify(l || null) === JSON.stringify(limits);
     limits = l || null;
@@ -290,7 +295,10 @@
       var msg = err && err.message ? err.message : String(err);
       if (msg === 'unpaired') { warn('This phone is no longer connected to the event. Scan the QR code in EventStudio again.'); stopCamera('no longer paired'); return; }
       report('webrtc offer: ' + msg);
-      warn('Could not connect to EventStudio: ' + msg);
+      // D-133: another phone sends in this role; the PC's text says what to do. Keep trying (every 10 s at most): this
+      // phone takes over if the other one stops.
+      if (/^Another phone is already/.test(msg)) warn(msg + ' This phone takes over if the other one stops.');
+      else warn('Could not connect to EventStudio: ' + msg);
       reconnectSoon(false, 'offer refused: ' + msg);
     });
   }
@@ -461,6 +469,15 @@
     prm.encodings[0].maxBitrate = sendBps();
     videoSender.setParameters(prm).catch(function () { /* not supported here */ });
     report('info: video bitrate ' + (cap < currentQuality().bps ? 'lowered to ' : 'back up to ') + mbps(sendBps()) + ' (' + why + ')');
+  }
+  // D-134: the maximum bitrate changed for another reason than the connection (backup on air / on standby, role).
+  function applySendBps(why) {
+    if (!videoSender) return;
+    var prm = videoSender.getParameters();
+    if (!prm.encodings || !prm.encodings[0]) return;
+    prm.encodings[0].maxBitrate = sendBps();
+    videoSender.setParameters(prm).catch(function () { /* not supported here */ });
+    report('info: video bitrate ' + mbps(sendBps()) + ' (' + why + ')');
   }
   // One 2-s look at the connection: stats of the whole peer connection.
   function linkSample(stats, limited) {
@@ -1253,7 +1270,9 @@
   }
 
   function showFeeds(f) {
+    var before = sendBps();
     lastFeeds = f || null;
+    if (sendBps() !== before) applySendBps(C.standbyCap(role, lastFeeds) ? 'backup on standby' : 'on air');
     var v = C.feedView(lastFeeds, role);
     $('pc-status').textContent = v.text;
     $('role-chip').textContent = v.chip;

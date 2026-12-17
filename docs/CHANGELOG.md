@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.21.1 — 2026-12-17 — Fix list: guest-site safety, two phones, control-page wait, reactions
+
+- **Guest site safety (D-132):** the hourly check removes only events deleted on this PC. A new PC, an empty database
+  or a laptop with the same guest-site key no longer deletes the site's events.
+- **Two phones on Main (D-133):** a second phone left on Main no longer knocks the first off; it says "Another phone is
+  already the main camera" and takes over only if the first stops.
+- **Backup phone on standby (D-134):** sends at most 1 Mbps until it goes on air, then full quality.
+- **Control page (D-135):** after wrong PINs it shows the real wait (up to an hour), not always 15 minutes.
+- **Reactions (D-137):** the guest site sends them together every quarter second (200 guests reacting at once:
+  200 messages instead of 40,000).
+- **Docs:** operator guide for the Azure setup (venue upload, Azure PC off, cloud uploads failing, backup phone, guest
+  site problems); the spec's NFR-08 notes the approved Cloudflare pieces (D-136).
+- **Tests:** new unit and node tests for each; browser checks of the camera page's roles and of the guest page on the
+  guest site; a 200-guest room check in Cloudflare's runtime.
+
 ## 0.21.0 — 2026-12-16 — Review fixes: PIN changes, sign-in lock-out, sync, guest-site data
 
 - **PIN changes count at once (D-124):** a PIN added or changed on a link now asks guests who entered the old one (or

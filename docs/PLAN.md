@@ -3,7 +3,7 @@
 Update this file at the end of every piece of work, so the next chat knows where things stand. Newest state first.
 Rules: `docs/INSTRUCTIONS.md`. Reasons: `docs/DECISIONS.md`.
 
-_Last updated: 2026-12-16: 0.21.0 (review design fixes D1–D8 → D-124–D-131) on branch `claude/design-fixes-2026-12-16`, not merged, nothing deployed; code review of 0.20.0 written (`docs/REVIEW-2026-12-16.md`); 0.20.0 (backup camera phone D-121, camera controls D-122, delay readout D-123) merged, guest Worker redeployed; 0.19.2 (guest pages move to the cloud copy, D-120, Worker redeployed) on a PR; 0.19.1 (guest links D-118, phone preview D-119) merged and tested; 0.19.0 (guest site, D-117) merged, Worker deployed; 0.18.9 (review batch 3, D-112–D-116) on a PR; 0.18.8 merged._
+_Last updated: 2026-12-17: 0.21.1 (verified fix list, D-132–D-137) on branch `claude/fix-list-2026-12-17`, not merged, nothing deployed; 0.21.0 (review design fixes D1–D8 → D-124–D-131) merged (PR 58), not deployed; code review of 0.20.0 written (`docs/REVIEW-2026-12-16.md`); 0.20.0 (backup camera phone D-121, camera controls D-122, delay readout D-123) merged, guest Worker redeployed; 0.19.2 (guest pages move to the cloud copy, D-120, Worker redeployed) on a PR; 0.19.1 (guest links D-118, phone preview D-119) merged and tested; 0.19.0 (guest site, D-117) merged, Worker deployed; 0.18.9 (review batch 3, D-112–D-116) on a PR; 0.18.8 merged._
 
 ## Where things stand
 
@@ -21,17 +21,25 @@ _Last updated: 2026-12-16: 0.21.0 (review design fixes D1–D8 → D-124–D-131
 
 ## Waiting on the owner
 
-- [ ] **0.21.0 (D-124–D-131, review Part 2 D1–D8):** on branch `claude/design-fixes-2026-12-16` (not merged). All
-      tests pass, and both changed Workers were run in workerd (`tools/cloudflare/workerd-check`). **Nothing is
-      deployed.** Owner's steps, in this order (commands in `tools/cloudflare/README.md`, "Deploying with Wrangler"):
-      1. Merge, install 0.21.0 on the PC.
-      2. Redeploy the guest Worker (`guest.jsonc`): new `/pc/events`, room index and daily clean-up, cookie version 2.
-         Guests on PIN events enter the PIN once more after this.
-      3. Deploy the control Worker with `control.jsonc`: adds the Durable Object `SignInGuard` (`SIGN_IN`, migration v1).
-      4. In the dashboard, change `UPLOAD_KEY` (`eventstudio-upload`) and `LOG_KEY` (`eventstudio-logs`) from plain
+- [ ] **0.21.0 + 0.21.1 (D-124–D-137):** 0.21.0 merged (PR 58); 0.21.1 (the verified fix list of 17 Dec) on branch
+      `claude/fix-list-2026-12-17`, not merged. All tests pass; both Workers and the guest page were run in workerd
+      (`tools/cloudflare/workerd-check`). **Nothing is deployed.** Owner's steps, in this order (commands in
+      `tools/cloudflare/README.md`, "Deploying with Wrangler"):
+      1. In the dashboard, change `UPLOAD_KEY` (`eventstudio-upload`) and `LOG_KEY` (`eventstudio-logs`) from plain
          text to type **Secret** (same values; they are plain text now, found 16 Dec).
+      2. Merge 0.21.1, install it on the PC.
+      3. Redeploy the guest Worker (`guest.jsonc`): `/pc/events`, room index and daily clean-up, cookie version 2,
+         reactions sent together. Guests on PIN events enter the PIN once more; open guest pages show reactions again
+         after a reload.
+      4. Deploy the control Worker with `control.jsonc`: adds `SignInGuard` (`SIGN_IN`, migration v1) and the real wait
+         in its messages. Until then wrong PINs are counted in KV as before (not exact).
       Test: change a link's PIN while a guest watches (they are asked for it again, chat closes); delete an event while
       the guest site is off, then turn it on (the event goes within the hour).
+- [ ] **Real-device tests still to do (fix list item 8; 17 Dec):** two real phones: the main drops → backup on air;
+      main back after 30 s; both left on Main (the second says "Another phone is already the main camera"); the backup's
+      picture right after a switch (it was at 1 Mbps on standby, D-134; check it sharpens within a few seconds, also on
+      an iPhone); an iPhone guest watching through a switch. The 200-guest room was checked only in a local workerd
+      (D-137), not on Cloudflare with real phones.
 
 - [ ] **0.20.0 (D-121–D-123):** merged (PR 56); guest Worker redeployed on 16 Dec from f8bc3a2 (`--fetch-hls`). To test after install: pair two phones to one event, set one to **Backup
       camera**, go live, then close the main phone's page: the backup should be on air within about 2 s (Studio line
@@ -135,6 +143,7 @@ See `docs/CHANGELOG.md`. Recent:
 | 0.18.8 | One Go live/pause/End service for Studio and phone; session lock; review batch 2 |
 | 0.19.2 | Guest-site pages move to the cloud copy once it is ready (D-120; Worker redeployed) |
 | 0.19.1 | Guest links work on the guest site (Worker redeployed); phone preview after Go live (D-118, D-119) |
+| 0.21.1 | Fix list: guest-site check only removes this PC's deletions, two phones on Main, backup standby bitrate, real control-page wait, reactions batched (D-132–D-137) |
 | 0.21.0 | Review fixes: PIN changes, exact sign-in lock-out, one live state, sync list and outbox, room clean-up, Wrangler files (D-124–D-131) |
 | 0.19.0 | Guest site on Cloudflare: pages, links, PINs, chat, viewers (D-117); Worker deployed 16 Dec |
 | 0.18.3 | Qualities upload to the cloud at the same time |
