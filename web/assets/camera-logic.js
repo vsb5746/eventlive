@@ -90,6 +90,14 @@
     return { text: text, chip: chip };
   };
 
+  // D-134: a backup phone that isn't on air sends at most this much, so it doesn't share the venue's upload with the main
+  // phone at full quality; on air it gets the full bitrate back at once. Unknown feeds (not told yet): on standby.
+  C.STANDBY_BPS = 1000000;
+  C.standbyCap = function (role, feeds) {
+    if (role !== 'backup') return null;
+    return feeds && String(feeds.active || '').toLowerCase() === 'backup' ? null : C.STANDBY_BPS;
+  };
+
   // ---- weak signal (D-097/D-098): the phone's maximum bitrate from 2-s samples ({avail: bps or null, loss: 0–1, limited}).
   C.LINK = { HEADROOM: 0.8, FLOOR: 0.35, DOWN_AFTER: 2, UP_AFTER: 8, UP_AFTER_MAX: 60, UP_STEP: 1.25, LOSS: 0.05, HINT_EVERY_MS: 120000 };
   var LINK = C.LINK;

@@ -165,6 +165,17 @@ public sealed class EventService(
         EventChanged?.Invoke(eventId);
     }
 
+    /// <summary>
+    /// D-132: the ids of events deleted on this PC (from the audit log), for the guest-site check: only these may be
+    /// removed from the site, never events this database simply doesn't know (a new PC, an empty database, a laptop).
+    /// </summary>
+    public async Task<IReadOnlySet<Guid>> DeletedIdsAsync(CancellationToken ct = default)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var ids = await db.AuditLog.Where(a => a.Action == "EventDeleted" && a.EntityId != null).Select(a => a.EntityId!.Value).ToListAsync(ct);
+        return ids.ToHashSet();
+    }
+
     /// <summary>Copies a cover image into the event's assets folder (FR-EVT-01, FR-WEB-11).</summary>
     public async Task SetCoverAsync(Guid eventId, string sourceImagePath, CancellationToken ct = default)
     {

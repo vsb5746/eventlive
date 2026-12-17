@@ -124,6 +124,12 @@ Checked on 16 Dec 2026 (read only): on the account, `UPLOAD_KEY` (`eventstudio-u
 (`eventstudio-logs`) are stored as **plain text** variables, not secrets, so their values show in the dashboard. The
 owner should change each to type **Secret** (Settings → Variables and Secrets → edit → type Secret, same value).
 
-The Workers runtime check `tools/cloudflare/workerd-check/run.mjs` runs the guest room (SQL index, follow, retention
-alarm, PIN change) and the control page's `SignInGuard` (50 wrong PINs at once) in workerd itself; how to run it is at
-the top of that file.
+Checks in the Workers runtime itself (workerd), in `tools/cloudflare/workerd-check/` (how to run each is at the top of
+its file; they need wrangler's miniflare, and `guest-page.mjs` also Playwright):
+- `run.mjs`: the guest room (SQL index, follow, retention alarm, PIN change) and the control page's `SignInGuard`
+  (50 wrong PINs at once).
+- `load.mjs` (D-137): one room with 200 guests: joins, everyone reacting at once and then as fast as allowed for 10 s,
+  a chat burst, the PC's follow. 17 Dec 2026: 200 joined in 0.5 s; 200 reactions at once reached everyone in 0.8 s as one
+  message each (before batching: 40,000 messages, 3.1 s of the room's time); with everyone tapping, a chat message was
+  still answered in about 20 ms; the PC's follow 6–9 ms.
+- `guest-page.mjs`: the guest page in a browser on the guest site: it joins its room and shows other guests' reactions.

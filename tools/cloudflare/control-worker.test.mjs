@@ -283,3 +283,33 @@ test('the open control page is remembered at most every 5 minutes (D-105)', asyn
   assert.equal(kv.get('page-seen'), first, 'not written again within 5 minutes');
   assert.equal((await req('GET', '/api/status')).status, 401);
 });
+
+test('D-135: the wait shown is the real one: an hour once 30 wrong in all, counting down; 15 minutes for one address', async () => {
+  guard = fakeGuardNamespace();
+  await signIn();
+  const login = async (pin, ip) => (await (await req('POST', '/api/login', { body: { pin }, ip })).json()).error;
+  for (let a = 0; a < 5; a++) for (let i = 0; i < 5; i++) await login('999999', '10.0.0.' + a);
+  for (let i = 0; i < 4; i++) await login('999999', '10.0.0.5');
+  assert.equal(await login('999999', '10.0.0.5'), 'Wrong PIN. Wait 1 hour.', 'the 30th: the overall wait, not 15 minutes');
+  assert.equal(await login('246810', '10.9.9.9'), 'Too many wrong PINs. Wait 1 hour, or set a new PIN in EventStudio.');
+  const start = Date.now();
+  guard.obj.now = () => start + 20 * 60000;
+  assert.equal(await login('246810', '10.9.9.9'), 'Too many wrong PINs. Wait 40 minutes, or set a new PIN in EventStudio.');
+  guard.obj.now = () => start + 59 * 60000 + 30000;
+  assert.equal(await login('246810', '10.9.9.9'), 'Too many wrong PINs. Wait 1 minute, or set a new PIN in EventStudio.');
+});
+
+test('D-135: one address alone waits 15 minutes, counting down; without SIGN_IN (KV) the full 15 minutes', async () => {
+  guard = fakeGuardNamespace();
+  await signIn();
+  const login = async (pin, ip) => (await (await req('POST', '/api/login', { body: { pin }, ip })).json()).error;
+  for (let i = 0; i < 5; i++) await login('999999', '4.4.4.4');
+  const start = Date.now();
+  guard.obj.now = () => start + 5 * 60000;
+  assert.equal(await login('246810', '4.4.4.4'), 'Too many wrong PINs. Wait 10 minutes, or set a new PIN in EventStudio.');
+
+  guard = null;
+  await signIn();
+  for (let i = 0; i < 5; i++) await login('999999', '5.5.5.5');
+  assert.equal(await login('246810', '5.5.5.5'), 'Too many wrong PINs. Wait 15 minutes, or set a new PIN in EventStudio.');
+});

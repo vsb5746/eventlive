@@ -12,6 +12,10 @@ internal static class CameraEndpoints
     /// <summary>Largest WebRTC offer accepted (a phone's is ~5–10 KB).</summary>
     public const int MaxOfferChars = 64 * 1024;
 
+    /// <summary>D-133: the answer when another phone sends in that role (the camera page shows it as is).</summary>
+    public const string RoleTakenMain = "Another phone is already the main camera. To use this phone too, choose Backup camera in Controls.";
+    public const string RoleTakenBackup = "Another phone is already the backup camera.";
+
     public static void MapCameraEndpoints(this IEndpointRouteBuilder app, WebServerOptions options)
     {
         IResult Page() => Results.File(Path.Combine(options.WebRoot, "camera", "index.html"), "text/html; charset=utf-8");
@@ -80,7 +84,7 @@ internal static class CameraEndpoints
         // (local only) and its answer comes back. The video itself then flows from the phone straight to MediaMTX's
         // media port. No cookie, no relay: MediaMTX's own credentials never leave the PC.
         app.MapPost("/camera/whip", async (HttpContext ctx, CameraAccessService cameras, IServiceProvider services,
-            PhonePublisher publisher, ILogger<CameraHub> log) =>
+            PhonePublisher publisher, TimeProvider time, ILogger<CameraHub> log) =>
         {
             var ct = ctx.RequestAborted;
             IResult Refuse(int status, string why)
@@ -104,10 +108,13 @@ internal static class CameraEndpoints
 
             // D-121: "?role=backup" from a phone set as the backup camera; anything else is the main camera.
             var role = string.Equals(ctx.Request.Query["role"], "backup", StringComparison.OrdinalIgnoreCase) ? CameraRole.Backup : CameraRole.Main;
+            // D-133: not over another phone that is sending video in this role (the page says so and keeps trying).
+            if (!publisher.MayPublish(ticket.EventId, ticket.AccessId, role, relay.Feeds.Of(role).IsSendingVideo(time.GetUtcNow())))
+                return Refuse(StatusCodes.Status409Conflict, role == CameraRole.Main ? RoleTakenMain : RoleTakenBackup);
             var result = await relay.PublishAsync(offer, ctx.Request.Headers.UserAgent.ToString(), role, ct);
             if (result.StatusCode != StatusCodes.Status201Created || result.AnswerSdp is null || result.SessionId is null)
                 return Refuse(result.StatusCode, result.Error ?? "the relay refused the phone's video");
-            publisher.Publishing(ticket.EventId, result.SessionId, role);
+            publisher.Publishing(ticket.EventId, result.SessionId, role, ticket.AccessId);
             ctx.Response.Headers.CacheControl = "no-store";
             ctx.Response.Headers.Location = $"/camera/whip/{result.SessionId}";
             return Results.Text(result.AnswerSdp, "application/sdp", statusCode: StatusCodes.Status201Created);

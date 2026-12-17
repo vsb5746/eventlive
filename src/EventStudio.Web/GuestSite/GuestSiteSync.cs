@@ -60,6 +60,7 @@ public sealed class GuestSiteSync : IChatRoom, IAsyncDisposable
     private string? _brand;
     private DateTimeOffset _lastPublish = DateTimeOffset.MinValue;
     private DateTimeOffset _nextSweep = DateTimeOffset.MinValue;
+    private bool _foreignLogged;
     private bool _sweepUnsupportedLogged;
     private volatile bool _publishNow = true;
     private Uri? _site;
@@ -242,7 +243,9 @@ public sealed class GuestSiteSync : IChatRoom, IAsyncDisposable
         foreach (var gone in _sent.Keys.Except(list.Select(e => e.Id)).ToList()) await DeleteThereAsync(t, gone, ct);
 
         // D-127: what this PC no longer has but the site still does (deleted while the guest site was off, unreachable
-        // before a restart, …): compare the site's own list, after each start and then every hour.
+        // before a restart, …): compare the site's own list, after each start and then every hour. D-132: only events
+        // this PC's audit log says were deleted here; an event this database just doesn't know (a new or rebuilt PC, an
+        // empty database, a test laptop with the same key) is left alone.
         if (now >= _nextSweep)
         {
             var held = await _client.ListEventsAsync(t, ct);
@@ -254,10 +257,19 @@ public sealed class GuestSiteSync : IChatRoom, IAsyncDisposable
             else
             {
                 var here = list.Select(e => e.Id).ToHashSet();
-                foreach (var gone in held.Where(id => !here.Contains(id)))
+                var unknown = held.Where(id => !here.Contains(id)).ToList();
+                var deletedHere = unknown.Count == 0 ? new HashSet<Guid>() : await _events.DeletedIdsAsync(ct);
+                foreach (var gone in unknown)
                 {
+                    if (!deletedHere.Contains(gone)) continue;
                     _logger.LogInformation("Guest site: removing event {EventId}, which was deleted here", gone);
                     await DeleteThereAsync(t, gone, ct);
+                }
+                var foreign = unknown.Count(id => !deletedHere.Contains(id));
+                if (foreign > 0 && !_foreignLogged)
+                {
+                    _logger.LogWarning("Guest site: it holds {Count} event(s) this PC doesn't know; left as they are (another PC or an earlier database uses the same guest site)", foreign);
+                    _foreignLogged = true;
                 }
             }
             _nextSweep = now + SweepEvery;

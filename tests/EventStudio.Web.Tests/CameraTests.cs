@@ -293,6 +293,33 @@ public sealed class CameraTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task D133_a_second_phone_left_on_main_does_not_knock_the_first_one_off()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var first = await PairedPhoneAsync();
+        var second = await PairedPhoneAsync();
+        (await first.Client.SendAsync(Whip(), ct)).StatusCode.Should().Be(HttpStatusCode.Created);
+        _relay.MainDataAt = _time.GetUtcNow(); // the first phone's video is arriving
+
+        var r = await second.Client.SendAsync(Whip(), ct);
+        r.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await r.Content.ReadAsStringAsync(ct)).Should().Be(CameraEndpoints.RoleTakenMain);
+        _relay.Offers.Should().HaveCount(1, "the second phone's offer never reaches the relay");
+
+        // The first phone itself reconnecting (network change) still replaces its own session.
+        (await first.Client.SendAsync(Whip(), ct)).StatusCode.Should().Be(HttpStatusCode.Created);
+
+        // Once the first phone sends nothing (gone, flat battery), the second takes over (FR-EVT-10).
+        _time.Advance(TimeSpan.FromMinutes(1));
+        (await second.Client.SendAsync(Whip(), ct)).StatusCode.Should().Be(HttpStatusCode.Created);
+        _relay.Roles.Should().Equal(CameraRole.Main, CameraRole.Main, CameraRole.Main);
+
+        // And now the first one is the one told to wait while the second sends.
+        _relay.MainDataAt = _time.GetUtcNow();
+        (await first.Client.SendAsync(Whip(), ct)).StatusCode.Should().Be(HttpStatusCode.Conflict);
+    }
+
+    [Fact]
     public async Task Relay_errors_reach_the_phone_as_a_message()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -406,7 +433,9 @@ public sealed class CameraTests : IAsyncLifetime
         public PhoneLimits? Limits => new(1280, 720, 2500);
         public event Action? LimitsChanged { add { } remove { } }
         public void SetLimits(PhoneLimits? limits) { }
-        public PhoneFeeds Feeds => new(Status, PhoneFeedStatus.None, CameraRole.Main);
+        /// <summary>When the main phone last sent video (null: none), for D-133.</summary>
+        public DateTimeOffset? MainDataAt { get; set; }
+        public PhoneFeeds Feeds => new(MainDataAt is { } t ? new PhoneFeedStatus(true, "H264 + Opus", t, t, 1000, true) : Status, PhoneFeedStatus.None, CameraRole.Main);
         public string ReadUrl => "srt://127.0.0.1:1";
         public Task<WhipResult> PublishAsync(string offerSdp, string? userAgent, CameraRole role, CancellationToken ct = default)
         {

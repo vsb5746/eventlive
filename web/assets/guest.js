@@ -657,6 +657,13 @@
     $('floaters').appendChild(f);
     setTimeout(function () { f.remove(); }, 2700);
   }
+  // D-137: counts from the guest site ({heart: 3, clap: 1}); at most 6 of a kind float, spread over the next second.
+  function floatMany(counts) {
+    Object.keys(counts || {}).forEach(function (kind) {
+      var n = Math.min(6, Math.max(0, counts[kind] | 0));
+      for (var i = 0; i < n; i++) setTimeout(floatEmoji, i * 150, kind);
+    });
+  }
   document.querySelectorAll('.react').forEach(function (b) {
     b.addEventListener('click', function () {
       if (connection) connection.invoke('SendReaction', b.dataset.kind).catch(function () {});
@@ -711,6 +718,7 @@
     });
     c.on('Pinned', setPinned);
     c.on('Reaction', floatEmoji);
+    c.on('Reactions', floatMany); // D-137: the guest site sends them together
     c.on('ViewerCount', setViewers);
     c.on('ChatSettings', function (s) { chatSettings = s; updateChatVisibility(); });
     c.onreconnected(function () { join().then(refresh); });

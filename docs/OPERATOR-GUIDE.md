@@ -91,14 +91,25 @@ Wi-Fi as the PC nothing more is needed; over mobile data the router must forward
 step 5). Front/Back and 720p/1080p switch instantly while live.
 Optional: on the phone, "Add to Home Screen" gives the camera page an app icon.
 
+**A second phone as backup camera.** Pair a second phone to the same event (**Pair phone** again, or **⇄ Another
+device** on the control page). On it open **☰ Controls** and change **Main camera** to **Backup camera**, then press **Start camera**.
+If the main phone stops sending video (Wi-Fi drop, a call, overheating), the backup goes on air within about a second
+by itself; guests see a short jump. The main phone goes back on air once it has sent steadily for 30 seconds. The
+Studio and both phones say which one is on air. While it waits, the backup sends a lower-quality picture (about
+1 Mbps) so it doesn't use up the venue's upload; the moment it goes on air it sends full quality (the picture sharpens
+over the first few seconds). Leave only **one** phone on **Main camera**: a second phone set to Main is refused while
+the first is sending, and says "Another phone is already the main camera" — set it to Backup.
+
 ## Before your first real event (checklist)
 
-1. **Upload speed decides how many guests can watch.** Every guest gets their own copy from your PC: about
-   2.5 Mbps each at 720p (Normal). Run a speed test (speedtest.net) and divide the **upload** figure by 2.5, leaving
-   about 20% spare — e.g. 20 Mbps up ≈ 6 guests, 50 Mbps ≈ 16, 100 Mbps ≈ 32. Set the event's **viewer limit** to
-   that, or choose Weak (480p) for more guests.
-2. **Check you're not behind CGNAT:** Settings → Internet access runs the check (your router's WAN address must match
-   your public address). If it fails, guests on the internet can't reach the PC.
+1. **The venue's upload is the phone's, not the guests'.** With the Studio PC on Azure and cloud delivery on, guests
+   download from Cloudflare, so their number doesn't depend on any upload at the venue. What the venue must carry is
+   the phone's own video to the Azure PC: about 3 Mbps at 720p and up to 6 Mbps at 1080p, plus about 1 Mbps for a
+   backup phone. Run a speed test on the phone at the venue (on the Wi-Fi or mobile data you'll use): the **upload**
+   should be at least twice that. The phone's pre-flight check (before Go live) measures it too.
+2. **Only if EventStudio runs on your own PC at home or the venue** (not the Azure PC): every guest without cloud
+   delivery gets their own copy from that PC (about 2.5 Mbps each at 720p; divide its upload by 2.5 and keep 20%
+   spare), and Settings → Internet access checks that the PC isn't behind CGNAT.
 3. **Test with the real phone** (iPhone/Android): pair, turn it sideways and back, press the buttons sideways, lock and
    unlock it once.
 4. **Dress rehearsal on mobile data:** phone on 4G/5G (Wi-Fi off), two or three guests on other networks, at least
@@ -235,6 +246,24 @@ Events → the event → **Report and exports…** shows viewers, watch time, ch
 - **The laptop crashes or loses power:** start EventStudio again — the event continues automatically.
 - **Yellow warnings** at the top of the Studio: low disk space, battery, Windows Update. Each says what to do. Below 2 GB
   free, the full-quality recording stops so the live stream can continue — free up space.
+- **The Azure PC is off or not answering:** open the control page (`livesetup.pureheartevents.com.au`) → **Studio**.
+  If it says Off, press **Turn on**; it walks through Turning on → Studio starting → Ready (a few minutes). EventStudio
+  starts with Windows and continues a live event by itself. Guests on the guest site keep their page (and chat) while
+  the PC is down; the video comes back when it does. The PC never turns itself off while an event is live, paused, or
+  starting within 2 hours.
+- **Cloud uploads fail** (Studio shows a warning about the cloud upload): after about 12 seconds guests are moved to
+  watch from the PC by themselves, and back to the cloud when uploads work again. Nothing to do unless it lasts; the
+  log says why.
+- **The main phone drops:** with a backup phone the backup goes on air by itself within about a second (see "A
+  second phone as backup camera" above). Without one, guests see "We'll be right back" until the phone's page is open
+  and sending again.
+- **A phone says "Another phone is already the main camera":** two phones are set to Main. On the one that should be
+  the backup, open **☰ Controls** and change **Main camera** to **Backup camera**.
+- **Guest site problem** (guests' links on `watch.pureheartevents.com.au` don't open, or the log says the PC can't
+  reach the guest site): guests already watching keep watching the video. The guest site runs on Cloudflare, not on
+  the PC, so restarting EventStudio doesn't help; check Cloudflare's status page. As a last resort, empty **Settings →
+  Cloud delivery → Guest site address** and send guests new links (they then open on the PC; links with the guest
+  site's address don't work while it's down).
 
 ## Backups and support
 

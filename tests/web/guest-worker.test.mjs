@@ -597,6 +597,24 @@ test('viewers: one count per guest, a cap that still lets a guest back in, watch
   assert.equal(follow.viewers[0].watchS, 180);
 });
 
+test('D-137: reactions from many guests go out together, as counts, once per 250 ms', async () => {
+  const t = setup();
+  await publish(t.env);
+  const cookie = await guestCookie(t.env);
+  const guests = [];
+  for (let i = 0; i < 5; i++) {
+    const g = await connect(t, cookie, '203.0.113.' + (10 + i));
+    await g.call('Join', 'sam-and-alex', 'G' + i);
+    guests.push(g);
+  }
+  for (const g of guests) await g.call('SendReaction', g === guests[0] ? 'clap' : 'heart');
+  for (const g of guests) assert.deepEqual(g.events('Reactions'), [], 'nothing yet: collected first');
+  await new Promise((r) => setTimeout(r, 300)); // the room's own timer
+  for (const g of guests) assert.deepEqual(g.events('Reactions'), [{ clap: 1, heart: 4 }], 'one message each');
+  t.room().room.flushReactions();
+  for (const g of guests) assert.equal(g.events('Reactions').length, 1, 'nothing more to send');
+});
+
 test('reactions are limited per socket; player state and measurements reach the PC (D-086, D-088)', async () => {
   const t = setup();
   await publish(t.env);
@@ -607,7 +625,8 @@ test('reactions are limited per socket; player state and measurements reach the 
   await a.call('SendReaction', 'bomb');
   t.room().room.clock += 700;
   await a.call('SendReaction', 'clap');
-  assert.deepEqual(a.events('Reaction'), ['heart', 'clap']);
+  t.room().room.flushReactions();
+  assert.deepEqual(a.events('Reactions'), [{ heart: 1, clap: 1 }]);
 
   await a.call('PlayerState', 'loading');
   let p = (await (await pc(t.env, `/pc/events/${ID}/room`)).json()).playback;
