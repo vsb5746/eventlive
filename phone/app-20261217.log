@@ -1,0 +1,105 @@
+2026-12-17 03:09:46.689 +00:00 [INF] EventStudio 0.21.1.0 starting. Data folder: D:\a\_temp\es-data-phone
+2026-12-17 03:09:47.371 +00:00 [INF] Application started. Press Ctrl+C to shut down.
+2026-12-17 03:09:47.372 +00:00 [INF] Hosting environment: Production
+2026-12-17 03:09:47.372 +00:00 [INF] Content root path: D:\a\eventlive\eventlive
+2026-12-17 03:09:47.610 +00:00 [INF] Retention: 0 replays expired, 0 IP hashes cleared, 0 old files removed
+2026-12-17 03:09:48.099 +00:00 [INF] Phone relay started (MediaMTX, media port 8189 UDP/TCP, public hosts: none (same Wi-Fi only))
+2026-12-17 03:09:48.141 +00:00 [INF] [mediamtx] 2026/12/17 03:09:48 INF MediaMTX v1.21.4, windows, amd64
+2026-12-17 03:09:48.141 +00:00 [INF] [mediamtx] 2026/12/17 03:09:48 INF configuration loaded from D:\a\_temp\es-data-phone\mediamtx\mediamtx.yml
+2026-12-17 03:09:48.142 +00:00 [INF] [mediamtx] 2026/12/17 03:09:48 INF [RTSP] started with listeners on 127.0.0.1:18554 (TCP/RTSP)
+2026-12-17 03:09:48.142 +00:00 [INF] [mediamtx] 2026/12/17 03:09:48 INF [WebRTC] started with listeners on 127.0.0.1:18889 (TCP/HTTP), :8189 (UDP/ICE), :8189 (TCP/ICE)
+2026-12-17 03:09:48.142 +00:00 [INF] [mediamtx] 2026/12/17 03:09:48 INF [SRT] started with listener on 127.0.0.1:18890 (UDP/SRT)
+2026-12-17 03:09:48.142 +00:00 [INF] [mediamtx] 2026/12/17 03:09:48 INF [API] started with listener on 127.0.0.1:19997 (TCP/HTTP)
+2026-12-17 03:09:48.302 +00:00 [INF] Now listening on: http://[::]:8080
+2026-12-17 03:09:48.302 +00:00 [INF] Application started. Press Ctrl+C to shut down.
+2026-12-17 03:09:48.302 +00:00 [INF] Hosting environment: Production
+2026-12-17 03:09:48.302 +00:00 [INF] Content root path: D:\a\eventlive\eventlive\publish\
+2026-12-17 03:09:48.303 +00:00 [INF] Web server listening on 8080
+2026-12-17 03:09:48.491 +00:00 [INF] FFmpeg integrity: "Verified"
+2026-12-17 03:09:48.629 +00:00 [INF] Found 0 DirectShow devices: 
+2026-12-17 03:09:48.676 +00:00 [INF] Encoder h264_nvenc: unavailable ([h264_nvenc @ 000001fec53ac5c0] Cannot load nvcuda.dll)
+2026-12-17 03:09:48.745 +00:00 [INF] Encoder h264_qsv: unavailable ([h264_qsv @ 000002131edc1380] Error creating a MFX session: -9.)
+2026-12-17 03:09:48.780 +00:00 [INF] Encoder h264_amf: unavailable ([AMF @ 0000028cf2da0fc0] DLL amfrt64.dll failed to open)
+2026-12-17 03:09:48.892 +00:00 [INF] Encoder libx264: available
+2026-12-17 03:09:48.920 +00:00 [INF] Self-test requested: --self-test=phone (end after nulls)
+2026-12-17 03:09:49.129 +00:00 [INF] Created event "4e5263a4-19a6-4e3b-be0b-f464e688915e" 'Phone self-test 2026-12-17 03:09'
+2026-12-17 03:09:49.225 +00:00 [INF] Phone quality set by the Studio: 1280×720, up to 2500 kbps
+2026-12-17 03:09:49.290 +00:00 [INF] Phone self-test ready for "4e5263a4-19a6-4e3b-be0b-f464e688915e"
+2026-12-17 03:09:52.810 +00:00 [INF] Phone paired with event "4e5263a4-19a6-4e3b-be0b-f464e688915e" over http (Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36 Edg/159.0.0.0)
+2026-12-17 03:09:52.880 +00:00 [INF] Phone camera page opened: paired (http, cookie present)
+2026-12-17 03:09:53.988 +00:00 [INF] Phone page reported: info: could not keep the screen on: NotAllowedError (Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36 Edg/159.0.0.0)
+2026-12-17 03:09:54.215 +00:00 [INF] [mediamtx] 2026/12/17 03:09:54 INF [WebRTC] [session d4600ad0] created by 127.0.0.1:54404
+2026-12-17 03:09:54.245 +00:00 [INF] Phone camera WebRTC session 990196a2-2311-472a-99b5-4fe072304172 accepted
+2026-12-17 03:09:54.255 +00:00 [INF] [mediamtx] 2026/12/17 03:09:54 INF [WebRTC] [session d4600ad0] peer connection established, local candidate: host/udp/172.21.0.1/8189, remote candidate: host/udp/172.21.0.1/58823
+2026-12-17 03:09:54.257 +00:00 [INF] Phone page reported: info: connected over WebRTC to 172.21.0.1:8189 udp from a host address (Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36 Edg/159.0.0.0)
+2026-12-17 03:09:54.280 +00:00 [INF] [mediamtx] 2026/12/17 03:09:54 INF [path phone] stream is available and online, 2 tracks (H264, Opus)
+2026-12-17 03:09:54.281 +00:00 [INF] [mediamtx] 2026/12/17 03:09:54 INF [WebRTC] [session d4600ad0] is publishing to path 'phone'
+2026-12-17 03:09:55.082 +00:00 [INF] Phone camera connected over WebRTC: H264 + Opus; phone host/udp/172.21.0.1/58823 -> PC host/udp/172.21.0.1/8189
+2026-12-17 03:09:55.127 +00:00 [INF] [mediamtx] 2026/12/17 03:09:55 INF [SRT] [conn 127.0.0.1:58825] opened
+2026-12-17 03:09:55.127 +00:00 [INF] [mediamtx] 2026/12/17 03:09:55 INF [SRT] [conn 127.0.0.1:58825] is reading from path 'phone', 2 tracks (H264, Opus)
+2026-12-17 03:09:56.077 +00:00 [INF] FFmpeg is reading the phone camera
+2026-12-17 03:09:56.258 +00:00 [INF] Phone page reported: info: sending 1280×720 (camera 1280×720), screen portrait-primary (Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36 Edg/159.0.0.0)
+2026-12-17 03:09:57.852 +00:00 [INF] Phone page reported: info: the phone's own preview stood still for 3 s; shown again (the video to the PC was not affected) (Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36 Edg/159.0.0.0)
+2026-12-17 03:10:03.993 +00:00 [INF] Phone page reported: info: sound: No sound is reaching the microphone. Check it isn't covered, or that the right microphone is chosen. (Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36 Edg/159.0.0.0)
+2026-12-17 03:10:14.151 +00:00 [INF] Phone page reported: info: pre-flight check (6 s): upload ok (5.8 Mbps available, needs 2.5 Mbps); battery ok (100%, charging); screen warn (Not guaranteed — set Auto-Lock to Never (Settings → Display & Brightness)); network ok (Cable · direct video connection) (Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36 Edg/159.0.0.0)
+2026-12-17 03:10:14.373 +00:00 [INF] Guests can choose their quality: the phone's own picture, and 480p made on this PC (D-097)
+2026-12-17 03:10:14.374 +00:00 [INF] Starting FFmpeg: -hide_banner -loglevel warning -stats_period 1 -progress pipe:2 -analyzeduration 3000000 -i srt://127.0.0.1:18890?streamid=read:phone&latency=50000 -filter_complex "[0:v]split=2[vr0][vprev0];[vr0]scale=854:480:force_original_aspect_ratio=decrease,pad=854:480:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p[vr0out];[vprev0]fps=10,scale=640:-2,format=yuvj420p[vprev];[0:a]aresample=async=1,aformat=sample_rates=48000:channel_layouts=stereo,asplit=3[alive][ameter][ar0];[ameter]asetnsamples=n=4800,astats=metadata=1:reset=1:measure_perchannel=Peak_level:measure_overall=none,ametadata=mode=print:file='pipe\:2',anullsink" -map 0:v -c:v copy -map [alive] -c:a aac -b:a 128k -ar 48000 -ac 2 -f hls -hls_time 2 -hls_list_size 0 -hls_playlist_type event -hls_flags independent_segments+program_date_time+omit_endlist -hls_segment_filename D:\a\_temp\es-data-phone\events\4e5263a419a64e3bbe0bf464e688915e\live\seg_%05d.ts D:\a\_temp\es-data-phone\events\4e5263a419a64e3bbe0bf464e688915e\live\index.m3u8 -map [vr0out] -c:v libx264 -preset veryfast -sc_threshold 0 -profile:v high -pix_fmt yuv420p -b:v 1200k -maxrate 1200k -bufsize 2400k -g 600 -force_key_frames source -fps_mode vfr -level:v 4.0 -map [ar0] -c:a aac -b:a 128k -ar 48000 -ac 2 -f hls -hls_time 2 -hls_list_size 0 -hls_playlist_type event -hls_flags independent_segments+program_date_time+omit_endlist -hls_segment_filename D:\a\_temp\es-data-phone\events\4e5263a419a64e3bbe0bf464e688915e\live\480p\seg_%05d.ts D:\a\_temp\es-data-phone\events\4e5263a419a64e3bbe0bf464e688915e\live\480p\index.m3u8 -map 0:v -map 0:a -c copy -f mp4 -movflags +frag_keyframe+empty_moov+default_base_moof D:\a\_temp\es-data-phone\events\4e5263a419a64e3bbe0bf464e688915e\master\master_20261217_031014.mp4 -map [vprev] -c:v mjpeg -q:v 6 -f mjpeg pipe:1
+2026-12-17 03:10:14.380 +00:00 [INF] Cloud delivery is off for event "4e5263a4-19a6-4e3b-be0b-f464e688915e": cloud delivery is not set up (Settings → Cloud delivery). Guests watch from this PC
+2026-12-17 03:10:14.415 +00:00 [INF] Event "4e5263a4-19a6-4e3b-be0b-f464e688915e" state "Scheduled" -> "Live"
+2026-12-17 03:10:14.431 +00:00 [INF] [mediamtx] 2026/12/17 03:10:14 INF [SRT] [conn 127.0.0.1:59370] opened
+2026-12-17 03:10:14.431 +00:00 [INF] [mediamtx] 2026/12/17 03:10:14 INF [SRT] [conn 127.0.0.1:59370] is reading from path 'phone', 2 tracks (H264, Opus)
+2026-12-17 03:10:14.452 +00:00 [INF] Went live with event "4e5263a4-19a6-4e3b-be0b-f464e688915e"
+2026-12-17 03:10:14.461 +00:00 [INF] Phone page reported: info: health light amber: Starting the stream… (Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36 Edg/159.0.0.0)
+2026-12-17 03:10:14.910 +00:00 [INF] [mediamtx] 2026/12/17 03:10:14 INF [SRT] [conn 127.0.0.1:58825] closed: EOF
+2026-12-17 03:10:17.597 +00:00 [INF] [ffmpeg] [mp4 @ 000001d8eff70d40] track 1: codec frame size is not set
+2026-12-17 03:10:17.603 +00:00 [INF] [ffmpeg] [abuffer @ 000001d8ed87b680] 100 buffers queued in graph_0_in_0:1, something may be wrong.
+2026-12-17 03:10:17.613 +00:00 [INF] [ffmpeg] [out_#0:1 @ 000001d8f095bec0] 100 buffers queued in out_#0:1, something may be wrong.
+2026-12-17 03:10:17.613 +00:00 [INF] [ffmpeg] [out_#1:1 @ 000001d8f095bbc0] 100 buffers queued in out_#1:1, something may be wrong.
+2026-12-17 03:10:17.633 +00:00 [INF] [ffmpeg] [swscaler @ 000001d8f3d67480] deprecated pixel format used, make sure you did set range correctly
+2026-12-17 03:10:23.549 +00:00 [INF] Phone page reported: info: health light green: Live — 1 guest watching smoothly (Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36 Edg/159.0.0.0)
+2026-12-17 03:10:32.610 +00:00 [INF] [ffmpeg] speed= 1.2x
+2026-12-17 03:10:34.192 +00:00 [INF] Event "4e5263a4-19a6-4e3b-be0b-f464e688915e" state "Live" -> "Paused"
+2026-12-17 03:10:34.226 +00:00 [INF] Phone page reported: info: health light amber: Paused — guests see “We'll be right back” (Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36 Edg/159.0.0.0)
+2026-12-17 03:10:34.555 +00:00 [INF] Event "4e5263a4-19a6-4e3b-be0b-f464e688915e" state "Paused" -> "Live"
+2026-12-17 03:10:34.764 +00:00 [INF] Phone page reported: info: video connection closed by the phone: Stop camera pressed (Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36 Edg/159.0.0.0)
+2026-12-17 03:10:34.764 +00:00 [INF] [mediamtx] 2026/12/17 03:10:34 INF [WebRTC] [session d4600ad0] closed: peer connection closed
+2026-12-17 03:10:34.765 +00:00 [INF] [mediamtx] 2026/12/17 03:10:34 INF [SRT] [conn 127.0.0.1:59370] closed: terminated
+2026-12-17 03:10:34.768 +00:00 [INF] [ffmpeg] [in#0/mpegts @ 000001d8ed852f80] Error during demuxing: I/O error
+2026-12-17 03:10:34.831 +00:00 [INF] FFmpeg exited without being asked to (code 0)
+2026-12-17 03:10:34.832 +00:00 [WRN] Pipeline for "4e5263a4-19a6-4e3b-be0b-f464e688915e" stopped after 20s: [in#0/mpegts @ 000001d8ed852f80] Error during demuxing: I/O error
+2026-12-17 03:10:34.858 +00:00 [WRN] Self-healing attempt 1: [in#0/mpegts @ 000001d8ed852f80] Error during demuxing: I/O error
+2026-12-17 03:10:35.735 +00:00 [INF] Phone camera stopped sending (2.4 MB received)
+2026-12-17 03:10:35.735 +00:00 [INF] FFmpeg stopped reading the phone camera
+2026-12-17 03:10:35.858 +00:00 [INF] Waiting for the phone camera to send video before restarting "4e5263a4-19a6-4e3b-be0b-f464e688915e"
+2026-12-17 03:10:35.861 +00:00 [INF] Event "4e5263a4-19a6-4e3b-be0b-f464e688915e" state "Live" -> "Paused"
+2026-12-17 03:10:36.255 +00:00 [INF] [mediamtx] 2026/12/17 03:10:36 INF [WebRTC] [session b7b792a4] created by 127.0.0.1:54484
+2026-12-17 03:10:36.273 +00:00 [INF] Phone camera WebRTC session 4f697d94-08d0-49e4-bb6c-923fc6e13a27 accepted
+2026-12-17 03:10:36.280 +00:00 [INF] [mediamtx] 2026/12/17 03:10:36 INF [WebRTC] [session b7b792a4] peer connection established, local candidate: host/udp/127.0.0.1/8189, remote candidate: host/udp/172.21.0.1/54648
+2026-12-17 03:10:36.282 +00:00 [INF] Phone page reported: info: connected over WebRTC to 172.21.0.1:8189 udp from a host address (Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36 Edg/159.0.0.0)
+2026-12-17 03:10:36.336 +00:00 [INF] [mediamtx] 2026/12/17 03:10:36 INF [path phone] stream is available and online, 2 tracks (H264, Opus)
+2026-12-17 03:10:36.336 +00:00 [INF] [mediamtx] 2026/12/17 03:10:36 INF [WebRTC] [session b7b792a4] is publishing to path 'phone'
+2026-12-17 03:10:36.735 +00:00 [INF] Phone camera connected over WebRTC: H264 + Opus; phone host/udp/172.21.0.1/54648 -> PC host/udp/127.0.0.1/8189
+2026-12-17 03:10:36.735 +00:00 [INF] The source is back: restarting "4e5263a4-19a6-4e3b-be0b-f464e688915e"
+2026-12-17 03:10:36.735 +00:00 [INF] Restarting pipeline for "4e5263a4-19a6-4e3b-be0b-f464e688915e" (attempt 0)
+2026-12-17 03:10:36.738 +00:00 [INF] Guests can choose their quality: the phone's own picture, and 480p made on this PC (D-097)
+2026-12-17 03:10:36.738 +00:00 [INF] Starting FFmpeg: -hide_banner -loglevel warning -stats_period 1 -progress pipe:2 -analyzeduration 3000000 -i srt://127.0.0.1:18890?streamid=read:phone&latency=50000 -filter_complex "[0:v]split=2[vr0][vprev0];[vr0]scale=854:480:force_original_aspect_ratio=decrease,pad=854:480:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p[vr0out];[vprev0]fps=10,scale=640:-2,format=yuvj420p[vprev];[0:a]aresample=async=1,aformat=sample_rates=48000:channel_layouts=stereo,asplit=3[alive][ameter][ar0];[ameter]asetnsamples=n=4800,astats=metadata=1:reset=1:measure_perchannel=Peak_level:measure_overall=none,ametadata=mode=print:file='pipe\:2',anullsink" -map 0:v -c:v copy -map [alive] -c:a aac -b:a 128k -ar 48000 -ac 2 -f hls -hls_time 2 -hls_list_size 0 -hls_playlist_type event -hls_flags independent_segments+program_date_time+omit_endlist+append_list -hls_segment_filename D:\a\_temp\es-data-phone\events\4e5263a419a64e3bbe0bf464e688915e\live\seg_%05d.ts D:\a\_temp\es-data-phone\events\4e5263a419a64e3bbe0bf464e688915e\live\index.m3u8 -map [vr0out] -c:v libx264 -preset veryfast -sc_threshold 0 -profile:v high -pix_fmt yuv420p -b:v 1200k -maxrate 1200k -bufsize 2400k -g 600 -force_key_frames source -fps_mode vfr -level:v 4.0 -map [ar0] -c:a aac -b:a 128k -ar 48000 -ac 2 -f hls -hls_time 2 -hls_list_size 0 -hls_playlist_type event -hls_flags independent_segments+program_date_time+omit_endlist+append_list -hls_segment_filename D:\a\_temp\es-data-phone\events\4e5263a419a64e3bbe0bf464e688915e\live\480p\seg_%05d.ts D:\a\_temp\es-data-phone\events\4e5263a419a64e3bbe0bf464e688915e\live\480p\index.m3u8 -map 0:v -map 0:a -c copy -f mp4 -movflags +frag_keyframe+empty_moov+default_base_moof D:\a\_temp\es-data-phone\events\4e5263a419a64e3bbe0bf464e688915e\master\master_20261217_031036.mp4 -map [vprev] -c:v mjpeg -q:v 6 -f mjpeg pipe:1
+2026-12-17 03:10:36.770 +00:00 [INF] [mediamtx] 2026/12/17 03:10:36 INF [SRT] [conn 127.0.0.1:53592] opened
+2026-12-17 03:10:36.770 +00:00 [INF] [mediamtx] 2026/12/17 03:10:36 INF [SRT] [conn 127.0.0.1:53592] is reading from path 'phone', 2 tracks (H264, Opus)
+2026-12-17 03:10:37.734 +00:00 [INF] FFmpeg is reading the phone camera
+2026-12-17 03:10:39.944 +00:00 [INF] [ffmpeg] [mp4 @ 000001d8263ddf00] track 1: codec frame size is not set
+2026-12-17 03:10:39.988 +00:00 [INF] [ffmpeg] [swscaler @ 000001d82a793380] deprecated pixel format used, make sure you did set range correctly
+2026-12-17 03:10:40.703 +00:00 [INF] New video after the restart: back to Live for "4e5263a4-19a6-4e3b-be0b-f464e688915e"
+2026-12-17 03:10:40.706 +00:00 [INF] Event "4e5263a4-19a6-4e3b-be0b-f464e688915e" state "Paused" -> "Live"
+2026-12-17 03:10:45.981 +00:00 [INF] [ffmpeg] speed= 1.5x
+2026-12-17 03:10:46.000 +00:00 [INF] [mediamtx] 2026/12/17 03:10:46 INF [SRT] [conn 127.0.0.1:53592] closed: EOF
+2026-12-17 03:10:46.201 +00:00 [INF] FFmpeg stopped (code 0)
+2026-12-17 03:10:46.205 +00:00 [INF] Pipeline stopped. Master: D:\a\_temp\es-data-phone\events\4e5263a419a64e3bbe0bf464e688915e\master\master_20261217_031036.mp4
+2026-12-17 03:10:46.208 +00:00 [INF] Event "4e5263a4-19a6-4e3b-be0b-f464e688915e" state "Live" -> "Ended"
+2026-12-17 03:10:46.214 +00:00 [INF] Phone page reported: info: video connection closed by the phone: the event ended (Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36 Edg/159.0.0.0)
+2026-12-17 03:10:46.219 +00:00 [INF] [mediamtx] 2026/12/17 03:10:46 INF [WebRTC] [session b7b792a4] closed: peer connection closed
+2026-12-17 03:10:46.287 +00:00 [INF] [mediamtx] 2026/12/17 03:10:46 INF [SRT] [conn 127.0.0.1:53593] opened
+2026-12-17 03:10:46.288 +00:00 [INF] [mediamtx] 2026/12/17 03:10:46 INF [SRT] [conn 127.0.0.1:53593] closed: no stream is available on path 'phone'
+2026-12-17 03:10:46.383 +00:00 [INF] Finalised master D:\a\_temp\es-data-phone\events\4e5263a419a64e3bbe0bf464e688915e\master\master_20261217_031014.mp4 (20.2s)
+2026-12-17 03:10:46.491 +00:00 [INF] Finalised master D:\a\_temp\es-data-phone\events\4e5263a419a64e3bbe0bf464e688915e\master\master_20261217_031036.mp4 (9.1s)
+2026-12-17 03:10:46.734 +00:00 [INF] Phone camera stopped sending (0.6 MB received)
+2026-12-17 03:10:46.734 +00:00 [INF] FFmpeg stopped reading the phone camera
