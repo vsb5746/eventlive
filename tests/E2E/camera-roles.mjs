@@ -41,8 +41,10 @@ await page.route('http://localhost/**', async (route) => {
   const type = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' }[extname(file)] || 'application/octet-stream';
   return route.fulfill({ status: 200, contentType: type, body: readFileSync(file) });
 });
-// Every maxBitrate the page sets on its video sender.
+// Every maxBitrate the page sets on its video sender. (The guided tour, D-138, is marked as seen: it opens by itself
+// on a first visit.)
 await page.addInitScript(() => {
+  localStorage.setItem('es_cam_guide_seen', '1');
   window.rates = [];
   const set = RTCRtpSender.prototype.setParameters;
   RTCRtpSender.prototype.setParameters = function (p) { if (p.encodings && p.encodings[0]) window.rates.push(p.encodings[0].maxBitrate); return set.call(this, p); };

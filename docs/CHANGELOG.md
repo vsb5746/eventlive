@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.22.0 — 2026-12-20 — Guided tours: control page and camera page
+
+- **Control page guided tour (D-138):** tap **?** at the top (or **Guided tour** on the Studio tab); it opens by itself
+  the first time on a device. It follows the PC as it is now: Turn on while off, waits through Turning on and Studio
+  starting, then Manage events, New event (each field explained), guest link, Share, PIN, which phone films, a backup
+  phone, and after the event End event and Turn off. The next button to tap is ringed; tap it yourself, the tour moves on.
+- **Camera page guide (D-138):** **?** in the top bar; opens by itself the first time on a phone. Charger and Wi-Fi,
+  turn sideways (rotation lock help), Main or Backup, settings, Start camera and Allow, check the picture, Controls,
+  Go live, health light, Be right back, End event, back to the control page.
+- **Tests:** node tests of both tours' rules, and both pages driven in a browser from start to live.
+- **Deploy:** the control page's tour needs the control Worker redeployed; the camera guide comes with the PC update.
+
 ## 0.21.1 — 2026-12-17 — Fix list: guest-site safety, two phones, control-page wait, reactions
 
 - **Guest site safety (D-132):** the hourly check removes only events deleted on this PC. A new PC, an empty database

@@ -161,6 +161,30 @@ button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-v
 .foot { color: var(--muted); font-size: .8rem; text-align: center; margin: 14px 0 0; }
 
 @keyframes pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .35; transform: scale(.8); } }
+/* ---- guided tour (D-138) ---- */
+.guide-btn { cursor: pointer; font-weight: 800; color: var(--fg); min-width: 30px; }
+body.immersive .guide-btn { height: 34px; min-width: 34px; border-color: rgba(255, 255, 255, .28); }
+body.guiding .guide-btn { border-color: var(--pink); background: rgba(255, 77, 141, .3); }
+.guide-spot { position: fixed; z-index: 20; pointer-events: none; border-radius: 16px; border: 2px solid var(--pink);
+  box-shadow: 0 0 0 200vmax rgba(3, 4, 14, .5), 0 0 22px 4px rgba(255, 77, 141, .7); animation: guide-glow 1.6s ease-in-out infinite; }
+.guide-spot.none { left: 50% !important; top: 50% !important; width: 0 !important; height: 0 !important; border: 0; animation: none; }
+.guide-card { position: fixed; z-index: 21; left: 50%; width: calc(100% - 24px); max-width: 520px; max-height: 46vh; max-height: 46dvh;
+  overflow-y: auto; transform: translateX(-50%); padding: 14px 16px; border-radius: 18px; color: var(--text2);
+  background: linear-gradient(180deg, #2b2f63, #181b42); border: 1px solid rgba(255, 77, 141, .5); box-shadow: 0 20px 50px -18px #000; }
+.guide-card.bottom { bottom: max(12px, env(safe-area-inset-bottom)); }
+.guide-card.top { top: max(12px, env(safe-area-inset-top)); }
+/* Sideways phone: a column on the side away from the highlighted button. */
+.guide-card.side { top: max(8px, env(safe-area-inset-top)); bottom: auto; transform: none; width: min(340px, 46vw); max-height: calc(100vh - 16px);
+  max-height: calc(100dvh - 16px); padding: 10px 12px; font-size: .88rem; }
+.guide-card.side.left { left: max(8px, env(safe-area-inset-left)); }
+.guide-card.side.right { left: auto; right: max(8px, env(safe-area-inset-right)); }
+.guide-count { margin: 0; font-size: .7rem; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+.guide-card h2 { margin: 2px 0 6px; font-size: 1.08rem; color: var(--fg); }
+.guide-card p { margin: 0; }
+.guide-actions { display: flex; gap: 8px; margin-top: 10px; }
+.guide-actions .btn { flex: 1; min-height: 42px; padding: 6px 10px; font-size: .9rem; }
+.guide-actions .btn.primary { flex: 1.6; }
+@keyframes guide-glow { 50% { box-shadow: 0 0 0 200vmax rgba(3, 4, 14, .5), 0 0 10px 1px rgba(255, 77, 141, .4); } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 
 /* ---- immersive camera view (D-059, D-093) ----

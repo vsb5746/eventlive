@@ -32,6 +32,9 @@ folders and run `EventStudio.exe` — also no administrator needed, same firewal
 
 ## Use a phone as the camera (no app needed)
 
+**First time?** The camera page has a guided tour: it opens by itself the first time on a phone, and **?** in the top
+bar opens it again. It rings the next thing to tap, from turning the phone sideways to Go live and End event.
+
 1. In EventStudio, go to **Studio**, choose the event, and set **Video source** to **Phone camera (web page)**.
 2. Press **Pair phone**. A QR code appears (it works once, for 10 minutes).
 3. Scan it with the phone's normal camera app and tap **Use this phone as the camera**. The EventStudio camera page
@@ -119,7 +122,9 @@ the first is sending, and says "Another phone is already the main camera" — se
 ## Run everything from your phone (control page)
 
 Open `https://livesetup.pureheartevents.com.au` on your phone (add it to the Home Screen) and sign in with the control PIN
-(set in EventStudio → Settings → Control page). Two tabs at the bottom:
+(set in EventStudio → Settings → Control page). **New here?** Tap **?** at the top (or **Guided tour** on the Studio
+tab) for a step-by-step tour that follows the PC as it is right now: Turn on, wait for Ready, make the event, share the
+link, start the camera, and turn off after. It opens by itself the first time on a device. Two tabs at the bottom:
 
 **Studio**
 - **Turn on** starts the Azure Studio PC. The page walks through Off → Turning on → Studio starting → Ready.

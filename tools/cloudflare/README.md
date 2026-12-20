@@ -60,7 +60,8 @@ When the upload key changes, set `LOG_KEY` to the new value too. Redeploying the
 Turns the Azure Studio PC on and off from a phone and opens the host page: Worker `eventstudio-control`
 (`control-worker.js`) on `livesetup.pureheartevents.com.au`, KV namespace `eventstudio-control` bound as `CONTROL`. Step-by-step
 setup (Azure, Windows, Cloudflare, EventStudio): [docs/CONTROL-PAGE-SETUP.md](../../docs/CONTROL-PAGE-SETUP.md).
-Tests: `node --test tools/cloudflare/control-worker.test.mjs`.
+Tests: `node --test tools/cloudflare/control-worker.test.mjs`. The page's guided tour (D-138, 0.22.0) is in the same
+file (`controlTour`); it reaches the page only after the Worker is redeployed.
 
 Created 8 Dec 2026 in the new account (D-094; first made on 7 Dec in the old one): KV namespace `eventstudio-control`
 (id `cd7e05aa38f946ed9ea40192f1c27315`), Worker `eventstudio-control` with bindings `CONTROL` (that KV) and text

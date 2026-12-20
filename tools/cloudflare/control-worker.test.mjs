@@ -313,3 +313,69 @@ test('D-135: one address alone waits 15 minutes, counting down; without SIGN_IN 
   for (let i = 0; i < 5; i++) await login('999999', '5.5.5.5');
   assert.equal(await login('246810', '5.5.5.5'), 'Too many wrong PINs. Wait 15 minutes, or set a new PIN in EventStudio.');
 });
+
+// ---- D-138: guided tour
+const tour = () => _test.controlTour();
+const S = (o = {}) => ({ view: 'main', tab: 'studio', phase: 'off', onAir: false, events: 0, sheet: '', added: 0, ...o });
+const ids = (t, s) => { const out = []; for (let i = t.next(-1, s, 1); i >= 0; i = t.next(i, s, 1)) out.push(t.STEPS[i].id); return out; };
+
+test('D-138: the tour page script carries the tour, and the page has its button and card', async () => {
+  const js = await (await req('GET', '/app.js')).text();
+  assert.match(js, /function controlTour\(\)/);
+  assert.doesNotThrow(() => new Function(js), 'the page script parses');
+  const html = await (await req('GET', '/')).text();
+  for (const id of ['tour-btn', 'tour-open', 'tour-spot', 'tour-card', 'tour-next', 'tour-back', 'tour-close']) assert.match(html, new RegExp(`id="${id}"`));
+  for (const st of tour().STEPS) {
+    const t = typeof st.target === 'function' ? [st.target(S()), st.target(S({ sheet: 'sheet-new' }))] : [st.target];
+    for (const sel of t.filter(Boolean)) {
+      const m = /^[#.]([\w-]+)/.exec(sel);
+      assert.ok(m && html.includes(sel[0] === '#' ? `id="${m[1]}"` : m[1]), `${st.id}: ${sel} is on the page`);
+    }
+  }
+});
+
+test('D-138: the tour follows the PC: Turn on while off, waits while starting, then events', () => {
+  const t = tour();
+  assert.deepEqual(ids(t, S({ view: 'login' })), ['welcome', 'signin']);
+  assert.deepEqual(ids(t, S()), ['welcome', 'status', 'checks', 'power-on', 'starting', 'manage', 'new', 'live', 'finish']);
+  assert.deepEqual(ids(t, S({ phase: 'starting' })), ['welcome', 'status', 'checks', 'starting', 'manage', 'new', 'live', 'finish']);
+  assert.deepEqual(ids(t, S({ phase: 'ready', events: 1 })),
+    ['welcome', 'status', 'checks', 'manage', 'new', 'link', 'share', 'camera', 'backup', 'live', 'finish']);
+
+  const at = (id) => t.STEPS.findIndex((s) => s.id === id);
+  let v = t.view(at('power-on'), S());
+  assert.equal(v.wait, true, 'Turn on must be pressed first');
+  assert.match(v.text, /Tap Turn on/);
+  assert.equal(t.view(at('power-on'), S({ phase: 'starting' })).done, true);
+  assert.match(t.view(at('power-on'), S({ phase: 'stopping' })).text, /Wait until it says Off/);
+
+  v = t.view(at('starting'), S({ phase: 'starting' }));
+  assert.equal(v.wait, true);
+  assert.match(v.text, /1–2 minutes/);
+  assert.match(t.view(at('starting'), S({ phase: 'waiting' })).text, /EventStudio is opening/);
+  assert.equal(t.view(at('starting'), S({ phase: 'ready' })).done, true);
+
+  v = t.view(at('manage'), S({ phase: 'waiting' }));
+  assert.equal(v.wait, true, 'Manage events is locked until Ready');
+  v = t.view(at('manage'), S({ phase: 'ready' }));
+  assert.equal(v.wait, false);
+  assert.equal(v.act, 'events');
+  assert.equal(t.view(at('manage'), S({ phase: 'ready', tab: 'events' })).done, true);
+});
+
+test('D-138: making an event: the ring moves to the form, and Create moves the tour on', () => {
+  const t = tour();
+  const i = t.STEPS.findIndex((s) => s.id === 'new');
+  assert.equal(t.view(i, S({ phase: 'ready', tab: 'events' })).target, '#new-event');
+  const v = t.view(i, S({ phase: 'ready', tab: 'events', sheet: 'sheet-new' }));
+  assert.equal(v.target, '#sheet-new .sheet-card');
+  assert.match(v.text, /Guest PIN/);
+  assert.equal(v.done, false);
+  assert.equal(t.view(i, S({ phase: 'ready', tab: 'events', added: 1, events: 1 })).done, true);
+  const last = t.view(t.STEPS.length - 1, S({ phase: 'ready' }));
+  assert.equal(last.last, true);
+  assert.match(last.text, /End event/);
+  assert.match(last.text, /Turn off/);
+  assert.equal(t.view(0, S()).last, false);
+  assert.equal(t.next(0, S(), -1), -1, 'nothing before the first step');
+});

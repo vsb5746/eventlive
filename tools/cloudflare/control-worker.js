@@ -489,6 +489,123 @@ function unb64url(s) {
 
 // ================================================================ the page
 
+// D-138: the guided tour of the control page. Plain data and rules, no page: the page script (SCRIPT) carries this
+// function's source as is, and the tests call it directly. Each step reads a snapshot of what the page shows now:
+//   s = { view: 'loading'|'login'|'main', tab: 'studio'|'events', phase, onAir, events (count), sheet (open sheet id
+//         or ''), added (events made since the step began) }
+// A step: id, tab (switched to when the step opens), target (CSS selector, '' = no highlight), title, text, act (what
+// Next does besides moving on), and three rules: skip (does not apply now), wait (Next waits for something to happen),
+// done (it happened: move on by itself).
+function controlTour() {
+  'use strict';
+  var main = function (s) { return s.view !== 'main'; };
+  var ready = function (s) { return s.phase === 'ready'; };
+  var on = function (s) { return s.phase === 'starting' || s.phase === 'waiting' || s.phase === 'ready'; };
+  var STEPS = [
+    { id: 'welcome', target: '', title: 'Welcome! Let\'s get you live',
+      text: function () {
+        return 'This guide follows what is happening right now and shows the next thing to tap. You can tap the ' +
+          'highlighted buttons yourself while it is open. Have these ready: the filming phone charged (or on a power ' +
+          'bank), a tripod or stand, and good internet where you film (venue Wi-Fi or strong 4G/5G).';
+      } },
+    { id: 'signin', target: '#pin', title: 'Sign in', skip: function (s) { return s.view === 'main'; },
+      wait: function (s) { return s.view !== 'main'; }, done: function (s) { return s.view === 'main'; },
+      text: function () { return 'Type the control PIN (6–8 digits) and tap Sign in. It is set in EventStudio: Settings → Control page.'; } },
+    { id: 'status', tab: 'studio', target: '#status-card', title: 'The Studio PC', skip: main,
+      text: function () {
+        return 'EventStudio runs on a computer in the cloud (Azure). This card says what it is doing, and the bar under it ' +
+          'moves along: Off → Turning on → Studio starting → Ready.';
+      } },
+    { id: 'checks', tab: 'studio', target: '.checks', title: 'The three lights', skip: main,
+      text: function () {
+        return 'Azure PC: is the computer on. EventStudio: is the app open. On air: which event is live. ' +
+          'Green is good, blinking amber means busy, red means live.';
+      } },
+    { id: 'power-on', tab: 'studio', target: '#power', title: 'Turn on the Studio PC',
+      skip: function (s) { return main(s) || on(s); },
+      wait: function (s) { return !on(s); }, done: on,
+      text: function (s) {
+        if (s.phase === 'stopping') return 'It is turning off right now. Wait until it says Off, then tap Turn on.';
+        if (s.phase !== 'off') return 'Checking the PC…';
+        return 'The PC is off. Tap Turn on. It costs money only while it is on, and it turns itself off after about an ' +
+          'hour with nothing to do (nothing live, no event in the next 2 hours, this page closed).';
+      } },
+    { id: 'starting', tab: 'studio', target: '#status-card', title: 'Wait for Ready',
+      skip: function (s) { return main(s) || ready(s); }, wait: function (s) { return !ready(s); }, done: ready,
+      text: function (s) {
+        if (s.phase === 'starting') return 'Windows is starting. This usually takes 1–2 minutes. Keep this page open: it updates by itself.';
+        if (s.phase === 'waiting') return 'The PC is on. EventStudio is opening, about a minute more.';
+        return 'Waiting for the PC to be turned on (step back to Turn on).';
+      } },
+    { id: 'manage', tab: 'studio', target: '#go-events', title: 'Open Manage events', act: 'events', skip: main,
+      wait: function (s) { return !ready(s); }, done: function (s) { return s.tab === 'events'; },
+      text: function (s) {
+        return ready(s) ? 'The Studio is Ready, so Manage events is unlocked. Tap it (or Next) to see your events.'
+          : 'Manage events unlocks when the Studio shows Ready.';
+      } },
+    { id: 'new', tab: 'events', title: 'Create the event', skip: main,
+      wait: function (s) { return !ready(s); }, done: function (s) { return s.added > 0; },
+      target: function (s) { return s.sheet === 'sheet-new' ? '#sheet-new .sheet-card' : '#new-event'; },
+      text: function (s) {
+        if (!ready(s)) return 'Events unlock once the Studio is Ready.';
+        if (s.sheet === 'sheet-new') {
+          return 'Title: guests see it. Type and Hours: what it is and how long it runs. Starts: date and time. ' +
+            'Guest PIN (optional, 4–8 digits): guests must type it to watch. Then tap Create.';
+        }
+        return 'Tap ＋ New event to make one. Is your event already in the list? Tap Next.';
+      } },
+    { id: 'link', tab: 'events', target: '.event .copy-link', title: 'The guest link', skip: function (s) { return main(s) || !s.events; },
+      text: function () {
+        return 'This is the link guests open to watch. Tap it to copy, then send it by WhatsApp, SMS or email. ' +
+          'No app needed: it opens in any browser.';
+      } },
+    { id: 'share', tab: 'events', target: '.event .event-actions', title: 'Share and PIN', skip: function (s) { return main(s) || !s.events; },
+      text: function () {
+        return '↗ Share link sends the link (with the PIN, if set) straight from this phone. ✱ PIN sets, changes or ' +
+          'removes the guest PIN; guests already watching must type the new one.';
+      } },
+    { id: 'camera', tab: 'events', target: '.event .this-phone', title: 'Choose the camera', skip: function (s) { return main(s) || !s.events; },
+      text: function () {
+        return 'Filming with the phone in your hand? Tap Use this phone as the camera: the camera page opens with its ' +
+          'own step-by-step guide. Filming with another phone or tablet? Tap ⇄ Another device and scan the QR code ' +
+          'with it (it works once, for 10 minutes).';
+      } },
+    { id: 'backup', tab: 'events', target: '.event .other-device', title: 'Optional: a backup camera', skip: function (s) { return main(s) || !s.events; },
+      text: function () {
+        return 'A second phone can stand by. Tap ⇄ Another device again, scan it with the second phone, and choose ' +
+          'Backup camera in its Controls. It goes on air by itself if the main phone stops sending.';
+      } },
+    { id: 'live', tab: 'studio', target: '.checks', title: 'While you are live', skip: main,
+      text: function (s) {
+        return (s.onAir ? 'You are live now. ' : '') + 'During the event, On air shows the live event and a red LIVE ' +
+          'badge appears at the top. You can close this page: the event keeps going.';
+      } },
+    { id: 'finish', tab: 'studio', target: '#power', title: 'After the event', skip: main,
+      text: function () {
+        return 'First tap End event on the camera page. Then come back here and tap Turn off, so the PC stops costing ' +
+          'money. On a shared phone, tap ⏻ at the top to sign out. Open this guide again any time with ? at the top.';
+      } }
+  ];
+
+  function val(x, s) { return typeof x === 'function' ? x(s) : x; }
+  // The step as the page shows it now.
+  function view(i, s) {
+    var st = STEPS[i];
+    if (!st) return null;
+    return {
+      id: st.id, index: i, count: STEPS.length, tab: st.tab || '', act: st.act || '', target: val(st.target, s) || '',
+      title: st.title, text: st.text(s), wait: !!(st.wait && st.wait(s)), done: !!(st.done && st.done(s)),
+      last: next(i, s, 1) < 0
+    };
+  }
+  // The next step that applies, from i in direction dir (1 forward, -1 back); -1 when there is none.
+  function next(i, s, dir) {
+    for (var j = i + dir; j >= 0 && j < STEPS.length; j += dir) if (!(STEPS[j].skip && STEPS[j].skip(s))) return j;
+    return -1;
+  }
+  return { STEPS: STEPS, view: view, next: next };
+}
+
 const PAGE = `<!doctype html>
 <html lang="en">
 <head>
@@ -513,6 +630,7 @@ const PAGE = `<!doctype html>
       <p>Management Studio</p>
     </div>
     <span id="live-badge" class="live-badge" hidden><span class="live-dot" aria-hidden="true"></span>LIVE</span>
+    <button id="tour-btn" type="button" class="icon-btn tour-btn" hidden aria-label="Guided tour" title="Guided tour">?</button>
     <button id="signout" type="button" class="icon-btn" hidden aria-label="Sign out" title="Sign out">⏻</button>
   </header>
 
@@ -531,6 +649,7 @@ const PAGE = `<!doctype html>
           <button id="login-btn" class="btn primary wide" type="submit">Sign in</button>
         </form>
         <p class="hint">Forgot it? In EventStudio: Settings → Control page → Set PIN.</p>
+        <p class="hint">New here? Tap <b>?</b> at the top for a guided tour.</p>
       </div>
     </section>
 
@@ -562,6 +681,7 @@ const PAGE = `<!doctype html>
       <button id="power" class="btn power wide" type="button" disabled>Turn on</button>
       <p id="message" class="message" role="status"></p>
       <p id="checked" class="hint"></p>
+      <button id="tour-open" class="btn ghost wide tour-open" type="button">? Guided tour: step by step, from Turn on to live</button>
     </section>
 
     <!-- tab: events -->
@@ -665,6 +785,19 @@ const PAGE = `<!doctype html>
       </div>
     </form>
   </div>
+
+  <!-- D-138: guided tour. The ring highlights what to tap next; taps go through it to the page. -->
+  <div id="tour-spot" class="tour-spot" hidden aria-hidden="true"></div>
+  <section id="tour-card" class="tour-card" hidden role="dialog" aria-labelledby="tour-title" aria-describedby="tour-text">
+    <p id="tour-count" class="eyebrow"></p>
+    <h2 id="tour-title"></h2>
+    <p id="tour-text" aria-live="polite"></p>
+    <div class="tour-actions">
+      <button id="tour-close" type="button" class="btn ghost small">Close</button>
+      <button id="tour-back" type="button" class="btn ghost small">Back</button>
+      <button id="tour-next" type="button" class="btn primary small">Next</button>
+    </div>
+  </section>
 
   <div id="toast" class="toast" role="status" hidden></div>
   <script src="/app.js"></script>
@@ -950,6 +1083,7 @@ const SCRIPT = `(function () {
       startsAt: isNaN(start.getTime()) ? null : start.toISOString(), durationMin: Math.round(hours * 60), pin: pin || null
     }).then(function (e) {
       closeSheets();
+      created++; // the guided tour moves on (D-138)
       toast('Created "' + e.title + '"');
       return loadEvents();
     }, function (e) { err.textContent = e.message; err.hidden = false; }).then(function () { $('new-save').disabled = false; });
@@ -984,6 +1118,103 @@ const SCRIPT = `(function () {
   });
   $('pin-remove').addEventListener('click', function () { savePin(null); });
 
+  // ---------------------------------------------------------------- guided tour (D-138)
+  // The steps and their rules are controlTour() (in the Worker, tested there). Every 400 ms the tour reads what the
+  // page shows, moves on by itself when the step's action happened, and keeps the ring on its button.
+  var T = (${controlTour})(), TOUR_KEY = 'phl_tour_seen';
+  var tourAt = -1, tourTick = 0, tourWasDone = false, tourAdded0 = 0, tourMoved = false, created = 0, tourEl = null;
+  function openSheetId() {
+    var o = document.querySelector('.sheet:not([hidden])');
+    return o ? o.id : '';
+  }
+  function snap() {
+    return {
+      view: !$('view-login').hidden ? 'login' : !$('view-loading').hidden ? 'loading' : 'main', tab: tab, phase: phase,
+      onAir: !!(studio && studio.onAir), events: events.length, sheet: openSheetId(), added: created - tourAdded0
+    };
+  }
+  function tourGo(i) {
+    if (i < 0) { tourEnd(); return; }
+    tourAt = i;
+    tourAdded0 = created;
+    var v = T.view(i, snap());
+    tourWasDone = v.done;
+    if (v.tab && v.tab !== tab && snap().view === 'main') setTab(v.tab);
+    tourMoved = true;
+    tourRender();
+  }
+  function tourStart() {
+    try { localStorage.setItem(TOUR_KEY, '1'); } catch (e) { /* private mode */ }
+    $('tour-card').hidden = false;
+    $('tour-spot').hidden = false;
+    document.body.classList.add('touring');
+    clearInterval(tourTick);
+    tourTick = setInterval(tourRender, 400);
+    tourGo(0);
+    requestAnimationFrame(tourFollow);
+  }
+  function tourEnd() {
+    clearInterval(tourTick);
+    tourAt = -1;
+    tourEl = null;
+    $('tour-card').hidden = true;
+    $('tour-spot').hidden = true;
+    document.body.classList.remove('touring');
+  }
+  function tourRender() {
+    if (tourAt < 0) return;
+    var s = snap(), v = T.view(tourAt, s);
+    // The step's action happened (or the step no longer applies): on to the next one.
+    if ((v.done && !tourWasDone) || (T.STEPS[tourAt].skip && T.STEPS[tourAt].skip(s))) { tourGo(T.next(tourAt, s, 1)); return; }
+    tourWasDone = v.done;
+    $('tour-count').textContent = 'Step ' + (v.index + 1) + ' of ' + v.count;
+    $('tour-title').textContent = v.title;
+    if ($('tour-text').textContent !== v.text) $('tour-text').textContent = v.text;
+    $('tour-back').disabled = T.next(tourAt, s, -1) < 0;
+    $('tour-next').disabled = v.wait;
+    $('tour-next').textContent = v.wait ? 'Waiting…' : v.last ? 'Done' : 'Next';
+    var el = v.target ? document.querySelector(v.target) : null;
+    if (el && !el.getClientRects().length) el = null; // hidden right now
+    if (el && tourMoved && el.scrollIntoView) el.scrollIntoView({ block: 'center' });
+    tourMoved = false;
+    tourEl = el;
+    tourPlace(el);
+  }
+  // Every frame while open: the ring stays on its button while the page scrolls or a sheet slides up.
+  function tourFollow() {
+    if (tourAt < 0) return;
+    tourPlace(tourEl && tourEl.isConnected ? tourEl : null);
+    requestAnimationFrame(tourFollow);
+  }
+  function tourPlace(el) {
+    var spot = $('tour-spot'), card = $('tour-card');
+    var r = el ? el.getBoundingClientRect() : null;
+    if (r) {
+      var pad = 6;
+      spot.className = 'tour-spot';
+      spot.style.left = (r.left - pad) + 'px'; spot.style.top = (r.top - pad) + 'px';
+      spot.style.width = (r.width + 2 * pad) + 'px'; spot.style.height = (r.height + 2 * pad) + 'px';
+    } else spot.className = 'tour-spot none';
+    // The card sits on the half of the screen away from the highlighted button.
+    card.className = 'tour-card ' + (r && r.top + r.height / 2 > window.innerHeight / 2 ? 'top' : 'bottom');
+  }
+  $('tour-btn').addEventListener('click', function () { if (tourAt >= 0) tourEnd(); else tourStart(); });
+  $('tour-open').addEventListener('click', tourStart);
+  $('tour-close').addEventListener('click', tourEnd);
+  $('tour-back').addEventListener('click', function () { tourGo(T.next(tourAt, snap(), -1)); });
+  $('tour-next').addEventListener('click', function () {
+    var v = T.view(tourAt, snap());
+    if (v.wait) return;
+    if (v.act === 'events') setTab('events');
+    tourGo(T.next(tourAt, snap(), 1));
+  });
+  function tourOffer() {
+    $('tour-btn').hidden = false;
+    var seen = false;
+    try { seen = !!localStorage.getItem(TOUR_KEY); } catch (e) { seen = true; }
+    if (!seen && tourAt < 0) tourStart(); // first visit on this device: offered once
+  }
+
   // ---------------------------------------------------------------- sign-in
   function start() { show('main'); say('message', ''); poll(); }
 
@@ -1011,7 +1242,7 @@ const SCRIPT = `(function () {
   // Events change on the PC too (going live, new events): refresh while the list is open.
   setInterval(function () { if (!document.hidden && tab === 'events' && $('view-login').hidden) loadEvents(); }, 30000);
 
-  api('GET', '/api/session').then(start, function () { show('login'); });
+  api('GET', '/api/session').then(start, function () { show('login'); }).then(tourOffer);
 })();
 `;
 
@@ -1189,6 +1420,25 @@ body.sheet-open { overflow: hidden; }
 @keyframes blink { 50% { opacity: .35; } }
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes up { from { transform: translateY(40px); opacity: 0; } to { transform: none; opacity: 1; } }
+/* guided tour (D-138) */
+.tour-btn { flex: none; font-weight: 800; }
+body.touring .tour-btn { border-color: var(--pink); background: rgba(255, 77, 141, .25); }
+.btn.tour-open { margin-top: 14px; min-height: 46px; font-size: .88rem; color: var(--muted); }
+.tour-spot { position: fixed; z-index: 25; pointer-events: none; border-radius: 16px; border: 2px solid var(--pink);
+  box-shadow: 0 0 0 200vmax rgba(3, 4, 14, .55), 0 0 24px 4px rgba(255, 77, 141, .7); animation: glow 1.6s ease-in-out infinite; }
+.tour-spot.none { left: 50% !important; top: 50% !important; width: 0 !important; height: 0 !important; border: 0; animation: none; }
+.tour-card { position: fixed; left: 50%; z-index: 30; width: calc(100% - 24px); max-width: 520px; max-height: 46vh; overflow-y: auto;
+  transform: translateX(-50%); padding: 16px 18px; border-radius: 20px; background: linear-gradient(180deg, #2b2f63, #181b42);
+  border: 1px solid rgba(255, 77, 141, .5); box-shadow: 0 20px 50px -18px rgba(0, 0, 0, .95); animation: fade .2s ease-out; }
+.tour-card.bottom { bottom: calc(var(--tabh) + 14px + env(safe-area-inset-bottom)); }
+.tour-card.top { top: calc(env(safe-area-inset-top) + 70px); }
+.tour-card h2 { margin: 2px 0 6px; font-size: 1.12rem; }
+.tour-card p { margin: 0; }
+#tour-text { color: var(--muted); font-size: .92rem; }
+.tour-actions { display: flex; gap: 8px; margin-top: 12px; }
+.tour-actions .btn { flex: 1; }
+.tour-actions .btn.primary { flex: 1.6; }
+@keyframes glow { 50% { box-shadow: 0 0 0 200vmax rgba(3, 4, 14, .55), 0 0 10px 1px rgba(255, 77, 141, .4); } }
 @media (prefers-reduced-motion: reduce) { *, *::before { animation: none !important; transition: none !important; } }
 `;
 
@@ -1205,4 +1455,4 @@ const MANIFEST = JSON.stringify({
 });
 
 // For tests (node --test tools/cloudflare/control-worker.test.mjs).
-export const _test = { route, autoOff, pinHash, b64url, unb64url, signInGuard, resetAzureToken: () => { azureToken = null; } };
+export const _test = { route, autoOff, pinHash, b64url, unb64url, signInGuard, controlTour, resetAzureToken: () => { azureToken = null; } };
