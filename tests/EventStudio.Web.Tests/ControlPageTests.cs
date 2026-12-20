@@ -29,6 +29,7 @@ public sealed class ControlPageTests : IAsyncLifetime
     private WebApplication _app = null!;
     private LiveEvent _event = null!;
     private readonly PhoneOnOff _relay = new();
+    private readonly FakeUpdater _updater = new();
     private AppPaths _paths = null!;
 
     public async ValueTask InitializeAsync()
@@ -53,6 +54,7 @@ public sealed class ControlPageTests : IAsyncLifetime
             b.Services.AddSingleton<TimeProvider>(_time);
             b.Services.AddSingleton<IPhoneCameraController>(NullPhoneCameraController.Instance);
             b.Services.AddSingleton<EventStudio.Core.Phone.IPhoneRelay>(_relay);
+            b.Services.AddSingleton<EventStudio.Core.Updates.IAppUpdater>(_updater);
         });
         await _app.StartAsync();
     }
@@ -104,6 +106,29 @@ public sealed class ControlPageTests : IAsyncLifetime
 
         _controlKey = null; // no control address in Settings
         (await Control(HttpMethod.Get, "/control/status")).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task Update_now_reports_the_update_and_refuses_with_why()
+    {
+        var update = (await Json(await Control(HttpMethod.Get, "/control/status"))).GetProperty("update");
+        update.GetProperty("current").GetString().Should().Be("0.22.0");
+        update.GetProperty("latest").GetString().Should().Be("0.23.0");
+        update.GetProperty("state").GetString().Should().Be("available");
+
+        _updater.Answer = new(false, "An event is live. Update after it ends.");
+        var refused = await Control(HttpMethod.Post, "/control/update");
+        refused.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await Json(refused)).GetProperty("error").GetString().Should().Contain("live");
+
+        _updater.Answer = new(true, "Installing EventStudio 0.23.0.");
+        var ok = await Control(HttpMethod.Post, "/control/update");
+        ok.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await Json(ok)).GetProperty("started").GetBoolean().Should().BeTrue();
+        _updater.Calls.Should().Be(2);
+
+        (await Control(HttpMethod.Post, "/control/update", key: null)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        _updater.Calls.Should().Be(2, "SEC-01: only with the control key");
     }
 
     [Fact]
@@ -204,6 +229,17 @@ public sealed class ControlPageTests : IAsyncLifetime
     private sealed class Factory(DbContextOptions<EventStudioDbContext> o) : IDbContextFactory<EventStudioDbContext>
     {
         public EventStudioDbContext CreateDbContext() => new(o);
+    }
+
+    /// <summary>D-139: an updater that answers what the test says.</summary>
+    private sealed class FakeUpdater : EventStudio.Core.Updates.IAppUpdater
+    {
+        public EventStudio.Core.Updates.UpdateStartResult Answer { get; set; } = new(false, "");
+        public int Calls { get; private set; }
+        public EventStudio.Core.Updates.UpdateStatus Status { get; } =
+            new(EventStudio.Core.Updates.UpdateState.Available, "0.22.0", "0.23.0", "EventStudio 0.23.0 is available.", null);
+        public Task<EventStudio.Core.Updates.UpdateStatus> CheckAsync(CancellationToken ct = default) => Task.FromResult(Status);
+        public Task<EventStudio.Core.Updates.UpdateStartResult> UpdateNowAsync(CancellationToken ct = default) { Calls++; return Task.FromResult(Answer); }
     }
 
     /// <summary>A phone relay that is only connected or not (D-105).</summary>

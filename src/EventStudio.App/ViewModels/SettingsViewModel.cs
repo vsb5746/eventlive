@@ -46,12 +46,14 @@ public sealed partial class SettingsViewModel : ObservableObject
     private readonly DiagnosticsBundle _diagnostics;
     private readonly LiveSessionService _live;
     private readonly EventStudio.Core.Security.ISecretStore _secrets;
+    private readonly EventStudio.Core.Updates.IAppUpdater _updater;
 
     public SettingsViewModel(AppSettings settings, SettingsStore store, AppPaths paths, WebHostController web,
         CertificateService certificates, NetworkCheckService network, ReachabilityProbe probe, LinkService links,
         BackupService backup, DiagnosticsBundle diagnostics, LiveSessionService live, EventStudio.Core.Security.ISecretStore secrets,
-        ILogger<SettingsViewModel> logger)
+        EventStudio.Core.Updates.IAppUpdater updater, ILogger<SettingsViewModel> logger)
     {
+        _updater = updater;
         _secrets = secrets;
         _backup = backup;
         _diagnostics = diagnostics;
@@ -78,6 +80,15 @@ public sealed partial class SettingsViewModel : ObservableObject
         CloudLogsUrl = settings.CloudLogsUrl ?? "";
         ControlPageUrl = settings.ControlPageUrl ?? "";
         GuestSiteUrl = settings.GuestSiteUrl ?? "";
+        AutoUpdate = settings.AutoUpdate;
+        ShowUpdate(updater.Status);
+        // The hourly check runs in the background: show what it found (only when the status changed, so an answer to
+        // Update now stays until then).
+        var updateTimer = new DispatcherTimer(TimeSpan.FromSeconds(15), DispatcherPriority.Background, (_, _) =>
+        {
+            if (!ReferenceEquals(updater.Status, _shownUpdate)) ShowUpdate(updater.Status);
+        }, _ui);
+        updateTimer.Start();
         UpdateCloudKeyText();
         UpdateLogo();
         HttpPort = settings.HttpPort;
@@ -324,6 +335,46 @@ public sealed partial class SettingsViewModel : ObservableObject
             _logger.LogWarning(ex, "Guest site test failed");
             GuestSiteTestResult = "❌ Could not reach the address: " + ex.Message;
         }
+    }
+
+    // ---- updates (D-139) ----
+    [ObservableProperty] public partial bool AutoUpdate { get; set; }
+    [ObservableProperty] public partial string UpdateText { get; set; } = "";
+
+    /// <summary>Saved at once (no Save needed): the automatic update runs only in the first minutes after start.</summary>
+    partial void OnAutoUpdateChanged(bool value)
+    {
+        if (_settings.AutoUpdate == value) return;
+        _settings.AutoUpdate = value;
+        _store.Save(_settings);
+        _logger.LogInformation("Automatic updates turned {State}", value ? "on" : "off");
+    }
+
+    private EventStudio.Core.Updates.UpdateStatus? _shownUpdate;
+
+    private void ShowUpdate(EventStudio.Core.Updates.UpdateStatus s)
+    {
+        _shownUpdate = s;
+        UpdateText = $"This PC has EventStudio {s.Current}." + (string.IsNullOrEmpty(s.Message) ? "" : " " + s.Message);
+    }
+
+    [RelayCommand]
+    private async Task CheckUpdateAsync()
+    {
+        UpdateText = "Checking for updates…";
+        ShowUpdate(await _updater.CheckAsync());
+    }
+
+    [RelayCommand]
+    private async Task UpdateNowAsync()
+    {
+        if (MessageBox.Show("EventStudio closes, installs the new version and opens again in about a minute.\n\nUpdate now?",
+                "EventStudio", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        UpdateText = "Getting the update ready (the download can take a few minutes)…";
+        var r = await _updater.UpdateNowAsync();
+        _logger.LogInformation("Settings Update now: {Started} {Message}", r.Started ? "started" : "not started", r.Message);
+        UpdateText = (r.Started ? "✅ " : "❌ ") + r.Message;
+        _shownUpdate = _updater.Status;
     }
 
     // ---- control page (D-090) ----

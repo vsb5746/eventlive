@@ -68,6 +68,8 @@ Name: "{commonappdata}\EventStudio"; Permissions: users-modify; Check: IsAdminIn
 
 [Files]
 Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; D-139: self-update (the task that installs EventStudio's own updates, and what opens EventStudio again after).
+Source: "update\*.ps1"; DestDir: "{app}\update"; Flags: ignoreversion
 
 [Icons]
 ; One Start-menu entry (no sub-folder, current Windows convention). Uninstall via Settings → Apps.
@@ -82,11 +84,15 @@ Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""{
 ; D-050: the phone camera's WebRTC relay receives video on port 8189 UDP/TCP (its only port reachable from outside).
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""{#PhoneFirewallRule}"""; Flags: runhidden; Check: IsAdminInstallMode
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""{#PhoneFirewallRule}"" dir=in action=allow program=""{app}\mediamtx\mediamtx.exe"" profile=any"; Flags: runhidden; Check: IsAdminInstallMode
+; D-139: the scheduled task that installs EventStudio's own updates as SYSTEM (administrator installs only).
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""{app}\update\register-task.ps1"" -AppDir ""{app}"""; Flags: runhidden; StatusMsg: "Setting up automatic updates..."; Check: IsAdminInstallMode
+; Never when silent: a silent install may be the update task (SYSTEM), and relaunch.ps1 opens EventStudio as the user.
 Filename: "{app}\{#AppExe}"; Description: "Start EventStudio now"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""{#FirewallRule}"""; Flags: runhidden; RunOnceId: "RemoveFirewallRule"; Check: IsAdminInstallMode
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""{#PhoneFirewallRule}"""; Flags: runhidden; RunOnceId: "RemovePhoneFirewallRule"; Check: IsAdminInstallMode
+Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN ""\EventStudio\Update"" /F"; Flags: runhidden; RunOnceId: "RemoveUpdateTask"; Check: IsAdminInstallMode
 
 [Code]
 var

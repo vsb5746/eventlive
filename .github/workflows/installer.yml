@@ -49,3 +49,57 @@ jobs:
           $v1 = Get-ChildItem installer\Output -Filter "EventStudio-Setup-*.exe" | Where-Object { $_.Name -match '^EventStudio-Setup-\d' } | Select-Object -First 1
           $v2 = Get-Item installer\Output\EventStudio-Setup-upgrade-test.exe
           tests/E2E/windows-installer.ps1 -SetupV1 $v1.FullName -SetupV2 $v2.FullName -OutDir "$PWD/installer-out"
+
+  # D-139: EventStudio updating itself, for real: signed installers, the SYSTEM update task started without
+  # administrator rights (as EventStudio runs), refusals (other certificate, unsigned, tampered, not newer), a real
+  # silent upgrade, EventStudio opened again by relaunch.ps1, and the task removed on uninstall.
+  self-update:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      DOTNET_NOLOGO: true
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/windows-setup
+
+      - name: Publish app
+        run: dotnet publish src/EventStudio.App -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -o publish
+
+      - name: Sign app files (the owner's certificate, or a throwaway one)
+        id: sign
+        shell: pwsh
+        env:
+          SIGNING_CERT_PFX: ${{ secrets.SIGNING_CERT_PFX }}
+          SIGNING_CERT_PASSWORD: ${{ secrets.SIGNING_CERT_PASSWORD }}
+        run: ./tools/signing/sign-release.ps1 -PublishDir publish -CerOut EventStudio-Live.cer
+
+      - name: Build installers (v1, v2 signed alike; v3 another certificate; v4 unsigned)
+        shell: pwsh
+        env:
+          SIGN_CMD: ${{ steps.sign.outputs.signtool }}
+        run: |
+          $find = { @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1 }
+          $iscc = & $find
+          if (-not $iscc) { choco install innosetup -y --no-progress; $iscc = & $find }
+          if (-not $iscc) { $iscc = (Get-Command iscc -ErrorAction Stop).Source }
+          $v = ([xml](Get-Content Directory.Build.props)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+          New-Item -ItemType Directory -Force upd | Out-Null
+          function Build($version, $name, $sign) {
+            $a = @("/Q", "/DAppVersion=$version", "/DPublishDir=$PWD\publish", "/DCompression=lzma2/fast", "/O$PWD\upd", "/F$name")
+            if ($sign) { $a += @("/DSign", "/Ses_sign=$sign") }
+            & $iscc @a installer\EventStudio.iss
+            if ($LASTEXITCODE -ne 0) { throw "ISCC failed for $name" }
+          }
+          Build $v "v1" $env:SIGN_CMD
+          Build "$v.1" "v2" $env:SIGN_CMD
+          # Another "EventStudio Live" certificate: same name, different key (what a forged download would have).
+          $other = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=EventStudio Live, O=Pure Heart Events" -CertStoreLocation Cert:\CurrentUser\My -NotAfter (Get-Date).AddDays(2)
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          Build "$v.2" "v3-other-cert" "`$q$signtool`$q sign /sha1 $($other.Thumbprint) /s My /fd sha256 `$f"
+          Build "$v.3" "v4-unsigned" $null
+          Get-ChildItem upd | Format-Table Name, Length
+
+      - name: Self-update test (D-139)
+        timeout-minutes: 25
+        shell: pwsh
+        run: tests/E2E/windows-update.ps1 -Dir "$PWD\upd" -OutDir "$PWD\update-out"

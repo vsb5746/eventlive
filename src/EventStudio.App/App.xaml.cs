@@ -30,6 +30,7 @@ namespace EventStudio.App;
 public partial class App : Application
 {
     private IHost? _host;
+    private readonly CancellationTokenSource _updates = new();
     private AppPaths? _paths;
     private Mutex? _instance;
 
@@ -180,6 +181,19 @@ public partial class App : Application
             sp.GetRequiredService<EventService>(), TimeProvider.System) { WordFilter = () => settings.ChatWordFilter });
         builder.Services.AddSingleton<EventStudio.Web.Engagement.ViewerTracker>();
         builder.Services.AddSingleton<EventStudio.Web.Engagement.GuestPlaybackTracker>(); // D-086/D-088, shared with the Studio
+        // D-139: EventStudio updating itself from its GitHub releases (Settings and the control page: Update now).
+        builder.Services.AddSingleton<WindowsUpdateInstaller>();
+        builder.Services.AddSingleton(sp => new EventStudio.Network.Updates.AppUpdater(
+            new HttpClient { Timeout = TimeSpan.FromMinutes(15) },
+            new EventStudio.Network.Updates.AppUpdaterOptions
+            {
+                CurrentVersion = typeof(App).Assembly.GetName().Version?.ToString(3) ?? "0.0.0",
+                UpdateDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "EventStudio", "update"),
+            },
+            sp.GetRequiredService<WindowsUpdateInstaller>(),
+            ct => UpdateContextAsync(sp.GetRequiredService<EventService>(), sp.GetRequiredService<EventStudio.Core.Phone.IPhoneRelay>(), ct),
+            () => settings.AutoUpdate, TimeProvider.System, sp.GetRequiredService<ILogger<EventStudio.Network.Updates.AppUpdater>>()));
+        builder.Services.AddSingleton<EventStudio.Core.Updates.IAppUpdater>(sp => sp.GetRequiredService<EventStudio.Network.Updates.AppUpdater>());
         builder.Services.AddSingleton<WebHostController>();
         // D-117: the guest site on Cloudflare, kept in step with this PC.
         builder.Services.AddSingleton(sp =>
@@ -263,6 +277,7 @@ public partial class App : Application
         _host.Services.GetRequiredService<EventStudio.Media.Cloud.LogShipper>().Start(); // D-079
         _host.Services.GetRequiredService<EventStudio.Web.GuestSite.GuestSiteSync>().Start(); // D-117
         _ = RunRetentionLoopAsync(_host.Services.GetRequiredService<RetentionService>());
+        _ = _host.Services.GetRequiredService<EventStudio.Network.Updates.AppUpdater>().RunAsync(_updates.Token); // D-139
 
         var window = _host.Services.GetRequiredService<MainWindow>();
         MainWindow = window;
@@ -334,6 +349,18 @@ public partial class App : Application
     /// <summary>D-117: the guest site, or null while its address or the upload key is missing.</summary>
     internal static EventStudio.Web.GuestSite.GuestSiteTarget? GuestSite(AppSettings settings, ISecretStore secrets) =>
         EventStudio.Web.GuestSite.GuestSiteTarget.From(settings.GuestSiteUrl, CloudKey(secrets));
+
+    /// <summary>D-139: what an update must wait for: an event on air, a phone camera connected, the next event's start.</summary>
+    internal static async Task<EventStudio.Core.Updates.UpdateContext> UpdateContextAsync(EventService events,
+        EventStudio.Core.Phone.IPhoneRelay relay, CancellationToken ct)
+    {
+        var onAir = await events.GetOnAirAsync(ct) is not null;
+        var next = (await events.ListAsync(EventFilter.All, null, ct))
+            .Where(e => (e.State is EventState.Draft or EventState.Scheduled) && e.StartsAtUtc.AddMinutes(e.DurationMin) > DateTime.UtcNow)
+            .Select(e => (DateTime?)DateTime.SpecifyKind(e.StartsAtUtc, DateTimeKind.Utc)).Min();
+        var feeds = relay.Feeds;
+        return new(onAir, feeds.Main.Connected || feeds.Backup.Connected, next);
+    }
 
     private static string CloudKey(ISecretStore secrets) =>
         System.Text.Encoding.UTF8.GetString(secrets.GetOrCreate(EventStudio.Media.Cloud.CloudMirror.UploadKeySecret, () => []));
@@ -411,6 +438,7 @@ public partial class App : Application
         {
             if (_host is not null)
             {
+                await _updates.CancelAsync(); // D-139: no update check or download during shutdown
                 // Stop FFmpeg cleanly but leave the event Live: on next start the operator can resume (FR-OPS-04).
                 await _host.Services.GetRequiredService<LiveSessionService>().SuspendForShutdownAsync();
                 await _host.Services.GetRequiredService<WebHostController>().StopAsync();

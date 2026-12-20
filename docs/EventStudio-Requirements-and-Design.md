@@ -254,7 +254,7 @@ Runs on first launch; can be re-run from Settings. Steps:
 9. Summary + "Create your first test event".
 
 ### 6.10 Settings (FR-SET)
-Business profile; mode; devices defaults; quality presets; storage location; retention defaults; ports; domain & certificate; DNS updater; chat filter list; privacy notice text; backup/restore; updates (manual check against a file the owner hosts, or off); logging level; reset to defaults.
+Business profile; mode; devices defaults; quality presets; storage location; retention defaults; ports; domain & certificate; DNS updater; chat filter list; privacy notice text; backup/restore; updates (manual check against a file the owner hosts, or off; *superseded by D-139: automatic from signed GitHub releases, or Update now*); logging level; reset to defaults.
 
 ### 6.11 Backup, logs & diagnostics (FR-OPS)
 | ID | Requirement |
@@ -535,6 +535,8 @@ UX rules: plain language, colour + icon + text for status (not colour alone), bi
 - **Upgrade:** install over existing; EF migrations run on startup with automatic DB backup before migrating.
 - **Code signing:** not required for owner's own use (Windows SmartScreen will show "More info → Run anyway"). Required only if distributing to clients (yearly certificate cost).
 - **Updates:** manual (download new installer). Optional update check against a URL the owner hosts on their own Home Base.
+  *Superseded by D-139 (owner request): EventStudio updates itself from its signed GitHub releases, automatically after
+  start or with Update now (Settings, control page).*
 
 ### 14.1 Licensing checklist
 - FFmpeg: ship its license text + exact source reference (`tools/ffmpeg/SOURCE.txt`). Using a GPL build (with libx264) is fine for own use; if distributing EventStudio to others, comply with GPL for FFmpeg (provide source offer) or use an LGPL build relying on hardware encoders / OpenH264. FFmpeg runs as a separate process (not linked).

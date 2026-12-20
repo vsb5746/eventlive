@@ -34,6 +34,7 @@ public sealed class WebHostController(
     EventStudio.Core.Phone.IPhoneCameraController phoneControls,
     EventStudio.Media.Cloud.CloudMirror cloud,
     ISecretStore secrets,
+    EventStudio.Core.Updates.IAppUpdater updater,
     ILogger<WebHostController> logger) : IAsyncDisposable
 {
     private WebApplication? _web;
@@ -91,6 +92,7 @@ public sealed class WebHostController(
                 b.Services.AddSingleton<EventStudio.Core.Phone.IPhoneRelay>(phoneRelay); // FR-PHONE-03
                 b.Services.AddSingleton(phoneControls); // FR-PHONE-04
                 b.Services.AddSingleton<Core.Media.ICloudMedia>(cloud); // D-065
+                b.Services.AddSingleton(updater); // D-139: the control page's Update now
                 b.Services.AddSingleton<Core.Media.IStreamHealthSource>(new EventStudio.Media.LiveStreamHealth(live, cloud)); // D-086
             });
             await web.StartAsync();

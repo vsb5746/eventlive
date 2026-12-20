@@ -93,6 +93,12 @@ public sealed class AppSettings
     /// <summary>FR-WEB-11: business logo file name inside the data folder's <c>assets</c> (null = none).</summary>
     public string? LogoFile { get; set; }
 
+    /// <summary>
+    /// D-139: install new versions by themselves, in the first 15 minutes after EventStudio starts, when nothing is live
+    /// and no event starts within 2 hours. Off: only Update now (Settings or the control page) installs them.
+    /// </summary>
+    public bool AutoUpdate { get; set; } = true;
+
     /// <summary>The setup wizard has been completed (or skipped) once (FR-SETUP).</summary>
     public bool SetupCompleted { get; set; }
     public string? FfmpegPath { get; set; }

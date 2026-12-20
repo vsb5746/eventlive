@@ -70,7 +70,8 @@ async function autoOff(env, now = Date.now()) {
   // may be setting up for an event that isn't live yet).
   const pageSeen = Number(await env.CONTROL.get('page-seen')) || 0;
   const busy = now - pageSeen < PAGE_SEEN_MINUTES * 60000 ||
-    (studio && (studio.onAir || studio.cameraConnected || !('nextStartsAt' in studio) || startsSoon(studio.nextStartsAt, now)));
+    (studio && (studio.onAir || studio.cameraConnected || !('nextStartsAt' in studio) || startsSoon(studio.nextStartsAt, now) ||
+      updating(studio)));
   if (busy) {
     await env.CONTROL.delete('idle-since');
     return 'busy';
@@ -91,6 +92,11 @@ async function autoOff(env, now = Date.now()) {
 async function notePageSeen(env, now = Date.now()) {
   const seen = Number(await env.CONTROL.get('page-seen')) || 0;
   if (now - seen >= PAGE_SEEN_EVERY) await env.CONTROL.put('page-seen', String(now), { expirationTtl: PAGE_SEEN_MINUTES * 60 + 600 });
+}
+
+/** D-139: EventStudio is downloading or installing an update (it closes for about a minute while installing). */
+function updating(studio) {
+  return !!(studio.update && (studio.update.state === 'downloading' || studio.update.state === 'installing'));
 }
 
 function startsSoon(nextStartsAt, now) {
@@ -155,6 +161,9 @@ async function route(request, env) {
     await azure(env, 'POST', '/deallocate');
     return json({ ok: true });
   }
+
+  // D-139: Update now. EventStudio refuses (409, with why) while live or with a phone camera connected.
+  if (path === '/api/update' && method === 'POST') return relay(env, url, 'POST', '/control/update', {});
 
   // ---- events: passed to EventStudio on the PC (D-092) ----
   if (path === '/api/events' && method === 'GET') return relay(env, url, 'GET', '/control/events');
@@ -674,6 +683,11 @@ const PAGE = `<!doctype html>
         <li><span class="dot" id="air-dot"></span><span class="check-name">On air</span><span class="check-val" id="air-val">…</span></li>
       </ul>
 
+      <div id="update-box" class="glass update-box" hidden>
+        <p id="update-text"></p>
+        <button id="update-now" class="btn ghost small" type="button">Update now</button>
+      </div>
+
       <button id="go-events" class="btn primary wide big" type="button" disabled>
         <span class="btn-title">Manage events</span>
         <span class="btn-sub">Create · camera · guest links · PINs</span>
@@ -725,6 +739,17 @@ const PAGE = `<!doctype html>
   </template>
 
   <!-- sheets -->
+  <div id="sheet-update" class="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="update-title">
+    <div class="sheet-card">
+      <h2 id="update-title">Update EventStudio?</h2>
+      <p id="update-sheet-text" class="muted"></p>
+      <div class="row">
+        <button class="btn ghost" type="button" data-close>Not now</button>
+        <button id="update-yes" class="btn primary" type="button">Update now</button>
+      </div>
+    </div>
+  </div>
+
   <div id="sheet-confirm" class="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="confirm-title">
     <div class="sheet-card">
       <h2 id="confirm-title">Turn off the Studio PC?</h2>
@@ -809,6 +834,7 @@ const SCRIPT = `(function () {
   'use strict';
   var $ = function (id) { return document.getElementById(id); };
   var phase = 'unknown', studio = null, power = '', busy = false, timer = 0, pending = null, tab = 'studio', events = [];
+  var update = null, updatingNow = false; // D-139
 
   var TEXT = {
     off: ['Off', 'The Studio PC is off. Nothing is charged for computing time.'],
@@ -918,6 +944,7 @@ const SCRIPT = `(function () {
     $('live-badge').hidden = !live;
 
     var ready = phase === 'ready';
+    renderUpdate(ready && studio && studio.update, live);
     $('go-events').disabled = !ready;
     $('new-event').disabled = !ready;
     $('events-locked').hidden = ready;
@@ -930,6 +957,45 @@ const SCRIPT = `(function () {
     if ((phase === 'ready' || phase === 'off') && !pending && $('message').className === 'message good') say('message', '');
     $('checked').textContent = 'Checked ' + new Date(s.checkedAt || Date.now()).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' });
   }
+
+  // D-139: a newer EventStudio, and Update now. Hidden when there is nothing to update (or an older EventStudio).
+  function renderUpdate(u, live) {
+    var show = !!u && (u.state === 'available' || u.state === 'downloading' || u.state === 'installing' ||
+      (u.state === 'failed' && !!u.latest && u.latest !== u.current));
+    $('update-box').hidden = !show;
+    if (!show) return;
+    $('update-text').textContent = u.state === 'available'
+      ? 'EventStudio ' + u.latest + ' is available (the PC has ' + u.current + ').' : u.message;
+    $('update-now').hidden = u.state === 'downloading' || u.state === 'installing';
+    $('update-now').disabled = updatingNow || !!live;
+    $('update-now').textContent = u.state === 'failed' ? 'Try again' : 'Update now';
+    update = u;
+  }
+
+  $('update-now').addEventListener('click', function () {
+    if (!update) return;
+    $('update-sheet-text').textContent = 'EventStudio closes, installs ' + (update.latest ? 'version ' + update.latest : 'the new version') +
+      ' and opens again, in a few minutes. Do it when no one is filming: it does not start while an event is live or a ' +
+      'phone camera is connected.';
+    openSheet('sheet-update');
+  });
+
+  $('update-yes').addEventListener('click', function () {
+    closeSheets();
+    updatingNow = true;
+    $('update-now').disabled = true;
+    say('message', 'Getting the update ready. The download can take a few minutes…');
+    api('POST', '/api/update', {}).then(function (d) {
+      updatingNow = false;
+      say('message', (d.message || 'Updating.') + ' This page updates by itself.', 'good');
+      clearTimeout(timer);
+      timer = setTimeout(poll, 4000);
+    }, function (e) {
+      updatingNow = false;
+      $('update-now').disabled = false;
+      say('message', e.message, 'bad');
+    });
+  });
 
   function poll() {
     clearTimeout(timer);
@@ -1348,6 +1414,8 @@ main { width: 100%; max-width: 560px; margin: 0 auto; padding: 4px 16px calc(var
 .checks { list-style: none; margin: 14px 0 0; padding: 6px 16px; }
 .checks li { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid rgba(140, 150, 255, .1); }
 .checks li:last-child { border-bottom: 0; }
+.update-box { margin: 14px 0 0; padding: 14px 16px; display: flex; align-items: center; gap: 12px; }
+.update-box p { flex: 1; margin: 0; font-size: .9rem; color: var(--muted); }
 .check-name { color: var(--muted); font-size: .9rem; }
 .check-val { margin-left: auto; font-weight: 600; text-align: right; overflow-wrap: anywhere; }
 .dot { width: 10px; height: 10px; flex: none; border-radius: 50%; background: #565b85; }
