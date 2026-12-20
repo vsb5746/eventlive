@@ -3,7 +3,7 @@
 Update this file at the end of every piece of work, so the next chat knows where things stand. Newest state first.
 Rules: `docs/INSTRUCTIONS.md`. Reasons: `docs/DECISIONS.md`.
 
-_Last updated: 2026-12-17: 0.21.1 (verified fix list, D-132–D-137) on branch `claude/fix-list-2026-12-17`, not merged, nothing deployed; 0.21.0 (review design fixes D1–D8 → D-124–D-131) merged (PR 58), not deployed; code review of 0.20.0 written (`docs/REVIEW-2026-12-16.md`); 0.20.0 (backup camera phone D-121, camera controls D-122, delay readout D-123) merged, guest Worker redeployed; 0.19.2 (guest pages move to the cloud copy, D-120, Worker redeployed) on a PR; 0.19.1 (guest links D-118, phone preview D-119) merged and tested; 0.19.0 (guest site, D-117) merged, Worker deployed; 0.18.9 (review batch 3, D-112–D-116) on a PR; 0.18.8 merged._
+_Last updated: 2026-12-20: 0.22.0 (guided tours on the control and camera pages, D-138) on branch `claude/guided-tour-2026-12-20`, not merged, not deployed; 0.21.1 (verified fix list, D-132–D-137) merged (PR 59), nothing deployed; 0.21.0 (review design fixes D1–D8 → D-124–D-131) merged (PR 58), not deployed; code review of 0.20.0 written (`docs/REVIEW-2026-12-16.md`); 0.20.0 (backup camera phone D-121, camera controls D-122, delay readout D-123) merged, guest Worker redeployed; 0.19.2 (guest pages move to the cloud copy, D-120, Worker redeployed) on a PR; 0.19.1 (guest links D-118, phone preview D-119) merged and tested; 0.19.0 (guest site, D-117) merged, Worker deployed; 0.18.9 (review batch 3, D-112–D-116) on a PR; 0.18.8 merged._
 
 ## Where things stand
 
@@ -21,8 +21,12 @@ _Last updated: 2026-12-17: 0.21.1 (verified fix list, D-132–D-137) on branch `
 
 ## Waiting on the owner
 
-- [ ] **0.21.0 + 0.21.1 (D-124–D-137):** 0.21.0 merged (PR 58); 0.21.1 (the verified fix list of 17 Dec) on branch
-      `claude/fix-list-2026-12-17`, not merged. All tests pass; both Workers and the guest page were run in workerd
+- [ ] **0.22.0 guided tours (D-138):** on branch `claude/guided-tour-2026-12-20`, not merged. After merging: install
+      on the PC (camera page guide) and redeploy the control Worker (control page tour; same deploy as step 4 below).
+      Try both on a real phone: the control page from Off to an event made, then "Use this phone as the camera" and the
+      camera guide to Go live (sideways, Controls, iPhone and Android).
+- [ ] **0.21.0 + 0.21.1 (D-124–D-137):** 0.21.0 merged (PR 58); 0.21.1 (the verified fix list of 17 Dec) merged
+      (PR 59). All tests pass; both Workers and the guest page were run in workerd
       (`tools/cloudflare/workerd-check`). **Nothing is deployed.** Owner's steps, in this order (commands in
       `tools/cloudflare/README.md`, "Deploying with Wrangler"):
       1. In the dashboard, change `UPLOAD_KEY` (`eventstudio-upload`) and `LOG_KEY` (`eventstudio-logs`) from plain
@@ -143,6 +147,7 @@ See `docs/CHANGELOG.md`. Recent:
 | 0.18.8 | One Go live/pause/End service for Studio and phone; session lock; review batch 2 |
 | 0.19.2 | Guest-site pages move to the cloud copy once it is ready (D-120; Worker redeployed) |
 | 0.19.1 | Guest links work on the guest site (Worker redeployed); phone preview after Go live (D-118, D-119) |
+| 0.22.0 | Guided tours on the control page and the camera page (D-138) |
 | 0.21.1 | Fix list: guest-site check only removes this PC's deletions, two phones on Main, backup standby bitrate, real control-page wait, reactions batched (D-132–D-137) |
 | 0.21.0 | Review fixes: PIN changes, exact sign-in lock-out, one live state, sync list and outbox, room clean-up, Wrangler files (D-124–D-131) |
 | 0.19.0 | Guest site on Cloudflare: pages, links, PINs, chat, viewers (D-117); Worker deployed 16 Dec |

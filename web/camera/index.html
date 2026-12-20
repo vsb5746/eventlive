@@ -36,6 +36,8 @@
         <span id="role-chip" class="chip role" hidden></span>
         <span id="viewers" class="chip" title="Watching now">👀 0</span>
         <span id="battery" class="chip" hidden></span>
+        <!-- D-138: the guided tour, step by step from turning the phone sideways to End event. -->
+        <button id="guide-btn" type="button" class="chip guide-btn" aria-label="Guided tour" title="Guided tour">?</button>
         <!-- D-093: with the camera on, every control lives in this menu; tap the picture to bring it back. -->
         <button id="menu-btn" type="button" class="menu-btn" aria-controls="menu" aria-expanded="false" aria-label="Controls">
           <span class="menu-icon" aria-hidden="true"><i></i><i></i><i></i></span><span class="menu-label">Controls</span>
@@ -123,10 +125,24 @@
     </details>
 
     <p class="foot">Keep this page open and the screen on while streaming. <span id="pc-status"></span></p>
+
+    <!-- D-138: guided tour. The ring highlights what to tap next; taps go through it to the page. -->
+    <div id="guide-spot" class="guide-spot" hidden aria-hidden="true"></div>
+    <section id="guide-card" class="guide-card" hidden role="dialog" aria-labelledby="guide-title" aria-describedby="guide-text">
+      <p id="guide-count" class="guide-count"></p>
+      <h2 id="guide-title"></h2>
+      <p id="guide-text" aria-live="polite"></p>
+      <div class="guide-actions">
+        <button id="guide-close" type="button" class="btn ghost">Close</button>
+        <button id="guide-back" type="button" class="btn ghost">Back</button>
+        <button id="guide-next" type="button" class="btn primary">Next</button>
+      </div>
+    </section>
   </section>
 
   <script src="/vendor/signalr/signalr.min.js"></script>
   <script src="/assets/camera-logic.js"></script>
+  <script src="/assets/camera-guide.js"></script>
   <script src="/assets/camera.js"></script>
 </body>
 </html>

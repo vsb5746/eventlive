@@ -110,6 +110,7 @@
       connectHub();
       watchBattery();
       watchOrientation();
+      guideOffer();
     }).catch(function (err) {
       report('session check failed: ' + (err && err.message || err));
       showMessage('Can\'t reach EventStudio', [text('Check that the PC is on and EventStudio is open, then reload this page.')]);
@@ -681,7 +682,7 @@
   function hideUi() {
     if (!immersive()) return;
     var a = document.activeElement;
-    var busy = $('chat-panel').open || !$('preflight').hidden || (a && (a.tagName === 'INPUT' || a.tagName === 'SELECT' || a.tagName === 'TEXTAREA'));
+    var busy = guideOn() || $('chat-panel').open || !$('preflight').hidden || (a && (a.tagName === 'INPUT' || a.tagName === 'SELECT' || a.tagName === 'TEXTAREA'));
     if (busy) { idleTimer = setTimeout(hideUi, IDLE_MS); return; }
     setMenu(false);
     document.body.classList.add('ui-hidden');
@@ -698,7 +699,7 @@
   document.addEventListener('click', function (e) {
     if (!immersive() || uiWasHidden) return;
     var t = e.target;
-    if (t && t.closest && t.closest('button, a, input, select, label, summary, form, .menu, .chat, .topbar, .preflight, .warning')) return;
+    if (t && t.closest && t.closest('button, a, input, select, label, summary, form, .menu, .chat, .topbar, .preflight, .warning, .guide-card')) return;
     if (menuOpen()) { setMenu(false); return; }
     clearTimeout(idleTimer);
     document.body.classList.add('ui-hidden');
@@ -1280,6 +1281,7 @@
     $('role-chip').classList.toggle('on-air', / on air$/.test(v.chip));
   }
   window.esShowFeeds = showFeeds; // used by the test harness
+  window.esSetState = function (s) { setState(s); }; // used by the test harness (tests/E2E/camera-guide.mjs)
   $('role').value = role;
   $('role').addEventListener('change', function () {
     role = $('role').value === 'backup' ? 'backup' : 'main';
@@ -1357,6 +1359,105 @@
   window.addEventListener('pageshow', function (e) {
     if (e.persisted && resumeCamera && !wantCamera && state !== 'ended') { resumeCamera = false; report('info: page shown again, restarting the camera'); startCamera(); }
   });
+
+  // ---------------------------------------------------------------- guided tour (D-138)
+  // The steps and their rules are camera-guide.js. Every 400 ms the tour reads the page, moves on by itself when the
+  // step's action happened, and keeps the ring on its button (each frame, as bars fade and menus open).
+  var G = window.EsCameraGuide, GUIDE_KEY = 'es_cam_guide_seen';
+  var guideAt = -1, guideTick = 0, guideWasDone = false, guideMoved = false, guideEl = null;
+  function guideOn() { return guideAt >= 0; }
+  function guideSnap() {
+    var v = $('preview');
+    // Sideways: by the video's shape once the camera is on (rotation lock keeps the screen upright), else the screen's.
+    var wide = wantCamera && v.videoWidth ? v.videoWidth / v.videoHeight >= 1.25 : window.innerWidth > window.innerHeight;
+    return {
+      cam: wantCamera, state: state, immersive: immersive(), menu: menuOpen(), wide: wide,
+      preflight: !$('preflight').hidden, home: !$('host-link').hidden, health: !$('health').hidden
+    };
+  }
+  function guideGo(i) {
+    if (i < 0) { guideEnd(); return; }
+    guideAt = i;
+    guideWasDone = G.view(i, guideSnap()).done;
+    guideMoved = true;
+    guideRender();
+  }
+  function guideStart() {
+    try { localStorage.setItem(GUIDE_KEY, '1'); } catch (e) { /* private mode */ }
+    $('guide-card').hidden = false;
+    $('guide-spot').hidden = false;
+    document.body.classList.add('guiding');
+    clearInterval(guideTick);
+    guideTick = setInterval(guideRender, 400);
+    guideGo(0);
+    requestAnimationFrame(guideFollow);
+  }
+  function guideEnd() {
+    clearInterval(guideTick);
+    guideAt = -1;
+    guideEl = null;
+    $('guide-card').hidden = true;
+    $('guide-spot').hidden = true;
+    document.body.classList.remove('guiding');
+    showUi();
+  }
+  function guideRender() {
+    if (guideAt < 0) return;
+    var s = guideSnap(), v = G.view(guideAt, s), st = G.STEPS[guideAt];
+    if ((v.done && !guideWasDone) || (st.skip && st.skip(s))) { guideGo(G.next(guideAt, s, 1)); return; }
+    guideWasDone = v.done;
+    if (immersive()) showUi(); // keep the bar (and the menu) from fading while the guide points at them
+    $('guide-count').textContent = 'Step ' + (v.index + 1) + ' of ' + v.count;
+    $('guide-title').textContent = v.title;
+    if ($('guide-text').textContent !== v.text) $('guide-text').textContent = v.text;
+    $('guide-back').disabled = G.next(guideAt, s, -1) < 0;
+    $('guide-next').disabled = v.wait;
+    $('guide-next').textContent = v.wait ? 'Waiting…' : v.last ? 'Done' : 'Next';
+    var el = v.target ? document.querySelector(v.target) : null;
+    if (el && !el.getClientRects().length) el = null; // hidden right now
+    // On a short (sideways) screen the button goes to the top, leaving the bottom for the card.
+    if (el && guideMoved && !immersive() && el.scrollIntoView) el.scrollIntoView({ block: window.innerHeight < 520 ? 'start' : 'center' });
+    guideMoved = false;
+    guideEl = el;
+    // The check before Go live (D-087) explains itself and needs the whole screen: the guide steps aside meanwhile.
+    $('guide-card').hidden = $('guide-spot').hidden = s.preflight;
+    guidePlace(el);
+  }
+  function guideFollow() {
+    if (guideAt < 0) return;
+    guidePlace(guideEl && guideEl.isConnected ? guideEl : null);
+    requestAnimationFrame(guideFollow);
+  }
+  function guidePlace(el) {
+    var spot = $('guide-spot'), card = $('guide-card');
+    var r = el ? el.getBoundingClientRect() : null;
+    var w = window.innerWidth, h = window.innerHeight;
+    if (r) {
+      // A target bigger than the screen (the full-screen picture) gets a ring just inside the edges.
+      var pad = 6, l = Math.max(4, r.left - pad), t = Math.max(4, r.top - pad);
+      spot.className = 'guide-spot';
+      spot.style.left = l + 'px'; spot.style.top = t + 'px';
+      spot.style.width = (Math.min(w - 4, r.right + pad) - l) + 'px'; spot.style.height = (Math.min(h - 4, r.bottom + pad) - t) + 'px';
+    } else spot.className = 'guide-spot none';
+    // The card goes where the highlighted button isn't: the other half, top or bottom; with the picture full screen
+    // on a short (sideways) screen, the other side (the menu is two columns there).
+    var side = h < 520 && w > h && immersive();
+    var pos = !r ? 'bottom' : side ? (r.left + r.width / 2 > w / 2 ? 'left' : 'right') : (r.top + r.height / 2 > h / 2 ? 'top' : 'bottom');
+    card.className = 'guide-card ' + pos + (side ? ' side' : '');
+  }
+  $('guide-btn').addEventListener('click', function () { if (guideOn()) guideEnd(); else guideStart(); });
+  $('guide-close').addEventListener('click', guideEnd);
+  $('guide-back').addEventListener('click', function () { guideGo(G.next(guideAt, guideSnap(), -1)); });
+  $('guide-next').addEventListener('click', function () {
+    if (G.view(guideAt, guideSnap()).wait) return;
+    guideGo(G.next(guideAt, guideSnap(), 1));
+  });
+  // Offered by itself the first time this phone opens the camera page.
+  function guideOffer() {
+    var seen = false;
+    try { seen = !!localStorage.getItem(GUIDE_KEY); } catch (e) { seen = true; }
+    if (!seen && state !== 'ended' && !guideOn()) guideStart();
+  }
 
   start();
 })();
