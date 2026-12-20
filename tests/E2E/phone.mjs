@@ -35,6 +35,9 @@ try {
   const phoneCtx = await browser.newContext({
     viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, permissions: ['camera', 'microphone'],
   });
+  // The camera page's guided tour (D-138) opens by itself on a first visit; this run tests the camera flow, not the tour
+  // (tests/E2E/camera-guide.mjs does), so it is marked as seen.
+  await phoneCtx.addInitScript(() => { try { localStorage.setItem('es_cam_guide_seen', '1'); } catch { /* not this page */ } });
   const phone = await phoneCtx.newPage();
   phone.on('console', m => logs.push(`[phone ${m.type()}] ${m.text()}`));
   phone.on('pageerror', e => logs.push(`[phone pageerror] ${e.message}`));
