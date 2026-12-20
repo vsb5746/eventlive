@@ -47,6 +47,8 @@ function AsBasicUser([string]$name, [string]$commandLine, [int]$timeoutSec) {
 # then start the task without administrator rights and wait for result.json.
 function RequestUpdate([string]$setup, [string]$label) {
     New-Item -ItemType Directory -Force $upd | Out-Null
+    # The last run writes result.json just before it ends: let it end, so this request is the one answered.
+    for ($i = 0; $i -lt 60 -and (Get-ScheduledTask -TaskPath "\EventStudio\" -TaskName "Update").State -eq "Running"; $i++) { Start-Sleep -Milliseconds 500 }
     Remove-Item $result -ErrorAction SilentlyContinue
     $v = (FileVersion $setup) -replace '\.0$', ''
     $name = "EventStudio-Setup-$v.exe"

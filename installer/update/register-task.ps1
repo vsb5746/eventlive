@@ -16,7 +16,7 @@ if ($existing -and $existing.Actions.Count -eq 1 -and $existing.Actions[0].Execu
 $action = New-ScheduledTaskAction -Execute $ps -Argument $arguments
 $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable:$false `
-    -ExecutionTimeLimit (New-TimeSpan -Minutes 30) -MultipleInstances IgnoreNew
+    -ExecutionTimeLimit (New-TimeSpan -Minutes 30) -MultipleInstances Queue  # a retry right after a refusal still runs
 Register-ScheduledTask -TaskPath '\EventStudio\' -TaskName 'Update' -Action $action -Principal $principal -Settings $settings `
     -Description 'Installs a downloaded EventStudio update when it is signed like the installed copy and newer (D-139).' -Force | Out-Null
 # SYSTEM and administrators: everything. Authenticated users: read and run (FRFX), not change.
