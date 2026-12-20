@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.23.0 — 2026-12-20 — EventStudio updates itself (Update now)
+
+- **Self-update (D-139):** EventStudio checks its GitHub releases (at start, then hourly) and installs a newer version
+  by itself in the first 15 minutes after it starts, unless an event starts within 2 hours. **Update now** in
+  Settings → Updates, or on the control page's Studio tab when a newer version is shown, installs it any time.
+  EventStudio closes and opens again in about a minute. Never while an event is live or a phone camera is connected.
+- **Safety:** only a release signed with the same "EventStudio Live" certificate as the installed copy is accepted
+  (checked before the download, and again by Windows' update task before it installs), the download must match the
+  SHA-256 GitHub lists, and an older or same version is refused. No administrator prompt: the setup registers a task
+  that runs the installer as SYSTEM, which users can start but not change.
+- **Settings → Updates:** the current version and what's available, "Update by itself" (on by default), Check now and
+  Update now.
+- **Control page:** auto-off keeps the PC on while an update downloads or installs.
+- **Needs once:** the permanent signing certificate set up for releases (operator guide), then this version, signed
+  with it, installed by hand. Earlier releases were signed with a throwaway certificate, so they can't update
+  themselves to it.
+- **Tests:** unit and endpoint tests; node tests for the control page; on Windows CI a real self-update (v1 → v2)
+  started without administrator rights, and refusals for another certificate, unsigned, changed and same-version
+  installers.
+- **Deploy:** the control page's Update now needs the control Worker redeployed.
+
 ## 0.22.0 — 2026-12-20 — Guided tours: control page and camera page
 
 - **Control page guided tour (D-138):** tap **?** at the top (or **Guided tour** on the Studio tab); it opens by itself

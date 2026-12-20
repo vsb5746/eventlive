@@ -303,6 +303,38 @@ goes live with a test pattern and writes the guest link to `selftest.json` in th
 
 If something fails, send the newest file from `%ProgramData%\EventStudio\logs\`.
 
+## Updates: EventStudio updates itself (0.23.0 and later)
+
+EventStudio checks for a new version when it starts and every hour after. When one is available:
+
+- **By itself:** in the first 15 minutes after EventStudio starts (so right after you turn the PC on from the control
+  page), when nothing is live, no phone camera is connected and no event starts within 2 hours. EventStudio closes and
+  opens again about a minute later. Turn this off in **Settings → Updates → Update by itself**.
+- **Update now:** on the control page's Studio tab (it shows "EventStudio x.y.z is available") or in **Settings →
+  Updates**. It works any time except while an event is live or a phone camera is connected. Wait for the Studio to
+  show Ready again (a few minutes, the download is about 180 MB).
+
+Settings → Updates also shows the result of the last update ("Updated from 0.23.0 to 0.24.0", or why it was refused).
+EventStudio only installs a release signed with the same "EventStudio Live" certificate as the copy on the PC, and
+never an older one.
+
+### Set up the permanent signing certificate (once, about 5 minutes)
+
+Self-update only works when every release is signed with the same certificate. Until the two GitHub secrets below are
+set, each release is signed with a throwaway certificate, and EventStudio refuses those updates ("signed with a different
+certificate").
+
+1. On any Windows PC, in PowerShell, from a copy of the repository:
+   `powershell -ExecutionPolicy Bypass -File tools\signing\new-signing-cert.ps1` (valid 10 years; add `-Years 2` for
+   2 years, but then every PC must be updated by hand once when it is replaced).
+2. In GitHub: the repository → **Settings → Secrets and variables → Actions → New repository secret**:
+   `SIGNING_CERT_PFX` = the contents of `EventStudio-Live.pfx.base64.txt`, `SIGNING_CERT_PASSWORD` = the password the
+   script printed. Keep the `.pfx` and the password somewhere safe (a password manager) and delete the text file.
+3. Make the next release (merge to main). **Install that release by hand once** on the PC (as administrator, for all
+   users). From then on it updates itself.
+
+A certificate from Cloudflare can't be used: those are for websites (HTTPS), not for signing programs.
+
 ## Trust the EventStudio Live signature (optional, once per PC)
 
 Each release page also has **EventStudio-Live.cer**. On a PC where you install EventStudio, download it next to the

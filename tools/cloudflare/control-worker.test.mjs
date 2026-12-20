@@ -61,6 +61,8 @@ beforeEach(() => {
       if (u.endsWith('/control/events') && opts.method === 'GET') return Response.json({ events: [{ id: EID, title: 'Wedding' }] });
       if (u.endsWith('/control/events')) return Response.json({ id: EID, title: JSON.parse(opts.body).title }, { status: 201 });
       if (u.endsWith('/pin')) return JSON.parse(opts.body).pin === '12' ? Response.json({ error: 'PIN must be 4–8 digits.' }, { status: 400 }) : Response.json({ id: EID, pin: JSON.parse(opts.body).pin });
+      if (u.endsWith('/control/update')) return studio.onAir ? Response.json({ error: 'An event is live. Update after it ends.' }, { status: 409 })
+        : Response.json({ started: true, message: 'Installing EventStudio 0.23.0.' });
       if (u.endsWith('/camera-link')) return Response.json({ url: 'https://live.example.com/camera/pair/abc', qr: 'data:image/png;base64,AA', minutes: 10 });
       return Response.json(studio);
     }
@@ -204,6 +206,25 @@ test('events are passed to EventStudio, with its answers and errors', async () =
   assert.equal((await req('POST', '/api/host', { cookie, body: {} })).status, 404); // the old host page sign-in is gone
 });
 
+test('D-139: Update now is passed to EventStudio, and the page has its button and sheet', async () => {
+  const cookie = await signIn();
+  studio = { studio: 'ready', onAir: null };
+  assert.equal((await req('POST', '/api/update', { body: {} })).status, 401, 'needs the session');
+  assert.equal((await req('POST', '/api/update', { cookie, body: {}, origin: 'https://evil.example' })).status, 403);
+  const ok = await req('POST', '/api/update', { cookie, body: {} });
+  assert.equal(ok.status, 200);
+  assert.equal((await ok.json()).started, true);
+  assert.deepEqual(pcCalls.at(-1), { method: 'POST', path: '/control/update', body: {} });
+  studio.onAir = { title: 'Wedding', state: 'live' };
+  const refused = await req('POST', '/api/update', { cookie, body: {} });
+  assert.equal(refused.status, 409);
+  assert.match((await refused.json()).error, /live/);
+  const html = await (await req('GET', '/')).text();
+  for (const id of ['update-box', 'update-text', 'update-now', 'sheet-update', 'update-yes']) assert.match(html, new RegExp(`id="${id}"`));
+  const js = await (await req('GET', '/app.js')).text();
+  assert.doesNotThrow(() => new Function(js), 'the page script parses');
+});
+
 test('a missing Azure setting is named on the page', async () => {
   const cookie = await signIn();
   const e = env(); delete e.AZURE_VM_NAME;
@@ -253,6 +274,14 @@ test('auto-off (D-103): turns the PC off only after an hour idle, never while li
   kv.set('page-seen', String(t0 - 31 * min));
   assert.equal(await autoOff(e, t0), 'idle');
   kv.delete('page-seen');
+
+  // D-139: an update downloading or installing keeps the PC on.
+  for (const state of ['downloading', 'installing']) {
+    studio = { studio: 'ready', onAir: null, nextStartsAt: null, update: { state } };
+    assert.equal(await autoOff(e, t0), 'busy', `an update is ${state}`);
+  }
+  studio.update.state = 'available';
+  assert.equal(await autoOff(e, t0), 'idle', 'an update only available is no reason to stay on');
 
   studio = null; // EventStudio closed: counts as idle
   assert.equal(await autoOff(e, t0), 'idle');

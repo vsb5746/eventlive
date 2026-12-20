@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using EventStudio.Core.Events;
 using EventStudio.Core.Security;
+using EventStudio.Core.Updates;
 using EventStudio.Data;
 using EventStudio.Web.Camera;
 using Microsoft.Extensions.Logging;
@@ -86,7 +87,24 @@ public static class ControlEndpoints
                 // D-105: a phone camera is connected (a rehearsal or camera test): auto-off leaves the PC on.
                 cameraConnected = services.GetService<EventStudio.Core.Phone.IPhoneRelay>()?.Feeds is { } f
                     && (f.Main.Connected || f.Backup.Connected), // D-121: either phone
+                // D-139: the self-update, for the control page's Update now (null: this build has none).
+                update = services.GetService<IAppUpdater>()?.Status is { } u
+                    ? new { current = u.Current, latest = u.Latest, state = u.State.ToString().ToLowerInvariant(), message = u.Message }
+                    : null,
             });
+        });
+
+        // D-139: Update now. Refused (409, with why) while live, with a phone camera connected, or when there's nothing
+        // newer; otherwise EventStudio closes, the update task installs the new version and EventStudio opens again.
+        api.MapPost("/update", async (IServiceProvider services, ILogger<ControlHome> log, CancellationToken ct) =>
+        {
+            if (services.GetService<IAppUpdater>() is not { } updater)
+                return Results.Json(new { error = "This EventStudio can't update itself." }, statusCode: StatusCodes.Status409Conflict);
+            var r = await updater.UpdateNowAsync(ct);
+            log.LogInformation("Control page Update now: {Started} {Message}", r.Started ? "started" : "not started", r.Message);
+            return r.Started
+                ? Results.Json(new { started = true, message = r.Message })
+                : Results.Json(new { error = r.Message }, statusCode: StatusCodes.Status409Conflict);
         });
 
         api.MapGet("/events", async (HttpContext ctx, EventService events, CancellationToken ct) =>

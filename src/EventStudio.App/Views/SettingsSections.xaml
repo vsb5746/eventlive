@@ -161,6 +161,19 @@
       <TextBlock Text="{Binding ControlResult}" TextWrapping="Wrap" MaxWidth="620" Margin="0,6,0,0" />
     </StackPanel></Border>
 
+    <Border Style="{StaticResource Card}" x:Name="UpdatesSection"><StackPanel>
+      <TextBlock Style="{StaticResource H}" Text="Updates" />
+      <TextBlock Style="{StaticResource Note}" TextWrapping="Wrap" MaxWidth="620" Margin="0,0,0,8"
+                 Text="EventStudio gets new versions from its releases and checks they are signed like this copy. Updating closes EventStudio for about a minute; it never happens while an event is live or a phone camera is connected." />
+      <TextBlock Text="{Binding UpdateText}" TextWrapping="Wrap" MaxWidth="620" Margin="0,0,0,6" />
+      <CheckBox IsChecked="{Binding AutoUpdate}" Margin="0,2,0,6"
+                Content="Update by itself when EventStudio starts (not when an event starts within 2 hours)" />
+      <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
+        <Button Style="{StaticResource Btn}" Content="Check now" Command="{Binding CheckUpdateCommand}" Padding="10,4" />
+        <Button Style="{StaticResource PrimaryButton}" Content="Update now" Command="{Binding UpdateNowCommand}" Padding="10,4" Margin="8,0,0,0" />
+      </StackPanel>
+    </StackPanel></Border>
+
     <Border Style="{StaticResource Card}" x:Name="StorageSection"><StackPanel>
       <TextBlock Style="{StaticResource H}" Text="Storage" />
       <TextBlock Text="{Binding StorageText}" TextWrapping="Wrap" />
