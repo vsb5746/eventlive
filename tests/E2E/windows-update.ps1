@@ -26,7 +26,8 @@ $r = [ordered]@{}
 function InstalledVersion() {
     (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{5D7C3E91-4B6A-4E0F-9C2D-8A1B7F3E6C40}_is1" -ErrorAction SilentlyContinue).DisplayVersion
 }
-function FileVersion($file) { (Get-Item $file).VersionInfo.FileVersion }
+# From the numeric parts: Inno Setup pads the installer's version text with spaces ("0.23.0.1            ").
+function FileVersion($file) { $i = (Get-Item $file).VersionInfo; "$($i.FileMajorPart).$($i.FileMinorPart).$($i.FileBuildPart).$($i.FilePrivatePart)" }
 
 # As in windows-installer.ps1: run a command as this user with a "Basic User" token (Administrators deny-only).
 $work = Join-Path $env:PUBLIC "es-update"
