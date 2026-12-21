@@ -70,3 +70,30 @@ test('D-140: the deploy workflow offers exactly the Workers that have a Wrangler
   assert.match(wf, /wrangler@\d+\.\d+\.\d+/, 'Wrangler is pinned');
   assert.doesNotMatch(wf, /pull_request|push:/, 'runs only when started by hand');
 });
+
+// D-142: the control page's script carries controlTour()'s source text; Wrangler's keep_names would put __name(...)
+// calls into it, which the browser doesn't have, and the page stopped loading. The deploy workflow checks the bundle.
+test('D-142: control.jsonc turns keep_names off, and the deploy workflow checks the bundled control page', () => {
+  assert.equal(config('control').keep_names, false);
+  const code = readFileSync(join(here, 'control-worker.js'), 'utf8');
+  assert.match(code, /\(\$\{controlTour\}\)\(\)/, 'still embeds controlTour (else keep_names could go back on)');
+  const wf = readFileSync(join(here, '../../.github/workflows/deploy-worker.yml'), 'utf8');
+  assert.match(wf, /node tools\/cloudflare\/check-control-bundle\.mjs dry-run\/control-worker\.js/);
+});
+
+test('D-142: check-control-bundle flags a script with bundler helpers and passes the plain Worker', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const { mkdtempSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const run = (f) => spawnSync(process.execPath, [join(here, 'check-control-bundle.mjs'), f], { encoding: 'utf8' });
+  const ok = run(join(here, 'control-worker.js'));
+  assert.equal(ok.status, 0, ok.stderr);
+  // What Wrangler produced with keep_names on: the tour's functions wrapped in __name(...).
+  const dir = mkdtempSync(join(tmpdir(), 'ccb-'));
+  const src = readFileSync(join(here, 'control-worker.js'), 'utf8')
+    .replace('function controlTour() {', 'function controlTour() {\n  var _n = __name(function () {}, "x");');
+  writeFileSync(join(dir, 'bundled.mjs'), 'var __name = (f) => f;\n' + src);
+  const bad = run(join(dir, 'bundled.mjs'));
+  assert.equal(bad.status, 1);
+  assert.match(bad.stderr, /bundler helpers the browser does not have: __name/);
+});

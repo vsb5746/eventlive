@@ -3,7 +3,7 @@
 Update this file at the end of every piece of work, so the next chat knows where things stand. Newest state first.
 Rules: `docs/INSTRUCTIONS.md`. Reasons: `docs/DECISIONS.md`.
 
-_Last updated: 2026-12-21: 0.23.1 (tours fit a sideways phone D-141, deploy Workers from GitHub D-140) on branch `claude/deploy-landscape-2026-12-21`; 0.23.0 (EventStudio updates itself, Update now, D-139) merged (PR 61); 0.22.0 (guided tours on the control and camera pages, D-138) merged (PR 60), control Worker not redeployed; 0.21.1 (verified fix list, D-132–D-137) merged (PR 59), nothing deployed; 0.21.0 (review design fixes D1–D8 → D-124–D-131) merged (PR 58), not deployed; code review of 0.20.0 written (`docs/REVIEW-2026-12-16.md`); 0.20.0 (backup camera phone D-121, camera controls D-122, delay readout D-123) merged, guest Worker redeployed; 0.19.2 (guest pages move to the cloud copy, D-120, Worker redeployed) on a PR; 0.19.1 (guest links D-118, phone preview D-119) merged and tested; 0.19.0 (guest site, D-117) merged, Worker deployed; 0.18.9 (review batch 3, D-112–D-116) on a PR; 0.18.8 merged._
+_Last updated: 2026-12-21: 0.23.2 (control page blank after the GitHub deploy: bundled without keep_names, deploy checks the page, D-142) on branch `claude/control-bundle-fix-2026-12-21`; 0.23.1 (tours fit a sideways phone D-141, deploy Workers from GitHub D-140) merged (PR 62), control Worker deployed from GitHub (page blank, fixed in 0.23.2); 0.23.0 (EventStudio updates itself, Update now, D-139) merged (PR 61); 0.22.0 (guided tours on the control and camera pages, D-138) merged (PR 60), control Worker not redeployed; 0.21.1 (verified fix list, D-132–D-137) merged (PR 59), nothing deployed; 0.21.0 (review design fixes D1–D8 → D-124–D-131) merged (PR 58), not deployed; code review of 0.20.0 written (`docs/REVIEW-2026-12-16.md`); 0.20.0 (backup camera phone D-121, camera controls D-122, delay readout D-123) merged, guest Worker redeployed; 0.19.2 (guest pages move to the cloud copy, D-120, Worker redeployed) on a PR; 0.19.1 (guest links D-118, phone preview D-119) merged and tested; 0.19.0 (guest site, D-117) merged, Worker deployed; 0.18.9 (review batch 3, D-112–D-116) on a PR; 0.18.8 merged._
 
 ## Where things stand
 
@@ -21,9 +21,9 @@ _Last updated: 2026-12-21: 0.23.1 (tours fit a sideways phone D-141, deploy Work
 
 ## Waiting on the owner
 
-- [ ] **0.23.1 Worker deploys from GitHub (D-140):** add the secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`
-      (tools/cloudflare/README.md, "Deploy from GitHub"), then Actions → Deploy Cloudflare Worker → control. That deploy
-      brings the tour (D-138), its sideways layout (D-141), Update now (D-139) and SignInGuard (D-125) to the control page.
+- [ ] **0.23.2 control Worker (D-142):** the secrets for GitHub deploys (D-140) are set and control was deployed once
+      (page blank, D-142). After merging 0.23.2, run Actions → Deploy Cloudflare Worker → control again. That brings the
+      tour (D-138), its sideways layout (D-141), Update now (D-139) and SignInGuard (D-125) to the control page.
 - [ ] **0.23.0 self-update (D-139):** merged (PR 61). Needs, in this order:
       1. The permanent signing certificate (operator guide, "Set up the permanent signing certificate"): run
          `tools/signing/new-signing-cert.ps1` on a Windows PC, add the GitHub secrets `SIGNING_CERT_PFX` and
@@ -160,6 +160,7 @@ See `docs/CHANGELOG.md`. Recent:
 | 0.19.2 | Guest-site pages move to the cloud copy once it is ready (D-120; Worker redeployed) |
 | 0.19.1 | Guest links work on the guest site (Worker redeployed); phone preview after Go live (D-118, D-119) |
 | 0.23.1 | Guided tours fit a sideways phone; deploy Workers from GitHub Actions (D-140, D-141) |
+| 0.23.2 | Control page loads after a GitHub deploy: no keep_names, bundled page checked (D-142) |
 | 0.23.0 | EventStudio updates itself from signed GitHub releases; Update now on the control page and in Settings (D-139) |
 | 0.22.0 | Guided tours on the control page and the camera page (D-138) |
 | 0.21.1 | Fix list: guest-site check only removes this PC's deletions, two phones on Main, backup standby bitrate, real control-page wait, reactions batched (D-132–D-137) |
