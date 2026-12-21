@@ -408,3 +408,13 @@ test('D-138: making an event: the ring moves to the form, and Create moves the t
   assert.equal(t.view(0, S()).last, false);
   assert.equal(t.next(0, S(), -1), -1, 'nothing before the first step');
 });
+
+test('D-141: the tour card keeps its buttons on screen; sideways it is a side panel and the page moves beside it', async () => {
+  const css = await (await req('GET', '/app.css')).text();
+  assert.match(css, /\.tour-card \{[^}]*display: flex; flex-direction: column; overflow: hidden;/);
+  assert.match(css, /#tour-text \{[^}]*overflow-y: auto;/, 'only the text scrolls');
+  assert.match(css, /\.tour-card\[hidden\] \{ display: none; \}/);
+  assert.match(css, /@media \(orientation: landscape\) and \(max-height: 519px\) \{[^@]*body\.touring main \{[^}]*margin-right: calc\(var\(--tour-side\) \+ 16px\)/);
+  const js = await (await req('GET', '/app.js')).text();
+  assert.match(js, /if \(h < 520 && w > h\) card\.className = 'tour-card side'/);
+});

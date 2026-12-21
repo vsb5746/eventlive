@@ -60,3 +60,13 @@ test('D-131: the guest file deploys the built Worker, on its own domain only', (
   assert.equal(c.workers_dev, false);
   assert.deepEqual(c.routes, [{ pattern: 'watch.pureheartevents.com.au', custom_domain: true }]);
 });
+
+test('D-140: the deploy workflow offers exactly the Workers that have a Wrangler file, and only from main', () => {
+  const wf = readFileSync(join(here, '../../.github/workflows/deploy-worker.yml'), 'utf8');
+  const options = /options:\s*\[([^\]]*)\]/.exec(wf)[1].split(',').map((s) => s.trim()).sort();
+  assert.deepEqual(options, ['control', 'guest', 'logs', 'upload']);
+  for (const w of options) assert.ok(existsSync(join(here, 'wrangler', w + '.jsonc')), w);
+  assert.match(wf, /if: github\.ref == 'refs\/heads\/main'/);
+  assert.match(wf, /wrangler@\d+\.\d+\.\d+/, 'Wrangler is pinned');
+  assert.doesNotMatch(wf, /pull_request|push:/, 'runs only when started by hand');
+});

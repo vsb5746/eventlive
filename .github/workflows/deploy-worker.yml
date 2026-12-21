@@ -1,0 +1,63 @@
+name: Deploy Cloudflare Worker
+
+# D-140: deploy one of the Cloudflare Workers from main with its Wrangler file (tools/cloudflare/wrangler/, D-131),
+# from the Actions tab (Run workflow) instead of from a PC. Variables set in the dashboard and secrets are kept
+# (keep_vars; Wrangler never removes secrets). Needs the repository secrets CLOUDFLARE_API_TOKEN (Cloudflare's "Edit
+# Cloudflare Workers" token, limited to this account and zone) and CLOUDFLARE_ACCOUNT_ID. Runs only when started by
+# hand; "dry run" checks everything and changes nothing.
+on:
+  workflow_dispatch:
+    inputs:
+      worker:
+        description: Which Worker
+        type: choice
+        options: [control, guest, upload, logs]
+        default: control
+      dry_run:
+        description: Dry run (check only, deploy nothing)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-worker-${{ inputs.worker }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Only main's code goes to the live pages.
+    if: github.ref == 'refs/heads/main'
+    env:
+      WRANGLER: wrangler@4.176.0   # pinned (SEC-10)
+      WRANGLER_SEND_METRICS: "false"
+      WRANGLER_HIDE_BANNER: "true"
+      CONFIG: tools/cloudflare/wrangler/${{ inputs.worker }}.jsonc
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Tests (Workers and web pages)
+        run: node --test tools/cloudflare/*.test.mjs tests/web/*.test.mjs
+
+      - name: Build the guest Worker
+        if: inputs.worker == 'guest'
+        run: node tools/cloudflare/build-guest-worker.mjs --fetch-hls
+
+      - name: Check (dry run)
+        run: npx --yes "$WRANGLER" deploy -c "$CONFIG" --dry-run --outdir dry-run
+
+      - name: Deploy
+        if: ${{ !inputs.dry_run }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::Add the repository secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID first (tools/cloudflare/README.md, 'Deploy from GitHub')."
+            exit 1
+          fi
+          npx --yes "$WRANGLER" deploy -c "$CONFIG"
+          echo "Deployed ${{ inputs.worker }} from $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
