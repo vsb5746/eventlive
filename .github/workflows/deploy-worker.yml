@@ -49,6 +49,11 @@ jobs:
       - name: Check (dry run)
         run: npx --yes "$WRANGLER" deploy -c "$CONFIG" --dry-run --outdir dry-run
 
+      # D-142: the control page as Wrangler bundled it loads in a browser (no bundler helpers in its script).
+      - name: Check the bundled control page
+        if: inputs.worker == 'control'
+        run: node tools/cloudflare/check-control-bundle.mjs dry-run/control-worker.js
+
       - name: Deploy
         if: ${{ !inputs.dry_run }}
         env:

@@ -4,6 +4,8 @@
 // Deploy: npx wrangler deploy -c tools/cloudflare/wrangler/control.jsonc
 // Not here: the secrets AZURE_CLIENT_SECRET and CONTROL_KEY, and the text variables AZURE_TENANT_ID, AZURE_CLIENT_ID,
 // AZURE_SUBSCRIPTION_ID, AZURE_RESOURCE_GROUP, AZURE_VM_NAME (set in the dashboard; keep_vars keeps them).
+// D-142: keep_names is off. The page script holds the guided tour's steps as the source text of controlTour(); with it
+// on, Wrangler adds __name(...) calls to that text, which the browser doesn't have, and the page stops loading.
 {
   "$schema": "https://unpkg.com/wrangler/config-schema.json",
   "name": "eventstudio-control",
@@ -11,6 +13,7 @@
   "compatibility_date": "2026-12-01",
   "workers_dev": true,
   "keep_vars": true,
+  "keep_names": false,
   "routes": [{ "pattern": "livesetup.pureheartevents.com.au", "custom_domain": true }],
   "triggers": { "crons": ["*/15 * * * *"] },
   "vars": { "STUDIO_URL": "https://live.pureheartevents.com.au" },
