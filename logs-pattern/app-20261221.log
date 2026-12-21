@@ -1,0 +1,36 @@
+2026-12-21 03:42:48.895 +00:00 [INF] EventStudio 0.23.2.0 starting. Data folder: D:\a\_temp\es-data-pattern
+2026-12-21 03:42:50.051 +00:00 [INF] Application started. Press Ctrl+C to shut down.
+2026-12-21 03:42:50.052 +00:00 [INF] Hosting environment: Production
+2026-12-21 03:42:50.052 +00:00 [INF] Content root path: D:\a\eventlive\eventlive
+2026-12-21 03:42:50.374 +00:00 [INF] Retention: 0 replays expired, 0 IP hashes cleared, 0 old files removed
+2026-12-21 03:42:52.054 +00:00 [INF] Phone relay started (MediaMTX, media port 8189 UDP/TCP, public hosts: none (same Wi-Fi only))
+2026-12-21 03:42:52.117 +00:00 [INF] [mediamtx] 2026/12/21 03:42:52 INF MediaMTX v1.21.4, windows, amd64
+2026-12-21 03:42:52.117 +00:00 [INF] [mediamtx] 2026/12/21 03:42:52 INF configuration loaded from D:\a\_temp\es-data-pattern\mediamtx\mediamtx.yml
+2026-12-21 03:42:52.118 +00:00 [INF] [mediamtx] 2026/12/21 03:42:52 INF [RTSP] started with listeners on 127.0.0.1:18554 (TCP/RTSP)
+2026-12-21 03:42:52.118 +00:00 [INF] [mediamtx] 2026/12/21 03:42:52 INF [WebRTC] started with listeners on 127.0.0.1:18889 (TCP/HTTP), :8189 (UDP/ICE), :8189 (TCP/ICE)
+2026-12-21 03:42:52.119 +00:00 [INF] [mediamtx] 2026/12/21 03:42:52 INF [SRT] started with listener on 127.0.0.1:18890 (UDP/SRT)
+2026-12-21 03:42:52.119 +00:00 [INF] [mediamtx] 2026/12/21 03:42:52 INF [API] started with listener on 127.0.0.1:19997 (TCP/HTTP)
+2026-12-21 03:42:52.319 +00:00 [INF] Now listening on: http://[::]:8080
+2026-12-21 03:42:52.319 +00:00 [INF] Application started. Press Ctrl+C to shut down.
+2026-12-21 03:42:52.319 +00:00 [INF] Hosting environment: Production
+2026-12-21 03:42:52.319 +00:00 [INF] Content root path: D:\a\eventlive\eventlive\publish\
+2026-12-21 03:42:52.320 +00:00 [INF] Web server listening on 8080
+2026-12-21 03:42:52.504 +00:00 [INF] FFmpeg integrity: "Verified"
+2026-12-21 03:42:53.578 +00:00 [INF] Found 0 DirectShow devices: 
+2026-12-21 03:42:53.624 +00:00 [INF] Encoder h264_nvenc: unavailable ([h264_nvenc @ 00000154650ad240] Cannot load nvcuda.dll)
+2026-12-21 03:42:53.803 +00:00 [INF] Encoder h264_qsv: unavailable ([h264_qsv @ 000001a8a14a1180] Error creating a MFX session: -9.)
+2026-12-21 03:42:53.838 +00:00 [INF] Encoder h264_amf: unavailable ([AMF @ 0000027bd2f6e9c0] DLL amfrt64.dll failed to open)
+2026-12-21 03:42:53.967 +00:00 [INF] Encoder libx264: available
+2026-12-21 03:42:54.004 +00:00 [INF] Self-test requested: --self-test (end after 45s)
+2026-12-21 03:42:54.240 +00:00 [INF] Created event "f812ef33-5d84-4e6f-a06a-94e9cb7a916a" 'Self-test 2026-12-21 03:42'
+2026-12-21 03:42:54.362 +00:00 [INF] Starting FFmpeg: -hide_banner -loglevel warning -stats_period 1 -progress pipe:2 -re -f lavfi -i testsrc2=size=854x480:rate=25 -re -f lavfi -i sine=frequency=1000:sample_rate=48000 -filter_complex "[0:v]yadif=mode=0:deint=interlaced,format=yuv420p,split=3[vlive0][vmaster][vprev0];[vlive0]scale=854:480:force_original_aspect_ratio=decrease,pad=854:480:(ow-iw)/2:(oh-ih)/2,setsar=1[vlive];[vprev0]scale=640:-2,fps=10,format=yuvj420p[vprev];[1:a]aresample=async=1,aformat=sample_rates=48000:channel_layouts=stereo,asplit=3[alive][amaster][ameter];[ameter]asetnsamples=n=4800,astats=metadata=1:reset=1:measure_perchannel=Peak_level:measure_overall=none,ametadata=mode=print:file='pipe\:2',anullsink" -map [vlive] -map [alive] -c:v libx264 -preset veryfast -sc_threshold 0 -profile:v high -pix_fmt yuv420p -b:v 1200k -maxrate 1200k -bufsize 2400k -g 50 -force_key_frames expr:gte(t,n_forced*2) -fps_mode cfr -r 25 -c:a aac -b:a 128k -ar 48000 -ac 2 -f hls -hls_time 2 -hls_list_size 0 -hls_playlist_type event -hls_flags independent_segments+program_date_time+omit_endlist -hls_segment_filename D:\a\_temp\es-data-pattern\events\f812ef335d844e6fa06a94e9cb7a916a\live\seg_%05d.ts D:\a\_temp\es-data-pattern\events\f812ef335d844e6fa06a94e9cb7a916a\live\index.m3u8 -map [vmaster] -map [amaster] -c:v libx264 -preset veryfast -sc_threshold 0 -profile:v high -pix_fmt yuv420p -b:v 8000k -maxrate 8000k -bufsize 16000k -g 50 -force_key_frames expr:gte(t,n_forced*2) -fps_mode cfr -r 25 -c:a aac -b:a 192k -ar 48000 -ac 2 -f mp4 -movflags +frag_keyframe+empty_moov+default_base_moof D:\a\_temp\es-data-pattern\events\f812ef335d844e6fa06a94e9cb7a916a\master\master_20261221_034254.mp4 -map [vprev] -c:v mjpeg -q:v 6 -f mjpeg pipe:1
+2026-12-21 03:42:54.366 +00:00 [INF] Cloud delivery is off for event "f812ef33-5d84-4e6f-a06a-94e9cb7a916a": cloud delivery is not set up (Settings → Cloud delivery). Guests watch from this PC
+2026-12-21 03:42:54.388 +00:00 [INF] Event "f812ef33-5d84-4e6f-a06a-94e9cb7a916a" state "Scheduled" -> "Live"
+2026-12-21 03:42:54.402 +00:00 [INF] [ffmpeg] [swscaler @ 00000206e76d0c40] deprecated pixel format used, make sure you did set range correctly
+2026-12-21 03:42:54.438 +00:00 [INF] Went live with event "f812ef33-5d84-4e6f-a06a-94e9cb7a916a"
+2026-12-21 03:42:54.478 +00:00 [INF] Self-test live: true; link http://10.1.0.107:8080/e/self-test-2026-12-21-03-42-7ChmKMzHU925TVnRvgRlog
+2026-12-21 03:43:40.459 +00:00 [INF] [ffmpeg] 0
+2026-12-21 03:43:40.524 +00:00 [INF] FFmpeg stopped (code 0)
+2026-12-21 03:43:40.531 +00:00 [INF] Pipeline stopped. Master: D:\a\_temp\es-data-pattern\events\f812ef335d844e6fa06a94e9cb7a916a\master\master_20261221_034254.mp4
+2026-12-21 03:43:40.538 +00:00 [INF] Event "f812ef33-5d84-4e6f-a06a-94e9cb7a916a" state "Live" -> "Ended"
+2026-12-21 03:43:40.795 +00:00 [INF] Finalised master D:\a\_temp\es-data-pattern\events\f812ef335d844e6fa06a94e9cb7a916a\master\master_20261221_034254.mp4 (46.6s)
