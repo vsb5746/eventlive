@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.23.1 — 2026-12-21 — Guided tours fit a sideways phone; deploy Workers from GitHub
+
+- **Guided tours on a sideways phone (D-141):** the camera page guide and the control page tour were a short strip
+  across the screen whose Close / Back / Next buttons scrolled out of view. Now only the text scrolls and the buttons
+  always show; on a sideways phone the card is a panel at the side, away from the highlighted button (the control page
+  moves beside it). Upright phones look as before. Checked on 844×390, 800×360 and 667×375 screens and upright.
+- **Deploy Workers from GitHub (D-140):** Actions → **Deploy Cloudflare Worker** → Run workflow (control, guest, upload
+  or logs; optional dry run). It runs the tests, checks with Wrangler, then deploys main's code. Needs the secrets
+  `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` once (tools/cloudflare/README.md, "Deploy from GitHub").
+- **Deploy:** the camera guide comes with installing this version; the control page needs the control Worker deployed
+  (the new workflow does it).
+
 ## 0.23.0 — 2026-12-20 — EventStudio updates itself (Update now)
 
 - **Self-update (D-139):** EventStudio checks its GitHub releases (at start, then hourly) and installs a newer version

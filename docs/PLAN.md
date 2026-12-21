@@ -3,7 +3,7 @@
 Update this file at the end of every piece of work, so the next chat knows where things stand. Newest state first.
 Rules: `docs/INSTRUCTIONS.md`. Reasons: `docs/DECISIONS.md`.
 
-_Last updated: 2026-12-20: 0.23.0 (EventStudio updates itself, Update now, D-139) on branch `claude/self-update-2026-12-20`, not merged; 0.22.0 (guided tours on the control and camera pages, D-138) merged (PR 60), control Worker not redeployed; 0.21.1 (verified fix list, D-132–D-137) merged (PR 59), nothing deployed; 0.21.0 (review design fixes D1–D8 → D-124–D-131) merged (PR 58), not deployed; code review of 0.20.0 written (`docs/REVIEW-2026-12-16.md`); 0.20.0 (backup camera phone D-121, camera controls D-122, delay readout D-123) merged, guest Worker redeployed; 0.19.2 (guest pages move to the cloud copy, D-120, Worker redeployed) on a PR; 0.19.1 (guest links D-118, phone preview D-119) merged and tested; 0.19.0 (guest site, D-117) merged, Worker deployed; 0.18.9 (review batch 3, D-112–D-116) on a PR; 0.18.8 merged._
+_Last updated: 2026-12-21: 0.23.1 (tours fit a sideways phone D-141, deploy Workers from GitHub D-140) on branch `claude/deploy-landscape-2026-12-21`; 0.23.0 (EventStudio updates itself, Update now, D-139) merged (PR 61); 0.22.0 (guided tours on the control and camera pages, D-138) merged (PR 60), control Worker not redeployed; 0.21.1 (verified fix list, D-132–D-137) merged (PR 59), nothing deployed; 0.21.0 (review design fixes D1–D8 → D-124–D-131) merged (PR 58), not deployed; code review of 0.20.0 written (`docs/REVIEW-2026-12-16.md`); 0.20.0 (backup camera phone D-121, camera controls D-122, delay readout D-123) merged, guest Worker redeployed; 0.19.2 (guest pages move to the cloud copy, D-120, Worker redeployed) on a PR; 0.19.1 (guest links D-118, phone preview D-119) merged and tested; 0.19.0 (guest site, D-117) merged, Worker deployed; 0.18.9 (review batch 3, D-112–D-116) on a PR; 0.18.8 merged._
 
 ## Where things stand
 
@@ -21,13 +21,16 @@ _Last updated: 2026-12-20: 0.23.0 (EventStudio updates itself, Update now, D-139
 
 ## Waiting on the owner
 
-- [ ] **0.23.0 self-update (D-139):** on branch `claude/self-update-2026-12-20`, not merged. Needs, in this order:
+- [ ] **0.23.1 Worker deploys from GitHub (D-140):** add the secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`
+      (tools/cloudflare/README.md, "Deploy from GitHub"), then Actions → Deploy Cloudflare Worker → control. That deploy
+      brings the tour (D-138), its sideways layout (D-141), Update now (D-139) and SignInGuard (D-125) to the control page.
+- [ ] **0.23.0 self-update (D-139):** merged (PR 61). Needs, in this order:
       1. The permanent signing certificate (operator guide, "Set up the permanent signing certificate"): run
          `tools/signing/new-signing-cert.ps1` on a Windows PC, add the GitHub secrets `SIGNING_CERT_PFX` and
          `SIGNING_CERT_PASSWORD`. Without them every release gets a throwaway certificate and self-update refuses it.
-      2. Merge 0.23.0 (its release is then signed with that certificate) and install it **by hand once** on the PC, as
-         administrator (the setup registers the update task).
-      3. Redeploy the control Worker (Update now on the Studio tab).
+      2. Re-run the Release workflow (or merge the next version) so the release is signed with that certificate, and
+         install it **by hand once** on the PC, as administrator (the setup registers the update task).
+      3. Deploy the control Worker (Update now on the Studio tab): Actions → Deploy Cloudflare Worker → control.
       Test with the next release: the control page shows "EventStudio x.y.z is available", Update now, the Studio shows
       Ready again on the new version; Settings → Updates says "Updated from …".
 - [ ] **0.22.0 guided tours (D-138):** merged (PR 60). The camera page guide comes with installing 0.23.0; the
@@ -156,6 +159,7 @@ See `docs/CHANGELOG.md`. Recent:
 | 0.18.8 | One Go live/pause/End service for Studio and phone; session lock; review batch 2 |
 | 0.19.2 | Guest-site pages move to the cloud copy once it is ready (D-120; Worker redeployed) |
 | 0.19.1 | Guest links work on the guest site (Worker redeployed); phone preview after Go live (D-118, D-119) |
+| 0.23.1 | Guided tours fit a sideways phone; deploy Workers from GitHub Actions (D-140, D-141) |
 | 0.23.0 | EventStudio updates itself from signed GitHub releases; Update now on the control page and in Settings (D-139) |
 | 0.22.0 | Guided tours on the control page and the camera page (D-138) |
 | 0.21.1 | Fix list: guest-site check only removes this PC's deletions, two phones on Main, backup standby bitrate, real control-page wait, reactions batched (D-132–D-137) |

@@ -102,6 +102,16 @@ with the owner's go-ahead):
 To switch it off, empty the address in Settings: links point to the PC again (links sent with the new address stop
 working while it is off). Redeploying the code keeps the secret (`keep_bindings: ["secret_text"]`).
 
+## Deploy from GitHub (D-140, 21 Dec 2026)
+
+GitHub → the repository → **Actions → Deploy Cloudflare Worker → Run workflow**: choose the Worker (control, guest,
+upload, logs) and run. It deploys `main` with the same Wrangler files as below (tests and a dry run first; tick
+"Dry run" to only check). Once, before the first run, add two repository secrets (Settings → Secrets and variables →
+Actions):
+- `CLOUDFLARE_API_TOKEN`: Cloudflare dashboard → My Profile → API Tokens → Create Token → template **Edit Cloudflare
+  Workers** → Account Resources: this account only; Zone Resources: `pureheartevents.com.au` only → Create.
+- `CLOUDFLARE_ACCOUNT_ID`: the Account ID shown on the Workers & Pages overview page.
+
 ## Deploying with Wrangler (D-131, 16 Dec 2026)
 
 Each Worker's settings are in `tools/cloudflare/wrangler/` (`upload.jsonc`, `logs.jsonc`, `control.jsonc`,

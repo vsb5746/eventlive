@@ -58,3 +58,13 @@ test('D-138: every step points at something on the camera page, and the page loa
   assert.equal(last.last, true);
   assert.equal(G.next(0, S(), -1), -1);
 });
+
+test('D-141: the guide card keeps its buttons on screen; a sideways phone gets a side panel', () => {
+  const css = readFileSync(new URL('../../web/assets/camera.css', import.meta.url), 'utf8');
+  const js = readFileSync(new URL('../../web/assets/camera.js', import.meta.url), 'utf8');
+  assert.match(css, /\.guide-card \{[^}]*display: flex; flex-direction: column; overflow: hidden;/, 'a column that does not scroll as a whole');
+  assert.match(css, /#guide-text \{[^}]*overflow-y: auto;/, 'only the text scrolls');
+  assert.match(css, /\.guide-card\[hidden\] \{ display: none; \}/, 'display:flex must not override hidden');
+  assert.match(css, /\.guide-card\.side \{[^}]*max-height: calc\(100dvh - 16px\)/);
+  assert.match(js, /function guideSideways\(w, h\) \{ return h < 520 && w > h; \}/, 'every sideways phone, not only full screen');
+});

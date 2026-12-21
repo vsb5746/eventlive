@@ -1415,8 +1415,8 @@
     $('guide-next').textContent = v.wait ? 'Waiting…' : v.last ? 'Done' : 'Next';
     var el = v.target ? document.querySelector(v.target) : null;
     if (el && !el.getClientRects().length) el = null; // hidden right now
-    // On a short (sideways) screen the button goes to the top, leaving the bottom for the card.
-    if (el && guideMoved && !immersive() && el.scrollIntoView) el.scrollIntoView({ block: window.innerHeight < 520 ? 'start' : 'center' });
+    // Sideways the card is a panel at the side, so the button can sit in the middle of the screen's height.
+    if (el && guideMoved && !immersive() && el.scrollIntoView) el.scrollIntoView({ block: 'center' });
     guideMoved = false;
     guideEl = el;
     // The check before Go live (D-087) explains itself and needs the whole screen: the guide steps aside meanwhile.
@@ -1439,12 +1439,13 @@
       spot.style.left = l + 'px'; spot.style.top = t + 'px';
       spot.style.width = (Math.min(w - 4, r.right + pad) - l) + 'px'; spot.style.height = (Math.min(h - 4, r.bottom + pad) - t) + 'px';
     } else spot.className = 'guide-spot none';
-    // The card goes where the highlighted button isn't: the other half, top or bottom; with the picture full screen
-    // on a short (sideways) screen, the other side (the menu is two columns there).
-    var side = h < 520 && w > h && immersive();
-    var pos = !r ? 'bottom' : side ? (r.left + r.width / 2 > w / 2 ? 'left' : 'right') : (r.top + r.height / 2 > h / 2 ? 'top' : 'bottom');
+    // The card goes where the highlighted button isn't: the other half, top or bottom; on a sideways phone (short and
+    // wide) a full-height panel on the other side, so the text and the buttons fit.
+    var side = guideSideways(w, h);
+    var pos = !r ? (side ? 'mid' : 'bottom') : side ? (r.left + r.width / 2 > w / 2 ? 'left' : 'right') : (r.top + r.height / 2 > h / 2 ? 'top' : 'bottom');
     card.className = 'guide-card ' + pos + (side ? ' side' : '');
   }
+  function guideSideways(w, h) { return h < 520 && w > h; }
   $('guide-btn').addEventListener('click', function () { if (guideOn()) guideEnd(); else guideStart(); });
   $('guide-close').addEventListener('click', guideEnd);
   $('guide-back').addEventListener('click', function () { guideGo(G.next(guideAt, guideSnap(), -1)); });

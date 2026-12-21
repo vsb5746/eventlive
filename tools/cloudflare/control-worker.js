@@ -1261,8 +1261,11 @@ const SCRIPT = `(function () {
       spot.style.left = (r.left - pad) + 'px'; spot.style.top = (r.top - pad) + 'px';
       spot.style.width = (r.width + 2 * pad) + 'px'; spot.style.height = (r.height + 2 * pad) + 'px';
     } else spot.className = 'tour-spot none';
-    // The card sits on the half of the screen away from the highlighted button.
-    card.className = 'tour-card ' + (r && r.top + r.height / 2 > window.innerHeight / 2 ? 'top' : 'bottom');
+    // The card sits on the half of the screen away from the highlighted button; on a sideways phone (short and wide)
+    // it is a full-height panel on the other side, so the text and the buttons fit.
+    var w = window.innerWidth, h = window.innerHeight;
+    if (h < 520 && w > h) card.className = 'tour-card side'; // the page moves left to make room (style)
+    else card.className = 'tour-card ' + (r && r.top + r.height / 2 > h / 2 ? 'top' : 'bottom');
   }
   $('tour-btn').addEventListener('click', function () { if (tourAt >= 0) tourEnd(); else tourStart(); });
   $('tour-open').addEventListener('click', tourStart);
@@ -1495,15 +1498,31 @@ body.touring .tour-btn { border-color: var(--pink); background: rgba(255, 77, 14
 .tour-spot { position: fixed; z-index: 25; pointer-events: none; border-radius: 16px; border: 2px solid var(--pink);
   box-shadow: 0 0 0 200vmax rgba(3, 4, 14, .55), 0 0 24px 4px rgba(255, 77, 141, .7); animation: glow 1.6s ease-in-out infinite; }
 .tour-spot.none { left: 50% !important; top: 50% !important; width: 0 !important; height: 0 !important; border: 0; animation: none; }
-.tour-card { position: fixed; left: 50%; z-index: 30; width: calc(100% - 24px); max-width: 520px; max-height: 46vh; overflow-y: auto;
-  transform: translateX(-50%); padding: 16px 18px; border-radius: 20px; background: linear-gradient(180deg, #2b2f63, #181b42);
+/* A column: only the text scrolls, so Close / Back / Next are always on screen. */
+.tour-card { position: fixed; left: 50%; z-index: 30; width: calc(100% - 24px); max-width: 520px; max-height: 46vh; max-height: 46dvh;
+  display: flex; flex-direction: column; overflow: hidden; transform: translateX(-50%); padding: 16px 18px; border-radius: 20px; background: linear-gradient(180deg, #2b2f63, #181b42);
   border: 1px solid rgba(255, 77, 141, .5); box-shadow: 0 20px 50px -18px rgba(0, 0, 0, .95); animation: fade .2s ease-out; }
 .tour-card.bottom { bottom: calc(var(--tabh) + 14px + env(safe-area-inset-bottom)); }
 .tour-card.top { top: calc(env(safe-area-inset-top) + 70px); }
+.tour-card[hidden] { display: none; }
+/* Sideways phone: a full-height panel beside the highlighted button, away from it. */
+.tour-card.side { top: max(8px, env(safe-area-inset-top)); bottom: auto; left: auto; right: max(8px, env(safe-area-inset-right));
+  transform: none; width: var(--tour-side, min(330px, 42vw)); max-height: calc(100vh - var(--tabh) - 24px);
+  max-height: calc(100dvh - var(--tabh) - 24px - env(safe-area-inset-bottom)); padding: 12px 14px; animation: none; }
+@media (orientation: landscape) and (max-height: 519px) {
+  /* While the tour is open sideways, the page moves into the space left of the card, so nothing it points at is hidden. */
+  body.touring { --tour-side: min(330px, 42vw); }
+  body.touring .brandbar, body.touring main { margin-left: 0; margin-right: calc(var(--tour-side) + 16px); max-width: none; width: auto; }
+  body.touring .sheet { right: calc(var(--tour-side) + 16px); }
+}
+.tour-card.side h2 { font-size: 1rem; margin: 2px 0 4px; }
+.tour-card.side #tour-text { font-size: .86rem; }
+.tour-card.side .tour-actions { margin-top: 8px; }
+.tour-card.side .tour-actions .btn { min-height: 40px; padding: 4px 8px; font-size: .85rem; }
 .tour-card h2 { margin: 2px 0 6px; font-size: 1.12rem; }
 .tour-card p { margin: 0; }
-#tour-text { color: var(--muted); font-size: .92rem; }
-.tour-actions { display: flex; gap: 8px; margin-top: 12px; }
+#tour-text { color: var(--muted); font-size: .92rem; flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.tour-actions { display: flex; gap: 8px; margin-top: 12px; flex: none; }
 .tour-actions .btn { flex: 1; }
 .tour-actions .btn.primary { flex: 1.6; }
 @keyframes glow { 50% { box-shadow: 0 0 0 200vmax rgba(3, 4, 14, .55), 0 0 10px 1px rgba(255, 77, 141, .4); } }
