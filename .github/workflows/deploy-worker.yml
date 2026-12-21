@@ -47,12 +47,13 @@ jobs:
         run: node tools/cloudflare/build-guest-worker.mjs --fetch-hls
 
       - name: Check (dry run)
-        run: npx --yes "$WRANGLER" deploy -c "$CONFIG" --dry-run --outdir dry-run
+        # A full path: Wrangler puts a relative --outdir's bundle next to the Wrangler file, not here (D-142).
+        run: npx --yes "$WRANGLER" deploy -c "$CONFIG" --dry-run --outdir "$RUNNER_TEMP/dry-run"
 
       # D-142: the control page as Wrangler bundled it loads in a browser (no bundler helpers in its script).
       - name: Check the bundled control page
         if: inputs.worker == 'control'
-        run: node tools/cloudflare/check-control-bundle.mjs dry-run/control-worker.js
+        run: node tools/cloudflare/check-control-bundle.mjs "$RUNNER_TEMP/dry-run/control-worker.js"
 
       - name: Deploy
         if: ${{ !inputs.dry_run }}

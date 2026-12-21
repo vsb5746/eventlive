@@ -5,7 +5,7 @@
 - **Fix (D-142):** after the first deploy from GitHub (D-140) the control page stayed blank: Wrangler's bundling put
   `__name(...)` calls into the guided tour's steps, which the page sends to the browser, where that helper doesn't
   exist. `keep_names` is now off for the control Worker, and the deploy workflow checks the bundled page before
-  deploying. Nothing changes on the PC.
+  deploying (it looks for the bundle by its full path; the first run looked in the wrong folder and stopped). Nothing changes on the PC.
 - **Deploy:** run Actions → Deploy Cloudflare Worker → control again.
 
 ## 0.23.1 — 2026-12-21 — Guided tours fit a sideways phone; deploy Workers from GitHub

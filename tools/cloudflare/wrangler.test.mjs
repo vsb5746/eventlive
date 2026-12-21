@@ -78,7 +78,9 @@ test('D-142: control.jsonc turns keep_names off, and the deploy workflow checks 
   const code = readFileSync(join(here, 'control-worker.js'), 'utf8');
   assert.match(code, /\(\$\{controlTour\}\)\(\)/, 'still embeds controlTour (else keep_names could go back on)');
   const wf = readFileSync(join(here, '../../.github/workflows/deploy-worker.yml'), 'utf8');
-  assert.match(wf, /node tools\/cloudflare\/check-control-bundle\.mjs dry-run\/control-worker\.js/);
+  // Both with the same full path: a relative --outdir puts the bundle next to the Wrangler file (the first run failed).
+  assert.match(wf, /--dry-run --outdir "\$RUNNER_TEMP\/dry-run"/);
+  assert.match(wf, /node tools\/cloudflare\/check-control-bundle\.mjs "\$RUNNER_TEMP\/dry-run\/control-worker\.js"/);
 });
 
 test('D-142: check-control-bundle flags a script with bundler helpers and passes the plain Worker', async () => {
